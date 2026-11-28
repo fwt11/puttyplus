@@ -731,6 +731,64 @@ pub enum Filter {
     Stopped,
 }
 
+/// **概览汇总**（阶段 195）：一眼看整体（**纯函数** ⇒ 可单测）。
+///
+/// ⚠️ **为什么单独抽出来**：概览卡上的四个数（总数 / 运行中 / CPU 合计 /
+///   内存合计）散在好几处算 ⇒ 迟早有一处口径不一样 ⇒ 收成一个函数。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Overview {
+    /// 容器总数。
+    pub total: usize,
+    /// 运行中的个数。
+    pub running: usize,
+    /// **没在跑**的个数（口径跟 [`Filter::Stopped`] 一致：`state != running`）。
+    pub stopped: usize,
+    /// 所有容器 CPU 百分比之和（`docker stats` 的 `CPUPerc` 是「占一个核的
+    /// 百分比」⇒ 多核机器上可以 > 100）。
+    pub cpu_pct: f64,
+    /// 所有容器**已用**内存之和（字节）。
+    pub mem_used: u64,
+    /// 所有容器**内存上限**之和（字节）。
+    ///
+    /// ⚠️ **为什么用「上限合计」当分母**：它是 `docker stats` 自带的
+    ///   `MemUsage` 里就有的那一段（`51MiB / 63GiB`）⇒ **不用多跑一条命令**
+    ///   ⇒ 「用了多少 / 一共能占多少」这个比例才有意义。
+    pub mem_limit: u64,
+    /// **compose 项目**个数（按项目名去重）。
+    pub projects: usize,
+}
+
+/// 算**概览汇总**（**纯函数** ⇒ 可单测；不碰 GTK）。
+///
+/// ⚠️ **口径跟筛选按钮必须一致**（「运行中 6」点下去就得是 6 行）⇒
+///   「没在跑」= `state != "running"`（与 [`Filter::Stopped`] 同口径）。
+pub fn overview_of(rows: &[ContainerInfo]) -> Overview {
+    let mut ov = Overview::default();
+    let mut projects: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    for r in rows {
+        ov.total += 1;
+        if r.state == "running" {
+            ov.running += 1;
+        } else {
+            ov.stopped += 1;
+        }
+        ov.cpu_pct += cpu_pct(&r.cpu);
+        // 内存：`51MiB / 63GiB` ⇒ 前半是「已用」、后半是「上限」。
+        let mut it = r.mem.split('/');
+        if let Some(u) = it.next() {
+            ov.mem_used += crate::backend::docker::parse_size_bytes(u).unwrap_or(0);
+        }
+        if let Some(l) = it.next() {
+            ov.mem_limit += crate::backend::docker::parse_size_bytes(l).unwrap_or(0);
+        }
+        if !r.compose.is_empty() {
+            projects.insert(r.compose.as_str());
+        }
+    }
+    ov.projects = projects.len();
+    ov
+}
+
 /// **容器表格的响应式分档**（阶段 171 / UI-02，治 P0-1）。
 ///
 /// ⚠️ **为什么要有分档**：默认主窗 1200×780 扣掉侧栏只剩 ~960px，而六列
@@ -917,6 +975,17 @@ pub struct DockerUi {
     auto: gtk::Switch,
     /// 当前的过滤。
     filter: Cell<Filter>,
+    /// **概览卡**（阶段 195）：CPU 总量 / 内存总量 / 运行中 N-M。
+    ///
+    /// ⚠️ **为什么放在页面顶部**：打开容器页先看**整体**（这台机器现在什么
+    ///   状态），再挑要看的那一个 ⇒ 概览在前、列表在后。
+    overview_cpu: crate::uikit::StatCard,
+    overview_mem: crate::uikit::StatCard,
+    overview_run: crate::uikit::StatCard,
+    /// **筛选按钮**（带计数 ⇒ 每次刷新改文字）。
+    ///
+    /// ⚠️ **为什么留句柄**：计数得跟着数据变 ⇒ 得能拿到按钮才能改文字。
+    filter_btns: [gtk::ToggleButton; 3],
     /// 搜索词（空 = 不过滤）。
     search: RefCell<String>,
     /// 正在刷新（防重入：慢命令不能叠加）。
@@ -2087,6 +2156,8 @@ impl DockerUi {
         *self.version.borrow_mut() = info.version.clone();
         let shown = self.filter_rows(&info.containers);
         self.rebuild(&shown);
+        // ⚠️ **阶段 195**：概览卡 ＋ 筛选计数跟着数据走。
+        self.sync_overview(&info.containers);
         // ⚠️ 选中的**项目** ⇒ 项目详情也跟着刷新（容器状态变了）。
         let proj = self.selected_project.borrow().clone();
         if !proj.is_empty() {
@@ -2133,6 +2204,41 @@ impl DockerUi {
         } else {
             self.empty.root.set_visible(false);
         }
+    }
+
+    /// **刷概览卡 + 筛选计数**（阶段 195）。
+    ///
+    /// ⚠️ **口径必须跟筛选一致**：按钮上写「运行中 6」⇒ 点下去就得是 6 行
+    ///   ⇒ 两者都走 [`overview_of`]（`state != "running"` 算「已停止」）。
+    fn sync_overview(&self, rows: &[ContainerInfo]) {
+        let ov = overview_of(rows);
+        // CPU：docker stats 的 `CPUPerc` 是「**占一个核**的百分比」⇒ 分母 100
+        // （多核机器上总和可以 > 100 ⇒ 条会顶满，数字仍是真的）。
+        self.overview_cpu
+            .set_value(&format!("{:.1}%", ov.cpu_pct));
+        self.overview_cpu
+            .set_sub(&trf!("{n} 个容器合计", n = ov.total));
+        self.overview_cpu.set_meter(ov.cpu_pct / 100.0, (0.24, 0.45, 0.95));
+        // 内存：已用 / 上限合计（分母是 `docker stats` 自带的那一段 ⇒ 零成本）。
+        self.overview_mem.set_value(&human_size_bin(ov.mem_used));
+        self.overview_mem
+            .set_sub(&trf!("上限合计 {s}", s = human_size_bin(ov.mem_limit)));
+        let frac = if ov.mem_limit > 0 {
+            ov.mem_used as f64 / ov.mem_limit as f64
+        } else {
+            0.0
+        };
+        self.overview_mem.set_meter(frac, (0.20, 0.72, 0.50));
+        // 运行中：N / M ＋ 环形仪表 ＋ compose 项目数。
+        self.overview_run
+            .set_value(&trf!("{r} / {t}", r = ov.running, t = ov.total));
+        self.overview_run
+            .set_sub(&trf!("{p} 个 compose 项目", p = ov.projects));
+        self.overview_run.set_gauge(ov.running, ov.total);
+        // 筛选按钮的计数。
+        crate::uikit::set_count(&self.filter_btns[0], tr("全部"), ov.total);
+        crate::uikit::set_count(&self.filter_btns[1], tr("运行中"), ov.running);
+        crate::uikit::set_count(&self.filter_btns[2], tr("已停止"), ov.stopped);
     }
 
     /// 失败：清空表格 + 说清楚为什么（**中文 + 怎么办**）。
@@ -2926,9 +3032,15 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     search.set_max_width_chars(28);
 
     // 过滤：三个切换按钮（互斥）
-    let f_all = gtk::ToggleButton::with_label(tr("全部"));
-    let f_run = gtk::ToggleButton::with_label(tr("运行中"));
-    let f_stop = gtk::ToggleButton::with_label(tr("已停止"));
+    //
+    // ⚠️ **阶段 195：按钮文字**带**计数**（「全部 6」）⇒ 一眼看出每一类
+    //   有几个 ⇒ 不用点进去数。
+    // ⚠️ **占位文字复用已有译文**（"全部" / "运行中" / "已停止" 本来就有）
+    //   ⇒ 真正的文字由 `uikit::set_count` 拼（`"{label} {count}"`）
+    //   ⇒ 这里只放个 0 ⇒ **不必新增 i18n 条目**。
+    let f_all = gtk::ToggleButton::with_label(&format!("{} 0", tr("全部")));
+    let f_run = gtk::ToggleButton::with_label(&format!("{} 0", tr("运行中")));
+    let f_stop = gtk::ToggleButton::with_label(&format!("{} 0", tr("已停止")));
     f_all.set_active(true);
     // 互斥：点谁谁上，另外两个关掉（**像单选**⇒ 再点已选中的那个不会全灭）。
     //
@@ -3029,6 +3141,40 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     // ⚠️ **不再放第二个刷新按钮**（UI 审查 D13）：分段栏右边那个 ↻ 刷的
     //   就是当前分段（在容器段里跟这里那个是同一件事）⇒ 两个刷新按钮
     //   干同一件事，用户不知道该点哪个 ⇒ 只留分段栏那个。
+
+    // ---- 阶段 195：**概览卡**（打开先看整体，再挑要看的那一个）----
+    //
+    // ⚠️ **为什么放在工具条**上面**：概览是「这台机器现在什么状态」⇒ 得是
+    //   **第一眼**看到的东西；工具条与筛选是「操作」，排在后面。
+    //
+    // ⚠️ **三张卡的数据全部现成**（`ContainerInfo` 里就有 cpu / mem /
+    //   state / compose）⇒ **不用多跑一条远程命令**。
+    // ⚠️ **占位文字也复用运行时那几条**（`trf!`）⇒ 不必新增 i18n 条目。
+    let overview_cpu = crate::uikit::stat_card(
+        tr("所有容器的 CPU"),
+        "0%",
+        &trf!("{n} 个容器合计", n = 0),
+        Some((0.0, (0.24, 0.45, 0.95))),
+    );
+    let overview_mem = crate::uikit::stat_card(
+        tr("所有容器的内存"),
+        &human_size_bin(0),
+        &trf!("上限合计 {s}", s = human_size_bin(0)),
+        Some((0.0, (0.20, 0.72, 0.50))),
+    );
+    let overview_run = crate::uikit::stat_card_with_side(
+        tr("运行中"),
+        "0 / 0",
+        &trf!("{p} 个 compose 项目", p = 0),
+        crate::uikit::gauge(0, 1),
+    );
+    let cards = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    cards.set_margin_start(10);
+    cards.set_margin_end(10);
+    cards.set_margin_top(8);
+    cards.append(&overview_cpu.root);
+    cards.append(&overview_mem.root);
+    cards.append(&overview_run.root);
 
     // ---- 表格（**树形**）----
     let types: Vec<glib::Type> = (0..N_COLS).map(|_| glib::Type::STRING).collect();
@@ -3876,6 +4022,8 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     //   详情（概览 / 日志 / 监控 / 文件 ＋ compose 项目）**搬进弹窗**
     //   （见 `ensure_detail_window`）⇒ 点「操作」列里的 💡 打开。
     let top = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    // ⚠️ **阶段 195：概览卡在最上面**（先看整体，再看列表）。
+    top.append(&cards);
     top.append(&bar);
     // ⚠️ **用 Overlay 包一层**：大转圈要**在列表正中间**（loading 动画）。
     top.append(&table_overlay);
@@ -3942,6 +4090,10 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
         last,
         auto: auto.clone(),
         filter: Cell::new(Filter::All),
+        overview_cpu,
+        overview_mem,
+        overview_run,
+        filter_btns: [f_all.clone(), f_run.clone(), f_stop.clone()],
         search: RefCell::new(String::new()),
         busy: Cell::new(false),
         spin,
@@ -7104,12 +7256,38 @@ pub fn model_rows_for_test(st: &Rc<PanelState>) -> Vec<(String, bool, bool)> {
 /// 测试钩子：**灌一批容器进表格**（**不连服务器**）。///
 /// 冒烟用它验界面的树形形状（compose 项目是父行、独立容器是顶层行、
 /// 默认收起、点开才显示……）⇒ 不用真的连一台有 docker 的机器。
+/// 测试钩子：**概览卡**上的三个大数字（阶段 195）⇒ 冒烟能钉住「数字对不对」。
+pub fn overview_for_test(st: &Rc<PanelState>) -> Option<(String, String, String)> {
+    let slot = st.docker_ui.borrow();
+    let ui = slot.as_ref()?;
+    Some((
+        ui.overview_cpu.value.text().to_string(),
+        ui.overview_mem.value.text().to_string(),
+        ui.overview_run.value.text().to_string(),
+    ))
+}
+
+/// 测试钩子：**筛选按钮**上的文字（带计数 ⇒ 「全部 6」这种）。
+pub fn filter_labels_for_test(st: &Rc<PanelState>) -> Vec<String> {
+    let slot = st.docker_ui.borrow();
+    let Some(ui) = slot.as_ref() else {
+        return Vec::new();
+    };
+    ui.filter_btns
+        .iter()
+        .map(|b| b.label().unwrap_or_default().to_string())
+        .collect()
+}
+
 pub fn set_rows_for_test(st: &Rc<PanelState>, rows: Vec<ContainerInfo>) {
+
     let slot = st.docker_ui.borrow();
     let Some(ui) = slot.as_ref() else { return };
     ui.busy.set(false);
     *ui.containers.borrow_mut() = rows.clone();
     ui.rebuild(&rows);
+    // ⚠️ **阶段 195**：概览卡 ＋ 筛选计数也得跟上（测试灌的数据一样要算）。
+    ui.sync_overview(&rows);
     // ⚠️ **空态也得对上**（UI 审查 D6）⇒ 灌一份空数据进去也该看到空态。
     ui.sync_empty_state(rows.is_empty());
     // ⚠️ **loading 动画停掉**（测试里不连服务器 ⇒ 没有「正在加载」这回事）。
@@ -8250,6 +8428,82 @@ pub fn cursor_name_for_test(st: &Rc<PanelState>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 造一个容器（**测试专用**）。
+    fn mk(name: &str, state: &str, cpu: &str, mem: &str, compose: &str) -> ContainerInfo {
+        ContainerInfo {
+            id: format!("{name}-id"),
+            name: name.to_string(),
+            image: "img:1".to_string(),
+            status: String::new(),
+            state: state.to_string(),
+            ports: String::new(),
+            compose: compose.to_string(),
+            compose_files: String::new(),
+            compose_dir: String::new(),
+            cpu: cpu.to_string(),
+            mem: mem.to_string(),
+            duration: None,
+        }
+    }
+
+    /// **阶段 195**：概览卡的四个数（总数 / 运行中 / CPU 合计 / 内存合计）。
+    #[test]
+    fn 概览汇总的四个数() {
+        let rows = vec![
+            mk("a", "running", "2.5%", "51MiB / 63GiB", "proj1"),
+            mk("b", "running", "1.0%", "10MiB / 1GiB", "proj1"),
+            mk("c", "exited", "0%", "", ""),
+        ];
+        let ov = overview_of(&rows);
+        assert_eq!(ov.total, 3);
+        assert_eq!(ov.running, 2);
+        assert_eq!(ov.stopped, 1);
+        assert!((ov.cpu_pct - 3.5).abs() < 1e-9, "CPU 合计={}", ov.cpu_pct);
+        assert_eq!(ov.mem_used, 51 * 1024 * 1024 + 10 * 1024 * 1024);
+        assert_eq!(
+            ov.mem_limit,
+            63 * 1024 * 1024 * 1024 + 1024 * 1024 * 1024
+        );
+        // ⚠️ compose 项目**按名字去重**（a、b 同属 proj1 ⇒ 只算 1 个）。
+        assert_eq!(ov.projects, 1);
+    }
+
+    /// **阶段 195**：概览口径必须**跟筛选按钮一致**
+    /// （「已停止」= `state != "running"`，跟 [`Filter::Stopped`] 同口径）。
+    #[test]
+    fn 概览口径跟筛选一致() {
+        let rows = vec![
+            mk("a", "running", "0%", "", ""),
+            mk("b", "exited", "0%", "", ""),
+            mk("c", "created", "0%", "", ""),
+            mk("d", "paused", "0%", "", ""),
+            mk("e", "restarting", "0%", "", ""),
+        ];
+        let ov = overview_of(&rows);
+        assert_eq!(ov.total, 5);
+        assert_eq!(ov.running, 1);
+        // 「没在跑」＝4（exited/created/paused/restarting 都算）。
+        assert_eq!(ov.stopped, 4);
+        // 跟筛选过滤出来的行数必须一致。
+        let running = rows.iter().filter(|r| r.state == "running").count();
+        let stopped = rows.iter().filter(|r| r.state != "running").count();
+        assert_eq!(running, ov.running);
+        assert_eq!(stopped, ov.stopped);
+    }
+
+    /// **阶段 195**：一个容器都没有时，概览不能崩（也不能显示怪数）。
+    #[test]
+    fn 概览在空列表上也是零() {
+        let ov = overview_of(&[]);
+        assert_eq!(ov.total, 0);
+        assert_eq!(ov.running, 0);
+        assert_eq!(ov.stopped, 0);
+        assert_eq!(ov.cpu_pct, 0.0);
+        assert_eq!(ov.mem_used, 0);
+        assert_eq!(ov.mem_limit, 0);
+        assert_eq!(ov.projects, 0);
+    }
 
     /// 分档阈值：跟 [`ColumnDensity::for_width`] 的进入阈值一致。
     ///

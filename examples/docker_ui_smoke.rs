@@ -120,8 +120,17 @@ fn fake_containers() -> Vec<puttyplus::backend::docker::ContainerInfo> {
         } else {
             "/srv/app".to_string()
         },
-        cpu: "1.0%".to_string(),
-        mem: "10MiB".to_string(),
+        // ⚠️ **阶段 195**：`docker stats` **只报运行中的容器** ⇒ 已停止的
+        //   容器**没有** CPU / 内存这一行（真实数据就是这样）⇒ 假数据也得
+        //   照着来 ⇒ 否则概览卡上的合计会**多算**一个已停止的容器。
+        cpu: if running { "1.0%".into() } else { String::new() },
+        // ⚠️ **带上限**（`used / limit`）⇒ 概览卡才算得出「用了多少 / 一共
+        //   能占多少」的比例（真实数据里 `docker stats` 就是这个格式）。
+        mem: if running {
+            "10MiB / 512MiB".into()
+        } else {
+            String::new()
+        },
         // ⚠️ **阶段 158**：状态列要显示时长 ⇒ 假数据也得带时长。
         duration: Some(if running {
             puttyplus::backend::docker::DockerDuration::Num(
@@ -662,6 +671,35 @@ fn main() {
             "⑤ 收起时独立容器照常显示（solo-a）",
             shown0.iter().any(|n| n == "solo-a"),
             format!("屏幕上没有 solo-a：{shown0:?}")
+        );
+
+        // ---- 阶段 195：**概览卡** ＋ **带计数的分类** ----
+        //
+        // ⚠️ **假数据**：4 个容器（3 个在跑：solo-a / web / db；1 个停了：
+        //   solo-b）＋ 1 个 compose 项目（proj）⇒ 已停止的容器**没有**
+        //   CPU / 内存（`docker stats` 只报在跑的）⇒ 合计只算 3 个。
+        let (cpu, mem, run) =
+            dockerui::overview_for_test(&panel.st).expect("应当有概览卡");
+        check!(
+            "㉘ 概览卡的 CPU 合计 = 3.0%（3 个在跑的 × 1.0%；停的不算）",
+            cpu == "3.0%",
+            format!("CPU 合计 = {cpu}")
+        );
+        check!(
+            "㉘ 概览卡的内存合计 = 30.00MiB",
+            mem == "30.00MiB",
+            format!("内存合计 = {mem}")
+        );
+        check!(
+            "㉘ 概览卡的「运行中」= 3 / 4",
+            run == "3 / 4",
+            format!("运行中 = {run}")
+        );
+        let labels = dockerui::filter_labels_for_test(&panel.st);
+        check!(
+            "㉘ 分类按钮**带计数**（全部 4 / 运行中 3 / 已停止 1）",
+            labels == vec!["全部 4", "运行中 3", "已停止 1"],
+            format!("按钮文字 = {labels:?}")
         );
 
         // ---- 屏幕层面：**字真的画出来了** ----

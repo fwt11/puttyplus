@@ -13,7 +13,7 @@
 //! ```
 
 /// （中文原文, 英文译文）—— 按中文原文排序，供二分查找。
-pub static EN: [(&str, &str); 2250] = [
+pub static EN: [(&str, &str); 2255] = [
     ("\n\n⚠ 有规则没能写进 PuTTY 会话（该格式表达不了），仍留在 PuTTYPlus 里：\n{v0}", "\n\n⚠ Some rules could not be written into the PuTTY session (that format cannot express them); they stay in PuTTYPlus:\n{v0}"),
     ("\n\n失败：\n{v0}", "\n\nFailed:\n{v0}"),
     ("\n\n当前会话没有保存在连接列表里——不影响使用：从这个会话打开工作台就能看到这条连接。它跟着当前会话走，当前会话不保存，它也不会进连接列表。", "\n\nThis session is not saved in the connection list — that does not affect anything: opening the workbench from this session shows the connection. It follows the current session; if the session is not saved, it is not added to the connection list either."),
@@ -161,6 +161,7 @@ pub static EN: [(&str, &str); 2250] = [
     ("{n} 个字段：{list}", "{n} fields: {list}"),
     ("{n} 个字符", "{n} characters"),
     ("{n} 个容器", "{n} containers"),
+    ("{n} 个容器合计", "{n} containers in total"),
     ("{n} 个条目", "{n} entries"),
     ("{n} 个镜像", "{n} images"),
     ("{n} 处", "{n} places"),
@@ -178,6 +179,7 @@ pub static EN: [(&str, &str); 2250] = [
     ("{path} 不是普通文件，无法写入文本内容", "{path} is not a regular file, cannot write text content"),
     ("{path} 是目录，无法写入文本内容", "{path} is a directory, cannot write text content"),
     ("{path} 是目录，无法用文本查看/编辑器打开", "{path} is a directory, cannot open it in the text viewer/editor"),
+    ("{p} 个 compose 项目", "{p} compose project(s)"),
     ("{rule}：{why}", "{rule}: {why}"),
     ("{r}/{n} 运行中", "{r}/{n} running"),
     ("{r}（软链接）", "{r} (symbolic link)"),
@@ -291,6 +293,7 @@ pub static EN: [(&str, &str); 2250] = [
     ("上移", "Move up"),
     ("上移一行", "Move up one row"),
     ("上级目录", "Parent directory"),
+    ("上限合计 {s}", "Limit total {s}"),
     ("下一个", "Next"),
     ("下一个匹配 (Enter)", "Next match (Enter)"),
     ("下一页", "Next page"),
@@ -1057,6 +1060,8 @@ pub static EN: [(&str, &str); 2250] = [
     ("或者", "OR"),
     ("所属会话（不能改）", "Owning session (cannot be changed)"),
     ("所属表", "Owning table"),
+    ("所有容器的 CPU", "CPU of all containers"),
+    ("所有容器的内存", "Memory of all containers"),
     ("手写查询只能往后翻（要跳页请在表浏览页签里用）", "A hand-written query can only page forwards (to jump to a page, use the table browser tab)"),
     ("手写查询没法统计整表行数", "Can't count the rows of a table for a hand-written query"),
     ("打不开文件「{path}」：{e}", "Cannot open the file \"{path}\": {e}"),

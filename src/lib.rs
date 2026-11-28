@@ -40,6 +40,7 @@ pub mod termview;
 pub mod terms;
 pub mod theme;
 pub mod topbar;
+pub mod uikit;
 pub mod topmenus;
 pub mod uitest;
 pub mod util;
