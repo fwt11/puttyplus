@@ -1605,9 +1605,17 @@ fn build(st: &Rc<PanelState>) -> DbUi {
         {
             let state = state.clone();
             right.connect_notify_local(Some("max-position"), move |p, _| {
-                if state.get() {
-                    p.set_position(p.max_position());
-                }
+                apply_sql_position(p, state.get());
+            });
+        }
+        // ⚠️⚠️ **阶段 195 复查（用户 2026-11-28 21:20：「sql 编辑区域似乎又恢复
+        //   之前的情况了，占了很大一部分屏幕」）**：**展开态**的位置也必须
+        //   **每次分配变化都重钉** ⇒ 否则工作台首次布局时（高度还是 0 ⇒ 位置
+        //   没写）编辑区会按**自然高度**铺开 ⇒ 占掉一大块屏幕。
+        {
+            let state = state.clone();
+            right.connect_notify_local(Some("height"), move |p, _| {
+                apply_sql_position(p, state.get());
             });
         }
         // ⚠️⚠️ **拖分隔条 ⇒ 把编辑区放出来**（阶段 190，用户 2026-11-28：
@@ -2808,18 +2816,36 @@ fn set_sql_collapsed(
     collapsed: bool,
 ) {
     sql_editor_ui(overlay, btn, arrow, collapsed);
+    apply_sql_position(paned, collapsed);
+}
+
+/// 把 SQL 区的**位置**钉住（收起 = 贴底；展开 = 只给 [`SQL_EDITOR_H`]）。
+///
+/// ⚠️⚠️ **为什么每次高度变化都要重钉**（用户 2026-11-28 21:20：
+///   「sql 编辑区域似乎又恢复之前的情况了，**占了很大一部分屏幕**」）：
+///   - **展开时**的位置依赖 `paned.height()` ⇒ **工作台刚建出来时高度还是 0**
+///     ⇒ 位置**根本没写进去** ⇒ GTK 按两个子控件的**自然高度**分 ⇒ 编辑区
+///     （一个 TextView）铺开成几百 px ⇒ **占掉一大块屏幕**；
+///   - **窗口拉大**时 GTK 会把「夹紧后的位置」**写回** ⇒ 位置又不对了。
+///   ⇒ 每次**高度变化**都重钉一次 ⇒ 展开态**永远只有** [`SQL_EDITOR_H`]。
+///
+/// ⚠️ **收起时顶的是 `max_position`**（不是 `i32::MAX`）——后者会让上半区拿到
+///   21 亿像素 ⇒ 布局崩（见 [`set_sql_collapsed`] 的注释）。
+fn apply_sql_position(paned: &gtk::Paned, collapsed: bool) {
     if collapsed {
+        // 收起：下半区让给结果网格（位置贴到合法上限）。
         paned.set_position(paned.max_position());
-    } else {
-        // 展开：给一块**够写 SQL** 的地方（剩下的全给结果区）
-        let total = paned.height();
-        if total > 0 {
-            // ⚠️ **也要夹到合法上限**：编辑区一显示 ⇒ 下半区的最小高度变大
-            //   ⇒ 合法上限变小 ⇒ 不夹的话结果区会被挤到它的最小高度。
-            let want = (total - SQL_EDITOR_H).max(0);
-            paned.set_position(want.min(paned.max_position().max(0)));
-        }
+        return;
     }
+    let total = paned.height();
+    if total <= 0 {
+        // 还没分配 ⇒ 等下一次高度变化（`notify::height`）再钉。
+        return;
+    }
+    // ⚠️ **也要夹到合法上限**：编辑区一显示 ⇒ 下半区的最小高度变大
+    //   ⇒ 合法上限变小 ⇒ 不夹的话结果区会被挤到它的最小高度。
+    let want = (total - SQL_EDITOR_H).max(0);
+    paned.set_position(want.min(paned.max_position().max(0)));
 }
 
 /// 底栏的**分隔竖线**（把一排控件分成几段）。///
