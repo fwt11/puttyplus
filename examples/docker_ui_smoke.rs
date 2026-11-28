@@ -713,8 +713,10 @@ fn main() {
         //
         // ⚠️ 属性用 `Option<String>` 读：没绑定时它是 **NULL** ⇒ 直接读
         //    `String` 会 panic（那样就不是「断言变红」而是「程序崩了」）。
+        // ⚠️ **阶段 196**：名称列换成自绘渲染器（彩色标识 + 双行）⇒ 读它的
+        //   「名字」（旧的 `CellRendererText` 的 "text" 属性没了）。
         let drawn = dockerui::name_renderer_for_test(&panel.st)
-            .and_then(|r| r.property::<Option<String>>("text"))
+            .map(|r| r.name_text())
             .unwrap_or_default();
         println!("[信息] 名称列渲染器最后画出来的文字：{drawn:?}");
         // ⚠️ **阶段 162：名称列开了 markup** ⇒ 「text」属性里放的是
@@ -724,6 +726,19 @@ fn main() {
             "⑤ 表格真的把文字画出来了（不是一片空白）",
             !drawn.is_empty() && shown0.iter().any(|n| drawn.contains(n.as_str())),
             format!("名称列渲染器里没有字（画出来是空白）：{drawn:?}")
+        );
+
+        // ---- 阶段 196：**彩色标识 ＋ 双行名称** ----
+        //
+        // ⚠️ **镜像名没丢**：它进了**名称格第二行**（小字 tag）⇒ 只是
+        //   不再单列一列（省宽度 ⇒ 窄屏下「操作」列不再被挤出去）。
+        let tag = dockerui::name_renderer_for_test(&panel.st)
+            .map(|r| r.tag_text())
+            .unwrap_or_default();
+        check!(
+            "㉙ 名称格第二行是镜像 tag（镜像名没丢，只是换了位置）",
+            !tag.is_empty() && tag.contains("img"),
+            format!("第二行的 tag = {tag:?}")
         );
 
         // ⑥ 点开 ⇒ 它带的容器**才出现**
@@ -781,6 +796,13 @@ fn main() {
             check!(
                 "⑨ 多了一列「操作」",
                 titles.iter().any(|t| t == "操作"),
+                format!("现在的列是：{titles:?}")
+            );
+            // ⚠️ **阶段 196**：「镜像」列没了（镜像名进了名称格第二行）⇒
+            //   **省出一整列宽度**（那正是响应式分档存在的原因）。
+            check!(
+                "㉙ 「镜像」列没了（镜像名进名称格第二行 ⇒ 省宽度）",
+                !titles.iter().any(|t| t == "镜像"),
                 format!("现在的列是：{titles:?}")
             );
             // ⚠️ **剩下的列还是能排序的**（退役的是数值列，不是排序功能）。

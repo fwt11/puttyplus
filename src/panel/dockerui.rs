@@ -865,30 +865,27 @@ impl ColumnDensity {
     fn column_spec(self, model_col: usize) -> Option<(bool, i32)> {
         match self {
             Self::Wide => Some(match model_col {
-                COL_NAME => (false, 200),
+                COL_NAME => (false, 250),
                 COL_ID => (false, 84),
-                COL_IMAGE => (true, 240),
                 COL_PORTS => (true, 180),
                 COL_STATE => (true, 125),
                 COL_RES => (true, 190),
                 _ => return None,
             }),
             Self::Medium => Some(match model_col {
-                COL_NAME => (false, 175),
-                COL_IMAGE => (true, 200),
+                COL_NAME => (false, 220),
                 COL_PORTS => (true, 140),
                 COL_STATE => (true, 110),
                 COL_RES => (true, 165),
                 _ => return None,
             }),
             Self::Narrow => Some(match model_col {
-                COL_NAME => (true, 135),
-                COL_IMAGE => (true, 150),
+                COL_NAME => (true, 170),
                 COL_STATE => (true, 100),
                 _ => return None,
             }),
             Self::Compact => Some(match model_col {
-                COL_NAME => (true, 115),
+                COL_NAME => (true, 130),
                 COL_STATE => (true, 95),
                 _ => return None,
             }),
@@ -1011,10 +1008,13 @@ pub struct DockerUi {
     pub version: RefCell<String>,
     /// **名称列**的渲染器（**冒烟用它验「字真的画出来了」**）。
     ///
-    /// ⚠️ GTK4 的 `pack_start` 不会把列的文本喂给渲染器 ⇒ 必须
-    ///    `add_attribute` 绑定 ⇒ 画完之后渲染器的 "text" 属性里**有值**；
-    ///    没绑定就是空的（表格一片空白）。
-    name_renderer: Option<gtk::CellRendererText>,
+    /// ⚠️ GTK4 的 `pack_start` 不会把列的文本喂给渲染器 ⇒ 必须显式喂
+    ///   （`add_attribute` 或 `cell_data_func`）⇒ 画完之后渲染器里**有值**；
+    ///   没喂就是空的（表格一片空白）。
+    ///
+    /// ⚠️ **阶段 196**：从 `CellRendererText` 换成了自绘的
+    ///   [`crate::panel::avatarcell::AvatarCellRenderer`]（彩色标识 + 双行）。
+    name_renderer: Option<crate::panel::avatarcell::AvatarCellRenderer>,
     /// **详情区**（阶段 110：选中容器才显示）。
     detail: DetailUi,
     /// **上一次点「操作」列里的图标**是什么时刻（微秒，单调钟）。
@@ -3199,7 +3199,8 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     // 树形表格 ⇒ 画树线（父行与子行的连线），一眼看得出谁是谁的。
     view.set_enable_tree_lines(true);
     // 名称列的渲染器（**冒烟用它验「字真的画出来了」**）。
-    let mut name_renderer: Option<gtk::CellRendererText> = None;
+    // ⚠️ **阶段 196**：名称列换成自绘渲染器（彩色标识 + 双行）。
+    let mut name_renderer: Option<crate::panel::avatarcell::AvatarCellRenderer> = None;
     // ⚠️ **阶段 155**：「操作」列的渲染器（每行一排图标按钮）。
     let action_renderer = crate::panel::actioncell::ActionCellRenderer::new();
     // ⚠️ **操作列的句柄要留在外面**（命中判定要认出「点的是不是这一列」）。
@@ -3209,10 +3210,14 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
         // ⚠️ **模型列号 ≠ 视图列下标**（阶段 155）：CPU / 内存 / 详情三列
         //    退役了 ⇒ 视图下标跟模型列号**不再相等** ⇒ 这里**必须带模型列号**
         //    走，别再拿循环下标当模型列号（以前两者恰好相等 ⇒ 删列就错位）。
-        let cols: [(usize, &str); 6] = [
+        // ⚠️ **阶段 196：「镜像」列没了** —— 镜像名进了**名称格第二行**
+        //   （仿 Davish：名字下面跟一行小字镜像 tag）⇒ **省出一整列宽度**
+        //   ⇒ 窄屏下「操作」列不再被挤出去（那正是响应式分档存在的原因）。
+        //   ⚠️ **模型里的 `COL_IMAGE` 还在**（搜索、排序、tooltip 都用它）
+        //   ⇒ 只是**不再单列一列**而已。
+        let cols: [(usize, &str); 5] = [
             (COL_NAME, tr("名称")),
             (COL_ID, tr("ID")),
-            (COL_IMAGE, tr("镜像")),
             (COL_PORTS, tr("端口（主机:容器）")),
             (COL_STATE, tr("状态")),
             // ⚠️ **阶段 164**：资源列回来了（CPU 百分比 ＋ 内存占用）。
@@ -3229,7 +3234,34 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
             //    **不会**自己把这一列的文本喂给它 ⇒ 不绑就是一片空白（列头
             //    还在，看着像「查出来是空的」）。项目里 `panel/dbgrid.rs`
             //    踩过同一个坑。药丸走 `cell_data_func`，文字走 `add_attribute`。
-            if model_col == COL_STATE {
+            if model_col == COL_NAME {
+                // ⚠️ **阶段 196**：名称列 = **彩色标识 ＋ 双行**
+                //   （第一行容器名、第二行镜像 tag）⇒ 仿 Davish 的容器列表。
+                //
+                // ⚠️ **为什么自己画**（探针实测 2026-11-28）：GTK4 的 TreeView
+                //   **同一列放两个渲染器是左右排**（不是上下叠）⇒ 双行做不出来
+                //   ⇒ 只能自绘（`avatarcell.rs`，跟 pillcell / namecell 同套路）。
+                let ar = crate::panel::avatarcell::AvatarCellRenderer::new();
+                col.pack_start(&ar, false);
+                col.set_cell_data_func(&ar, move |_col, cell, model, iter| {
+                    let name: String = model.get(iter, COL_NAME as i32);
+                    let image: String = model.get(iter, COL_IMAGE as i32);
+                    let kind: String = model.get(iter, COL_KIND as i32);
+                    let a = cell
+                        .downcast_ref::<crate::panel::avatarcell::AvatarCellRenderer>()
+                        .expect("名称列的渲染器必须是 AvatarCellRenderer");
+                    a.set_name(name.clone());
+                    // ⚠️ **镜像 tag 走第二行**（compose 项目行的这一行写着
+                    //   「compose」⇒ 一眼看出这行是个项目而不是单个容器）。
+                    a.set_tag(image);
+                    // ⚠️ **项目行加粗**（阶段 162 的老要求：项目一眼认得出）。
+                    a.set_bold(kind == KIND_PROJECT);
+                    // ⚠️ **同一个容器永远同一个颜色**（按名字哈希）⇒ 用户能
+                    //   靠颜色认容器。
+                    a.set_avatar_color(crate::uikit::avatar_color(&name));
+                });
+                name_renderer = Some(ar);
+            } else if model_col == COL_STATE {
                 let pr = crate::panel::pillcell::PillCellRenderer::new();
                 col.pack_start(&pr, false);
                 col.set_cell_data_func(&pr, move |_col, cell, model, iter| {
@@ -3327,9 +3359,6 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
                         col.add_attribute(&r, "text", model_col as i32);
                     }
                 }
-                if model_col == COL_NAME {
-                    name_renderer = Some(r.clone());
-                }
             }
             // ⚠️ **列宽**（阶段 158，用户 2026-11-24：「容器名称列还是太宽了，
             //   看看怎么给每列设置宽度合理些，既要尽量显示全所有的信息，又要
@@ -3357,8 +3386,9 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
             //   ⇒ 没有哪一列变成空谷，**按钮那边也留得下白**。
             match model_col {
                 COL_NAME => {
-                    // ⚠️ **不展开**（用户明说「太宽了」）⇒ 200（够放 20 来个字符）。
-                    col.set_min_width(200);
+                    // ⚠️ **不展开**（用户明说「太宽了」）⇒ 250（阶段 196：
+                    //   名称格现在要装下**彩色标识（26px）＋ 名字 ＋ 镜像 tag**）。
+                    col.set_min_width(250);
                     col.set_expand(false);
                 }
                 // ⚠️ **ID 只显示前 8 位**（阶段 158）⇒ 84 足够。
@@ -3366,13 +3396,9 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
                     col.set_min_width(84);
                     col.set_expand(false);
                 }
-                COL_IMAGE => {
-                    // ⚠️ **镜像名最长**（`emqx/emqx-enterprise:latest` 约 28 字）
-                    //   ⇒ 240（阶段 157 时只有 230 ⇒ 会被省略号截掉）。
-                    col.set_min_width(240);
-                    // ⚠️ **阶段 164：这一列参与分富余**（见下面「富余怎么分」）。
-                    col.set_expand(true);
-                }
+                // ⚠️ **阶段 196：没有「镜像」列了** —— 镜像名进了**名称格
+                //   第二行**（小字）⇒ 省出一整列宽度 ⇒ 窄屏下「操作」列
+                //   不再被挤出去。模型里的 `COL_IMAGE` 还在（搜索/排序用它）。
                 // ⚠️ **端口可能有两个**（`3306/tcp, 33060/tcp`）⇒ 180。
                 COL_PORTS => {
                     col.set_min_width(180);
@@ -7183,7 +7209,9 @@ pub fn page_for_test(st: &Rc<PanelState>) -> Option<gtk::Widget> {
 /// ⚠️ GTK4 里 `pack_start` **只把渲染器塞进列**，不绑 `add_attribute` 就
 ///    **一片空白**（列头还在 ⇒ 看着像「查出来是空的」）⇒ 画完之后这个渲染器
 ///    的 "text" 属性里**有值**才算真的画出来了。
-pub fn name_renderer_for_test(st: &Rc<PanelState>) -> Option<gtk::CellRendererText> {
+pub fn name_renderer_for_test(
+    st: &Rc<PanelState>,
+) -> Option<crate::panel::avatarcell::AvatarCellRenderer> {
     st.docker_ui
         .borrow()
         .as_ref()
