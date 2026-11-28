@@ -238,6 +238,20 @@ fn main() {
         //   真的改变大小 ⇒ 老写法「同一个窗口改高度」量到的其实是**同一个
         //   高度** ⇒ 那条「重心稳定」断言是**空转的**（恒真，挡不住任何
         //   回归）⇒ 这里改成"开两个窗口分别量"。
+        // ⚠️ **两个高度要按「显示器实际高度」取**（2026-11-28 实测）：
+        //   Xvfb 的屏幕只有 900 高时，请求 1100 高的窗口会被**屏幕夹住**
+        //   （视口还是 900）⇒ 两个窗口量出来**一样高** ⇒ 「内容跟着往下移」
+        //   那条断言**空转**（恒假）⇒ 高度必须落在屏幕之内。
+        let screen_h = gtk::gdk::Display::default()
+            .and_then(|d| {
+                let mons = d.monitors();
+                let first = mons.item(0)?;
+                first.downcast::<gtk::gdk::Monitor>().ok()
+            })
+            .map(|m| m.geometry().height())
+            .unwrap_or(1080) as i32;
+        let h_small = (screen_h * 2 / 3).max(400);
+        let h_big = (screen_h - 30).max(h_small + 120);
         let measure = |h: i32| -> (i32, i32, i32) {
             // ⚠️ **每个窗口要自己的页面**：一个 widget 只能有一个父级。
             let page = puttyplus::tabs::welcome_page();
@@ -260,21 +274,21 @@ fn main() {
             pump(200);
             r
         };
-        let (y900, h900, vp900) = measure(900);
-        let (y1100, h1100, vp1100) = measure(1100);
+        let (y900, h900, vp900) = measure(h_small);
+        let (y1100, h1100, vp1100) = measure(h_big);
         let gap_top = y900;
         let gap_bottom = vp900.saturating_sub(y900 + h900);
-        println!("[实测] 900 高窗口 ⇒ 内容列 y={y900} h={h900} 视口高={vp900}（上留白 {gap_top} / 下留白 {gap_bottom}）");
+        println!("[实测] {h_small} 高窗口 ⇒ 内容列 y={y900} h={h900} 视口高={vp900}（上留白 {gap_top} / 下留白 {gap_bottom}）");
         check!(
             "内容列**垂直居中**（上留白 ≈ 下留白，不再「上面挤、下面空」）",
             gap_top > 0 && (gap_top as i32 - gap_bottom as i32).abs() <= 48,
             format!("上留白 {gap_top} / 下留白 {gap_bottom}")
         );
-        println!("[实测] 1100 高窗口 ⇒ 内容列 y={y1100} h={h1100} 视口高={vp1100}");
+        println!("[实测] {h_big} 高窗口 ⇒ 内容列 y={y1100} h={h1100} 视口高={vp1100}");
         check!(
             "窗口更高 ⇒ 内容列**跟着往下移**（垂直居中；旧规则是\"不动\"）",
             y1100 > y900,
-            format!("900 高 y = {y900} / 1100 高 y = {y1100}")
+            format!("{h_small} 高 y = {y900} / {h_big} 高 y = {y1100}")
         );
         win.close();
         pump(200);
