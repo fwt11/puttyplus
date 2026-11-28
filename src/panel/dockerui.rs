@@ -789,6 +789,189 @@ pub fn overview_of(rows: &[ContainerInfo]) -> Overview {
     ov
 }
 
+/* ================= 阶段 198：镜像 / 卷 / 网络页的概览 =================
+ *
+ * ⚠️ **和容器页同一个口径**：概览数的是**全部**（不是筛选后）⇒ 筛选变了
+ *   概览不变（用户才能拿它当「这台机器的底账」）。
+ * ⚠️ **零后端改动**：数据全在**已有的行**里（`ImageInfo` / `VolumeInfo` /
+ *   `NetInfo`）⇒ 不用多跑一条远程命令。
+ */
+
+/// **镜像页的概览**（纯函数 ⇒ 可单测）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ImagesOverview {
+    /// 镜像总数。
+    pub total: usize,
+    /// **仓库数**（同名算一个；`<none>` 不算仓库）。
+    pub repos: usize,
+    /// **悬空镜像**数（`<none>`：既没仓库名也没标签 ⇒ 白占磁盘）。
+    pub dangling: usize,
+    /// 占用空间合计（字节）。
+    pub bytes: u64,
+}
+
+/// **概览卡那一排**（阶段 195 的容器页 ＋ 阶段 198 的镜像 / 卷 / 网络页共用）。
+///
+/// ⚠️ **为什么要一个函数**：四个页面各摆一排 ⇒ 各写一遍 margin 迟早不一样
+///   ⇒ 收在这里（改一次，四页一起变）。
+fn cards_row(cards: &[gtk::Box]) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    row.set_margin_start(10);
+    row.set_margin_end(10);
+    row.set_margin_top(8);
+    for c in cards {
+        row.append(c);
+    }
+    row
+}
+
+/// 算**镜像页的概览**（纯函数 ⇒ 可单测；不碰 GTK）。
+pub fn images_overview(rows: &[docker::ImageInfo]) -> ImagesOverview {
+    let mut ov = ImagesOverview::default();
+    let mut repos: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    for r in rows {
+        ov.total += 1;
+        if r.repository != "<none>" {
+            repos.insert(r.repository.as_str());
+        }
+        // ⚠️ **悬空**的判据跟 `image_full_name` 同一口径（那边 `<none>` 的
+        //   标签 = 悬空镜像）⇒ 两处别各写各的。
+        if r.repository == "<none>" || r.tag == "<none>" {
+            ov.dangling += 1;
+        }
+        // ⚠️ **解析不了就当 0**（docker 的原文偶有怪格式 ⇒ 不能因为一个
+        //   镜像的大小不认识就把整个合计算崩）。
+        ov.bytes = ov
+            .bytes
+            .saturating_add(docker::parse_size_bytes(&r.size).unwrap_or(0));
+    }
+    ov.repos = repos.len();
+    ov
+}
+
+/// **卷页的概览**（纯函数 ⇒ 可单测）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VolumesOverview {
+    /// 卷总数。
+    pub total: usize,
+    /// **驱动**种类数（`local` / `nfs` / …）。
+    pub drivers: usize,
+}
+
+/// 算**卷页的概览**（纯函数 ⇒ 可单测；不碰 GTK）。
+pub fn volumes_overview(rows: &[docker::VolumeInfo]) -> VolumesOverview {
+    let mut ov = VolumesOverview::default();
+    let mut drivers: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    for r in rows {
+        ov.total += 1;
+        drivers.insert(r.driver.as_str());
+    }
+    ov.drivers = drivers.len();
+    ov
+}
+
+/// **网络页的概览**（纯函数 ⇒ 可单测）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NetworksOverview {
+    /// 网络总数。
+    pub total: usize,
+    /// **自定义网络**个数（docker 自带的 `bridge` / `host` / `none` 不算）。
+    pub custom: usize,
+    /// **默认网络**个数（`bridge` / `host` / `none` ⇒ 远端会拒绝删）。
+    pub default: usize,
+}
+
+/// 算**网络页的概览**（纯函数 ⇒ 可单测；不碰 GTK）。
+pub fn networks_overview(rows: &[docker::NetInfo]) -> NetworksOverview {
+    let mut ov = NetworksOverview::default();
+    for r in rows {
+        ov.total += 1;
+        // ⚠️ **判据跟后端同一个函数**（`bridge` / `host` / `none` 删不掉）
+        //   ⇒ 别在这里另写一份名单（两处名单会走偏）。
+        if docker::is_default_network(&r.name) {
+            ov.default += 1;
+        } else {
+            ov.custom += 1;
+        }
+    }
+    ov
+}
+
+/// **大小（SI，1000 基）**的显示文案。
+///
+/// ⚠️ **为什么不用 [`human_size_bin`]**：docker 报的大小是 **SI**
+///   （`6.14kB` / `1.5GB` ⇒ 1000 基）⇒ 用 1024 基显示会**偏小约 7%**
+///   ⇒ 解析用 [`docker::parse_size_bytes`]（它按 1000 解析）⇒ 显示也得配套。
+fn human_size_si(n: u64) -> String {
+    const K: f64 = 1000.0;
+    let v = n as f64;
+    if v < K {
+        return format!("{n} B");
+    }
+    if v < K * K {
+        return format!("{:.2}KB", v / K);
+    }
+    if v < K * K * K {
+        return format!("{:.2}MB", v / (K * K));
+    }
+    if v < K * K * K * K {
+        return format!("{:.2}GB", v / (K * K * K));
+    }
+    format!("{:.2}TB", v / (K * K * K * K))
+}
+
+/// 阶段 198：**镜像页的分类**（跟容器页的 [`Filter`] 一个套路）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageFilter {
+    /// 全部。
+    All,
+    /// **只看悬空的**（`<none>`：白占磁盘的那些）。
+    Dangling,
+}
+
+/// 阶段 198：**网络页的分类**。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetFilter {
+    /// 全部。
+    All,
+    /// 只看**自定义**的（docker 自带的 `bridge` / `host` / `none` 不算）。
+    Custom,
+    /// 只看**默认网络**（`bridge` / `host` / `none` ⇒ 删不掉）。
+    Default,
+}
+
+/// 阶段 198：**镜像页的概览卡**（页面顶部那一排）。
+pub struct ImagesCards {
+    /// 卡片那一排（塞进页面顶部）。
+    pub row: gtk::Box,
+    /// 「镜像 N 个」。
+    pub total: crate::uikit::StatCard,
+    /// 「占用空间」。
+    pub size: crate::uikit::StatCard,
+    /// 「悬空镜像」（带环形仪表）。
+    pub dangling: crate::uikit::StatCard,
+}
+
+/// 阶段 198：**卷页的概览卡**。
+pub struct VolumesCards {
+    /// 卡片那一排（塞进页面顶部）。
+    pub row: gtk::Box,
+    /// 「卷 N 个」。
+    pub total: crate::uikit::StatCard,
+    /// 「驱动」。
+    pub drivers: crate::uikit::StatCard,
+}
+
+/// 阶段 198：**网络页的概览卡**。
+pub struct NetworksCards {
+    /// 卡片那一排（塞进页面顶部）。
+    pub row: gtk::Box,
+    /// 「网络 N 个」。
+    pub total: crate::uikit::StatCard,
+    /// 「默认网络」（`bridge` / `host` / `none` ⇒ 删不掉；带环形仪表）。
+    pub default: crate::uikit::StatCard,
+}
+
 /// **容器表格的响应式分档**（阶段 171 / UI-02，治 P0-1）。
 ///
 /// ⚠️ **为什么要有分档**：默认主窗 1200×780 扣掉侧栏只剩 ~960px，而六列
@@ -1225,6 +1408,20 @@ pub struct DockerUi {
     images_query: RefCell<String>,
     volumes_query: RefCell<String>,
     networks_query: RefCell<String>,
+    /// 阶段 198：**镜像页的概览卡**（总数 / 占用空间 / 悬空）。
+    images_cards: ImagesCards,
+    /// 阶段 198：**卷页的概览卡**（卷数 / 驱动数）。
+    volumes_cards: VolumesCards,
+    /// 阶段 198：**网络页的概览卡**（网络数 / 自定义 / 默认）。
+    networks_cards: NetworksCards,
+    /// 阶段 198：**镜像页的分类**（全部 / 悬空）。
+    images_filter: Cell<ImageFilter>,
+    /// 阶段 198：**网络页的分类**（全部 / 自定义 / 默认）。
+    networks_filter: Cell<NetFilter>,
+    /// 阶段 198：镜像页的**分类按钮**（带计数 ⇒ 刷新时改文字）。
+    images_filter_btns: Vec<gtk::ToggleButton>,
+    /// 阶段 198：网络页的**分类按钮**（带计数 ⇒ 刷新时改文字）。
+    networks_filter_btns: Vec<gtk::ToggleButton>,
     /// ⚠️ **为什么留着**：操作做完会**重新列一遍镜像** ⇒ 刷新那条消息
     ///   （「共 45 个镜像」）会把操作结果**冲掉** ⇒ 用户看不到「打标签
     ///   成功」⇒ 结果得**刷新之后再贴回去**。
@@ -2241,6 +2438,86 @@ impl DockerUi {
         crate::uikit::set_count(&self.filter_btns[2], tr("已停止"), ov.stopped);
     }
 
+    /// 阶段 198：把**镜像页的概览卡**刷成最新数字。
+    ///
+    /// ⚠️ **数的是全部镜像**（不是筛选后）⇒ 筛选变了概览不变（用户才能拿
+    ///   它当「这台机器的底账」）。
+    fn sync_images_cards(&self) {
+        let rows = self.images_all.borrow();
+        let ov = images_overview(&rows);
+        self.images_cards.total.set_value(&ov.total.to_string());
+        self.images_cards
+            .total
+            .set_sub(&trf!("{n} 个仓库", n = ov.repos));
+        self.images_cards.size.set_value(&human_size_si(ov.bytes));
+        self.images_cards
+            .size
+            .set_sub(&trf!("{n} 个悬空镜像", n = ov.dangling));
+        self.images_cards.dangling.set_value(&trf!(
+            "{d} / {t}",
+            d = ov.dangling,
+            t = ov.total
+        ));
+        self.images_cards.dangling.set_gauge(ov.dangling, ov.total);
+        // 分类按钮的计数（「全部」＝总数，「悬空」＝白占磁盘的那些）。
+        crate::uikit::set_count(&self.images_filter_btns[0], tr("全部"), ov.total);
+        crate::uikit::set_count(&self.images_filter_btns[1], tr("悬空"), ov.dangling);
+    }
+
+    /// 阶段 198：把**卷页的概览卡**刷成最新数字。
+    fn sync_volumes_cards(&self) {
+        let rows = self.volumes_all.borrow();
+        let ov = volumes_overview(&rows);
+        self.volumes_cards.total.set_value(&ov.total.to_string());
+        self.volumes_cards
+            .total
+            .set_sub(&trf!("{n} 种驱动", n = ov.drivers));
+        // ⚠️ **「最常见的驱动」**：卷表里驱动是**一列** ⇒ 用户一眼就能看到
+        //   自己有几种存储；卡上写最常见的那种 ＋ 用它的卷数。
+        //   ⚠️ **并列时要定一个顺序**（否则每次刷新可能换来换去）⇒ 按名字
+        //   倒序取第一个（`max_by` 在并列时取最后一个 ⇒ 这里显式反着比）。
+        let mut counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+        for v in rows.iter() {
+            *counts.entry(v.driver.as_str()).or_insert(0) += 1;
+        }
+        let top = counts
+            .iter()
+            .max_by(|a, b| a.1.cmp(b.1).then_with(|| b.0.cmp(a.0)))
+            .map(|(name, n)| (name.to_string(), *n));
+        match top {
+            Some((name, n)) => {
+                self.volumes_cards.drivers.set_value(&name);
+                self.volumes_cards
+                    .drivers
+                    .set_sub(&trf!("{n} 个卷用它", n = n));
+            }
+            None => {
+                self.volumes_cards.drivers.set_value("—");
+                self.volumes_cards.drivers.set_sub(&trf!("{n} 个卷用它", n = 0));
+            }
+        }
+    }
+
+    /// 阶段 198：把**网络页的概览卡**刷成最新数字。
+    fn sync_networks_cards(&self) {
+        let rows = self.networks_all.borrow();
+        let ov = networks_overview(&rows);
+        self.networks_cards.total.set_value(&ov.total.to_string());
+        self.networks_cards
+            .total
+            .set_sub(&trf!("{n} 个自定义", n = ov.custom));
+        self.networks_cards.default.set_value(&trf!(
+            "{d} / {t}",
+            d = ov.default,
+            t = ov.total
+        ));
+        self.networks_cards.default.set_gauge(ov.default, ov.total);
+        // 分类按钮的计数。
+        crate::uikit::set_count(&self.networks_filter_btns[0], tr("全部"), ov.total);
+        crate::uikit::set_count(&self.networks_filter_btns[1], tr("自定义"), ov.custom);
+        crate::uikit::set_count(&self.networks_filter_btns[2], tr("默认"), ov.default);
+    }
+
     /// 失败：清空表格 + 说清楚为什么（**中文 + 怎么办**）。
     fn fail(&self, msg: &str) {
         self.model.clear();
@@ -3168,13 +3445,11 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
         &trf!("{p} 个 compose 项目", p = 0),
         crate::uikit::gauge(0, 1),
     );
-    let cards = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    cards.set_margin_start(10);
-    cards.set_margin_end(10);
-    cards.set_margin_top(8);
-    cards.append(&overview_cpu.root);
-    cards.append(&overview_mem.root);
-    cards.append(&overview_run.root);
+    let cards = cards_row(&[
+        overview_cpu.root.clone(),
+        overview_mem.root.clone(),
+        overview_run.root.clone(),
+    ]);
 
     // ---- 表格（**树形**）----
     let types: Vec<glib::Type> = (0..N_COLS).map(|_| glib::Type::STRING).collect();
@@ -3575,6 +3850,23 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     images_bar.set_margin_end(6);
     images_bar.set_margin_top(4);
     images_bar.append(&images_search);
+    // ⚠️ **阶段 198：分类按钮（带计数）** ——「全部 / 悬空」。
+    //   「悬空」（`<none>`）= **白占磁盘**的镜像 ⇒ 一键筛出来比在几十个镜像
+    //   里翻快得多。
+    let images_filter_labels = [
+        format!("{} 0", tr("全部")),
+        format!("{} 0", tr("悬空")),
+    ];
+    let images_filter_btns = crate::uikit::exclusive_toggles(
+        &images_filter_labels.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
+    );
+    let images_filter_seg = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    images_filter_seg.add_css_class("pp-segmented");
+    images_filter_seg.set_valign(gtk::Align::Center);
+    for b in &images_filter_btns {
+        images_filter_seg.append(b);
+    }
+    images_bar.append(&images_filter_seg);
     images_bar.append(&images_push_btn);
     images_bar.append(&images_export_btn);
     images_bar.append(&images_tag_btn);
@@ -3615,12 +3907,83 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     networks_bar.set_margin_end(6);
     networks_bar.set_margin_top(4);
     networks_bar.append(&networks_search);
+    // ⚠️ **阶段 198：分类按钮（带计数）** ——「全部 / 自定义 / 默认」。
+    //   docker 自带的 `bridge` / `host` / `none` **删不掉**（冒烟里就有这条）
+    //   ⇒ 分出来才看得清「哪些是我自己建的、哪些是能删的」。
+    let networks_filter_labels = [
+        format!("{} 0", tr("全部")),
+        format!("{} 0", tr("自定义")),
+        format!("{} 0", tr("默认")),
+    ];
+    let networks_filter_btns = crate::uikit::exclusive_toggles(
+        &networks_filter_labels.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
+    );
+    let networks_filter_seg = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    networks_filter_seg.add_css_class("pp-segmented");
+    networks_filter_seg.set_valign(gtk::Align::Center);
+    for b in &networks_filter_btns {
+        networks_filter_seg.append(b);
+    }
+    networks_bar.append(&networks_filter_seg);
     networks_bar.append(&networks_remove_btn);
     networks_bar.append(&networks_hint);
 
-    let (images_root, images_empty) = flat_page_with_bar(&images_view, Some(&images_bar));
-    let (volumes_root, volumes_empty) = flat_page_with_bar(&volumes_view, Some(&volumes_bar));
-    let (networks_root, networks_empty) = flat_page_with_bar(&networks_view, Some(&networks_bar));
+    // ---- 阶段 198：**概览卡**（三页各一排，跟容器页同一个构件）----
+    //
+    // ⚠️ **零后端改动**：数据全在**已有的行**里 ⇒ 不用多跑一条远程命令。
+    // ⚠️ **占位文字也复用运行时那几条**（`trf!`）⇒ 不必新增 i18n 条目。
+    let images_card_total =
+        crate::uikit::stat_card(tr("镜像"), "0", &trf!("{n} 个仓库", n = 0), None);
+    let images_card_size = crate::uikit::stat_card(
+        tr("占用空间"),
+        "0 B",
+        &trf!("{n} 个悬空镜像", n = 0),
+        None,
+    );
+    let images_card_dangling = crate::uikit::stat_card_with_side(
+        tr("悬空镜像"),
+        "0 / 0",
+        tr("白占磁盘，可以删"),
+        crate::uikit::gauge(0, 1),
+    );
+    let images_cards_row = cards_row(&[
+        images_card_total.root.clone(),
+        images_card_size.root.clone(),
+        images_card_dangling.root.clone(),
+    ]);
+
+    let volumes_card_total =
+        crate::uikit::stat_card(tr("卷"), "0", &trf!("{n} 种驱动", n = 0), None);
+    let volumes_card_driver = crate::uikit::stat_card(
+        tr("驱动"),
+        "—",
+        &trf!("{n} 个卷用它", n = 0),
+        None,
+    );
+    let volumes_cards_row = cards_row(&[
+        volumes_card_total.root.clone(),
+        volumes_card_driver.root.clone(),
+    ]);
+
+    let networks_card_total =
+        crate::uikit::stat_card(tr("网络"), "0", &trf!("{n} 个自定义", n = 0), None);
+    let networks_card_default = crate::uikit::stat_card_with_side(
+        tr("默认网络"),
+        "0 / 0",
+        tr("bridge / host / none，删不掉"),
+        crate::uikit::gauge(0, 1),
+    );
+    let networks_cards_row = cards_row(&[
+        networks_card_total.root.clone(),
+        networks_card_default.root.clone(),
+    ]);
+
+    let (images_root, images_empty) =
+        flat_page_with_bar(&images_view, Some(&images_cards_row), Some(&images_bar));
+    let (volumes_root, volumes_empty) =
+        flat_page_with_bar(&volumes_view, Some(&volumes_cards_row), Some(&volumes_bar));
+    let (networks_root, networks_empty) =
+        flat_page_with_bar(&networks_view, Some(&networks_cards_row), Some(&networks_bar));
 
     // ---- 阶段 115：顶层的四个分段（容器 / 镜像 / 卷 / 网络）----
     //
@@ -4201,6 +4564,27 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
         images_query: RefCell::new(String::new()),
         volumes_query: RefCell::new(String::new()),
         networks_query: RefCell::new(String::new()),
+        // ⚠️ **阶段 198**：三页的概览卡 ＋ 两个页的分类按钮。
+        images_cards: ImagesCards {
+            row: images_cards_row.clone(),
+            total: images_card_total,
+            size: images_card_size,
+            dangling: images_card_dangling,
+        },
+        volumes_cards: VolumesCards {
+            row: volumes_cards_row.clone(),
+            total: volumes_card_total,
+            drivers: volumes_card_driver,
+        },
+        networks_cards: NetworksCards {
+            row: networks_cards_row.clone(),
+            total: networks_card_total,
+            default: networks_card_default,
+        },
+        images_filter: Cell::new(ImageFilter::All),
+        networks_filter: Cell::new(NetFilter::All),
+        images_filter_btns: images_filter_btns.clone(),
+        networks_filter_btns: networks_filter_btns.clone(),
         volumes_store: volumes_store.clone(),
         volumes_view: volumes_view.clone(),
         networks_store: networks_store.clone(),
@@ -4424,6 +4808,30 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
             refilter_images(&u);
         });
     }
+
+    // ---- 阶段 198：镜像页 / 网络页的**分类按钮**（带计数）----
+    //
+    // ⚠️ **只认「被点亮的那颗」**：GTK 的按钮组在切换时会把**别的**也
+    //   `toggled` 一下（它们变成未选中）⇒ 不看 `is_active()` 就会把分类
+    //   改成「未选中那颗」。
+    {
+        let u = Rc::downgrade(&ui);
+        for (btn, f) in images_filter_btns
+            .iter()
+            .cloned()
+            .zip([ImageFilter::All, ImageFilter::Dangling])
+        {
+            let u = u.clone();
+            btn.connect_toggled(move |b| {
+                let Some(u) = u.upgrade() else { return };
+                if !b.is_active() {
+                    return;
+                }
+                u.images_filter.set(f);
+                refilter_images(&u);
+            });
+        }
+    }
     {
         let u = Rc::downgrade(&ui);
         volumes_search.connect_search_changed(move |s| {
@@ -4439,6 +4847,25 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
             *u.networks_query.borrow_mut() = s.text().to_string();
             refilter_networks(&u);
         });
+    }
+
+    {
+        let u = Rc::downgrade(&ui);
+        for (btn, f) in networks_filter_btns
+            .iter()
+            .cloned()
+            .zip([NetFilter::All, NetFilter::Custom, NetFilter::Default])
+        {
+            let u = u.clone();
+            btn.connect_toggled(move |b| {
+                let Some(u) = u.upgrade() else { return };
+                if !b.is_active() {
+                    return;
+                }
+                u.networks_filter.set(f);
+                refilter_networks(&u);
+            });
+        }
     }
 
     // 主线程接收循环（**弱引用** ⇒ 面板关了这条循环自己会结束）。
@@ -7307,6 +7734,90 @@ pub fn filter_labels_for_test(st: &Rc<PanelState>) -> Vec<String> {
         .collect()
 }
 
+/// 测试钩子：**镜像页概览卡**上的三个大数字（镜像数 / 占用空间 / 悬空）。
+pub fn images_cards_for_test(st: &Rc<PanelState>) -> Option<(String, String, String)> {
+    let slot = st.docker_ui.borrow();
+    let ui = slot.as_ref()?;
+    Some((
+        ui.images_cards.total.value.text().to_string(),
+        ui.images_cards.size.value.text().to_string(),
+        ui.images_cards.dangling.value.text().to_string(),
+    ))
+}
+
+/// 测试钩子：**卷页概览卡**上的两个大数字（卷数 / 最常见的驱动）。
+pub fn volumes_cards_for_test(st: &Rc<PanelState>) -> Option<(String, String)> {
+    let slot = st.docker_ui.borrow();
+    let ui = slot.as_ref()?;
+    Some((
+        ui.volumes_cards.total.value.text().to_string(),
+        ui.volumes_cards.drivers.value.text().to_string(),
+    ))
+}
+
+/// 测试钩子：**网络页概览卡**上的两个大数字（网络数 / 默认网络）。
+pub fn networks_cards_for_test(st: &Rc<PanelState>) -> Option<(String, String)> {
+    let slot = st.docker_ui.borrow();
+    let ui = slot.as_ref()?;
+    Some((
+        ui.networks_cards.total.value.text().to_string(),
+        ui.networks_cards.default.value.text().to_string(),
+    ))
+}
+
+/// 测试钩子：**镜像页分类按钮**上的文字（带计数 ⇒ 「全部 6」这种）。
+pub fn images_filter_labels_for_test(st: &Rc<PanelState>) -> Vec<String> {
+    let slot = st.docker_ui.borrow();
+    let Some(ui) = slot.as_ref() else {
+        return Vec::new();
+    };
+    ui.images_filter_btns
+        .iter()
+        .map(|b| b.label().unwrap_or_default().to_string())
+        .collect()
+}
+
+/// 测试钩子：**网络页分类按钮**上的文字（带计数 ⇒ 「全部 6」这种）。
+pub fn networks_filter_labels_for_test(st: &Rc<PanelState>) -> Vec<String> {
+    let slot = st.docker_ui.borrow();
+    let Some(ui) = slot.as_ref() else {
+        return Vec::new();
+    };
+    ui.networks_filter_btns
+        .iter()
+        .map(|b| b.label().unwrap_or_default().to_string())
+        .collect()
+}
+
+/// 测试钩子：**点一下**镜像页的第 n 颗分类按钮（返回点完之后的行数）。
+///
+/// ⚠️ **点完再数**：借用得先放掉（`images_rows_for_test` 自己也要借）。
+pub fn images_filter_click_for_test(st: &Rc<PanelState>, idx: usize) -> usize {
+    {
+        let slot = st.docker_ui.borrow();
+        let Some(ui) = slot.as_ref() else { return 0 };
+        let Some(btn) = ui.images_filter_btns.get(idx).cloned() else {
+            return 0;
+        };
+        // ⚠️ `toggled` 是**同步**发的 ⇒ 处理器当场就把表重建好了。
+        btn.set_active(true);
+    }
+    images_rows_for_test(st).len()
+}
+
+/// 测试钩子：**点一下**网络页的第 n 颗分类按钮（返回点完之后的行数）。
+pub fn networks_filter_click_for_test(st: &Rc<PanelState>, idx: usize) -> usize {
+    {
+        let slot = st.docker_ui.borrow();
+        let Some(ui) = slot.as_ref() else { return 0 };
+        let Some(btn) = ui.networks_filter_btns.get(idx).cloned() else {
+            return 0;
+        };
+        btn.set_active(true);
+    }
+    networks_rows_for_test(st).len()
+}
+
 pub fn set_rows_for_test(st: &Rc<PanelState>, rows: Vec<ContainerInfo>) {
 
     let slot = st.docker_ui.borrow();
@@ -8533,6 +9044,135 @@ mod tests {
         assert_eq!(ov.projects, 0);
     }
 
+    /// 阶段 198：镜像页的概览（总数 / 仓库数 / 悬空 / 占用空间）。
+    #[test]
+    fn 镜像概览的四个数() {
+        let rows = vec![
+            docker::ImageInfo {
+                repository: "nginx".into(),
+                tag: "latest".into(),
+                id: "aaa".into(),
+                size: "1.5GB".into(),
+                created: "3 days ago".into(),
+            },
+            docker::ImageInfo {
+                repository: "nginx".into(),
+                tag: "1.25".into(),
+                id: "bbb".into(),
+                size: "500MB".into(),
+                created: "1 day ago".into(),
+            },
+            docker::ImageInfo {
+                repository: "<none>".into(),
+                tag: "<none>".into(),
+                id: "ccc".into(),
+                size: "0B".into(),
+                created: "1 hour ago".into(),
+            },
+        ];
+        let ov = images_overview(&rows);
+        assert_eq!(ov.total, 3);
+        // ⚠️ 仓库**按名字去重**（两个 nginx 算一个）⇒ 且 `<none>` 不算仓库。
+        assert_eq!(ov.repos, 1);
+        assert_eq!(ov.dangling, 1);
+        // ⚠️ 大小按 **SI**（1000 基）解析：1.5GB + 500MB + 0B。
+        assert_eq!(ov.bytes, 1_500_000_000 + 500_000_000);
+    }
+
+    /// 阶段 198：**只有一个镜像、且是悬空的**时，仓库数是 0（不是 1）。
+    #[test]
+    fn 镜像概览在空列表与纯悬空上() {
+        let ov = images_overview(&[]);
+        assert_eq!(ov.total, 0);
+        assert_eq!(ov.repos, 0);
+        assert_eq!(ov.dangling, 0);
+        assert_eq!(ov.bytes, 0);
+
+        let rows = vec![docker::ImageInfo {
+            repository: "<none>".into(),
+            tag: "<none>".into(),
+            id: "ccc".into(),
+            size: "12MB".into(),
+            created: String::new(),
+        }];
+        let ov = images_overview(&rows);
+        assert_eq!(ov.total, 1);
+        assert_eq!(ov.repos, 0, "悬空镜像没有仓库名");
+        assert_eq!(ov.dangling, 1);
+        assert_eq!(ov.bytes, 12_000_000);
+    }
+
+    /// 阶段 198：卷页的概览（总数 / 驱动种类数）。
+    #[test]
+    fn 卷概览的数() {
+        let rows = vec![
+            docker::VolumeInfo {
+                name: "a".into(),
+                driver: "local".into(),
+            },
+            docker::VolumeInfo {
+                name: "b".into(),
+                driver: "local".into(),
+            },
+            docker::VolumeInfo {
+                name: "c".into(),
+                driver: "nfs".into(),
+            },
+        ];
+        let ov = volumes_overview(&rows);
+        assert_eq!(ov.total, 3);
+        assert_eq!(ov.drivers, 2, "local ＋ nfs ＝ 2 种驱动");
+        assert_eq!(volumes_overview(&[]).drivers, 0);
+    }
+
+    /// 阶段 198：网络页的概览（总数 / 自定义 / 默认）。
+    ///
+    /// ⚠️ **判据必须跟后端一致**（`bridge` / `host` / `none` 删不掉）。
+    #[test]
+    fn 网络概览分得清默认与自定义() {
+        let rows = vec![
+            docker::NetInfo {
+                name: "bridge".into(),
+                driver: "bridge".into(),
+                scope: "local".into(),
+            },
+            docker::NetInfo {
+                name: "host".into(),
+                driver: "host".into(),
+                scope: "local".into(),
+            },
+            docker::NetInfo {
+                name: "none".into(),
+                driver: "null".into(),
+                scope: "local".into(),
+            },
+            docker::NetInfo {
+                name: "my-net".into(),
+                driver: "bridge".into(),
+                scope: "local".into(),
+            },
+        ];
+        let ov = networks_overview(&rows);
+        assert_eq!(ov.total, 4);
+        assert_eq!(ov.default, 3, "bridge / host / none 算默认");
+        assert_eq!(ov.custom, 1);
+        // ⚠️ **跟分类按钮的口径一致**（点「默认」就得到这 3 行）。
+        let d = rows
+            .iter()
+            .filter(|n| docker::is_default_network(&n.name))
+            .count();
+        assert_eq!(d, ov.default);
+    }
+
+    /// 阶段 198：大小显示走 **SI**（1000 基，docker 报的就是这个）。
+    #[test]
+    fn 大小显示是SI() {
+        assert_eq!(human_size_si(0), "0 B");
+        assert_eq!(human_size_si(999), "999 B");
+        assert_eq!(human_size_si(1_500_000_000), "1.50GB");
+        assert_eq!(human_size_si(500_000_000), "500.00MB");
+    }
+
     /// 分档阈值：跟 [`ColumnDensity::for_width`] 的进入阈值一致。
     ///
     /// ⚠️ **默认主窗 1200×780 扣掉侧栏 230 ⇒ 内容区约 960px**
@@ -9711,7 +10351,7 @@ fn files_table() -> (gtk::TreeStore, gtk::TreeView) {
 
 /// 把一张表包进**能滚动的页面**（表格占满 + 上下留白）。
 fn flat_page(view: &gtk::TreeView) -> gtk::Box {
-    flat_page_with_bar(view, None).0
+    flat_page_with_bar(view, None, None).0
 }
 
 /// 把一张表包进**能滚动的页面**（可选：表格上面加一条**操作条**）。
@@ -9728,8 +10368,13 @@ fn flat_page(view: &gtk::TreeView) -> gtk::Box {
 ///
 /// 返回 `(整页, 错态空态)`——空态由调用方塞进 [`DockerUi`]（重试按钮
 /// 要接到「重刷这一段」的回调上）。
+/// 建一个「**顶部 ＋ 工具条 ＋ 满高的表**」的页面（镜像 / 卷 / 网络三页）。
+///
+/// ⚠️ **阶段 198：多了 `top`**（概览卡那一排）⇒ 概览在工具条**上面**
+///   （跟容器页同一个顺序：先看整体，再操作）。
 fn flat_page_with_bar(
     view: &gtk::TreeView,
+    top: Option<&gtk::Box>,
     bar: Option<&gtk::Box>,
 ) -> (gtk::Box, crate::emptystate::DynamicEmptyState) {
     let scroll = gtk::ScrolledWindow::new();
@@ -9746,6 +10391,9 @@ fn flat_page_with_bar(
     overlay.add_overlay(&empty.root);
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
     root.set_margin_bottom(6);
+    if let Some(t) = top {
+        root.append(t);
+    }
     if let Some(b) = bar {
         root.append(b);
     }
@@ -9873,10 +10521,18 @@ fn refilter_images(ui: &Rc<DockerUi>) {
     ui.restoring.set(true);
     let q = ui.images_query.borrow().to_ascii_lowercase();
     let all = ui.images_all.borrow().clone();
+    // ⚠️ **阶段 198：分类**（「全部」/「悬空」）⇒ 与搜索词**叠加**。
+    let filt = ui.images_filter.get();
     ui.images_store.clear();
     let mut found: Option<gtk::TreeIter> = None;
     let mut shown = 0usize;
     for i in all.iter() {
+        // ⚠️ **悬空的判据**：仓库或标签是 `<none>`（跟 `image_full_name`
+        //   同一口径）⇒ 白占磁盘的那些。
+        let dangling = i.repository == "<none>" || i.tag == "<none>";
+        if filt == ImageFilter::Dangling && !dangling {
+            continue;
+        }
         if !q.is_empty() {
             let hit = i.repository.to_ascii_lowercase().contains(&q)
                 || i.tag.to_ascii_lowercase().contains(&q)
@@ -9921,6 +10577,8 @@ fn refilter_images(ui: &Rc<DockerUi>) {
         trf!("显示 {s} / 共 {n} 个镜像", s = shown, n = total)
     };
     ui.set_segment_status(SEG_IMAGES, &msg);
+    // ⚠️ **阶段 198**：概览卡跟着数据走（数的是**全部**镜像，不是筛出来的）。
+    ui.sync_images_cards();
 }
 
 /// 镜像的**完整名字**（`仓库:标签`；悬空镜像只有仓库）。
@@ -9990,6 +10648,8 @@ fn refilter_volumes(ui: &Rc<DockerUi>) {
         trf!("显示 {s} / 共 {n} 个卷", s = shown, n = total)
     };
     ui.set_segment_status(SEG_VOLUMES, &msg);
+    // ⚠️ **阶段 198**：概览卡跟着数据走。
+    ui.sync_volumes_cards();
 }
 
 /// 填**网络表** ＋ 更新状态行（阶段 115）。
@@ -10008,10 +10668,19 @@ fn refilter_networks(ui: &Rc<DockerUi>) {
     ui.restoring.set(true);
     let q = ui.networks_query.borrow().to_ascii_lowercase();
     let all = ui.networks_all.borrow().clone();
+    // ⚠️ **阶段 198：分类**（「全部」/「自定义」/「默认」）⇒ 与搜索词叠加。
+    let filt = ui.networks_filter.get();
     ui.networks_store.clear();
     let mut found: Option<gtk::TreeIter> = None;
     let mut shown = 0usize;
     for x in all.iter() {
+        // ⚠️ **判据跟后端同一个函数**（`bridge` / `host` / `none` 删不掉）。
+        let is_default = docker::is_default_network(&x.name);
+        match filt {
+            NetFilter::Custom if is_default => continue,
+            NetFilter::Default if !is_default => continue,
+            _ => {}
+        }
         if !q.is_empty() {
             let hit = x.name.to_ascii_lowercase().contains(&q)
                 || x.driver.to_ascii_lowercase().contains(&q)
@@ -10047,6 +10716,8 @@ fn refilter_networks(ui: &Rc<DockerUi>) {
         trf!("显示 {s} / 共 {n} 个网络", s = shown, n = total)
     };
     ui.set_segment_status(SEG_NETWORKS, &msg);
+    // ⚠️ **阶段 198**：概览卡跟着数据走。
+    ui.sync_networks_cards();
 }
 
 /* ---------------- 阶段 116：文件页 ---------------- */

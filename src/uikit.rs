@@ -252,6 +252,34 @@ pub fn count_button(text: &str) -> gtk::Button {
     b
 }
 
+/// 建一组**互斥**的分类按钮（**单选**语义）。
+///
+/// ⚠️ **为什么收进构件层**：容器页（阶段 195）、镜像页 / 网络页（阶段 198）
+///   都要「几颗只能选一颗的按钮」⇒ 每页各写一遍必然走样。
+///
+/// ⚠️ **为什么用 `set_group`、不自己写锁**：GTK 的按钮组天生就是**单选**
+///   ⇒ 点已选中的那颗**不会**把它关掉（正是我们要的）⇒ 容器页当年手写的
+///   那把「锁」（关掉别人会**又触发别人的 toggled** ⇒ 不挡一下就递归）
+///   在这里不必重演。
+pub fn exclusive_toggles(labels: &[&str]) -> Vec<gtk::ToggleButton> {
+    let mut out: Vec<gtk::ToggleButton> = Vec::new();
+    let mut group: Option<gtk::ToggleButton> = None;
+    for l in labels {
+        let b = gtk::ToggleButton::with_label(l);
+        b.add_css_class("flat");
+        match &group {
+            Some(g) => b.set_group(Some(g)),
+            None => group = Some(b.clone()),
+        }
+        out.push(b);
+    }
+    // ⚠️ **默认选第一颗**（不然三颗都灰着，用户不知道该点哪颗）。
+    if let Some(first) = out.first() {
+        first.set_active(true);
+    }
+    out
+}
+
 /// 改**带计数分类按钮**的文字（`label` ＋ 计数）。
 ///
 /// ⚠️ **为什么单独一个函数**：按钮文字的拼法（「全部 6」）散在多处

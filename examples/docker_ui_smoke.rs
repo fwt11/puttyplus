@@ -3151,6 +3151,47 @@ fn main() {
             format!("共 {} 行", imgs.len())
         );
 
+        // ---- 阶段 198：**概览卡 ＋ 带计数的分类按钮** ----
+        //
+        // ⚠️ **断言是相对的**（不写死个数）：本机镜像数会变 ⇒ 只断言
+        //   「卡上的数 == 表里的行数」「按钮上的计数 == 真数」⇒ 与环境无关。
+        let cards = dockerui::images_cards_for_test(&panel2.st).unwrap_or_default();
+        let dangling = imgs
+            .iter()
+            .filter(|r| r.0 == "<none>" || r.1 == "<none>")
+            .count();
+        check!(
+            "㉚ 镜像页**概览卡**的镜像数 == 表里的行数",
+            cards.0 == imgs.len().to_string(),
+            format!("卡上写 {:?}，表里 {} 行", cards.0, imgs.len())
+        );
+        check!(
+            "㉚ 镜像页概览卡的**悬空数**对得上（{悬空} / {总数}）",
+            cards.2.starts_with(&dangling.to_string()),
+            format!("卡上写 {:?}，真悬空 {dangling} 个", cards.2)
+        );
+        let flabels = dockerui::images_filter_labels_for_test(&panel2.st);
+        check!(
+            "㉚ 镜像页分类按钮**带计数**（全部 N / 悬空 K）",
+            flabels.len() == 2
+                && flabels[0].ends_with(&imgs.len().to_string())
+                && flabels[1].ends_with(&dangling.to_string()),
+            format!("按钮={flabels:?}（表里 {} 行、悬空 {dangling} 个）", imgs.len())
+        );
+        // 点「悬空」⇒ 只剩悬空的；点回「全部」⇒ 恢复。
+        let shown_dangling = dockerui::images_filter_click_for_test(&panel2.st, 1);
+        check!(
+            "㉚ 点「悬空」⇒ 表里**只剩悬空镜像**",
+            shown_dangling == dangling,
+            format!("点完剩 {shown_dangling} 行，真悬空 {dangling} 个")
+        );
+        let shown_all = dockerui::images_filter_click_for_test(&panel2.st, 0);
+        check!(
+            "㉚ 点回「全部」⇒ 行数**恢复**",
+            shown_all == imgs.len(),
+            format!("点完 {shown_all} 行，原来 {} 行", imgs.len())
+        );
+
         // ---- **先清掉上一轮遗留的测试标签**（自愈）----
         //
         // ⚠️ **为什么要有**：上一次跑挂了（断言红）⇒ 标签留在远端 ⇒
@@ -3371,6 +3412,22 @@ fn main() {
             vhint.contains("选中一个卷"),
             format!("提示={vhint:?}")
         );
+
+        // ---- 阶段 198：**卷页的概览卡** ----
+        {
+            let vrows = dockerui::volumes_rows_for_test(&panel2.st);
+            let vcards = dockerui::volumes_cards_for_test(&panel2.st).unwrap_or_default();
+            check!(
+                "㉚ 卷页**概览卡**的卷数 == 表里的行数",
+                vcards.0 == vrows.len().to_string(),
+                format!("卡上写 {:?}，表里 {} 行", vcards.0, vrows.len())
+            );
+            check!(
+                "㉚ 卷页概览卡写出了**驱动名**（不是空）",
+                !vcards.1.is_empty() && vcards.1 != "—",
+                format!("卡上写 {:?}", vcards.1)
+            );
+        }
         if let Ok(base) = std::env::var("PP_DOCKER_SHOT") {
             // ⚠️ **先 pump 一下**（GTK 的重绘是异步的 ⇒ 不 pump 就截 ⇒
             //   截到的是**上一帧**）。
@@ -3499,6 +3556,46 @@ fn main() {
             nhint.contains("选中一个网络"),
             format!("提示={nhint:?}")
         );
+
+        // ---- 阶段 198：**网络页的概览卡 ＋ 带计数的分类按钮** ----
+        {
+            let nrows = dockerui::networks_rows_for_test(&panel2.st);
+            let def = nrows
+                .iter()
+                .filter(|r| r.0 == "bridge" || r.0 == "host" || r.0 == "none")
+                .count();
+            let ncards = dockerui::networks_cards_for_test(&panel2.st).unwrap_or_default();
+            check!(
+                "㉚ 网络页**概览卡**的网络数 == 表里的行数",
+                ncards.0 == nrows.len().to_string(),
+                format!("卡上写 {:?}，表里 {} 行", ncards.0, nrows.len())
+            );
+            check!(
+                "㉚ 网络页概览卡的**默认网络数**对得上（{默认} / {总数}）",
+                ncards.1.starts_with(&def.to_string()),
+                format!("卡上写 {:?}，真默认 {def} 个", ncards.1)
+            );
+            let nlabels = dockerui::networks_filter_labels_for_test(&panel2.st);
+            check!(
+                "㉚ 网络页分类按钮**带计数**（全部 N / 自定义 M / 默认 K）",
+                nlabels.len() == 3
+                    && nlabels[0].ends_with(&nrows.len().to_string())
+                    && nlabels[2].ends_with(&def.to_string()),
+                format!("按钮={nlabels:?}（表里 {} 行、默认 {def} 个）", nrows.len())
+            );
+            let shown_def = dockerui::networks_filter_click_for_test(&panel2.st, 2);
+            check!(
+                "㉚ 点「默认」⇒ 表里**只剩默认网络**",
+                shown_def == def,
+                format!("点完剩 {shown_def} 行，真默认 {def} 个")
+            );
+            let shown_all = dockerui::networks_filter_click_for_test(&panel2.st, 0);
+            check!(
+                "㉚ 点回「全部」⇒ 行数**恢复**",
+                shown_all == nrows.len(),
+                format!("点完 {shown_all} 行，原来 {} 行", nrows.len())
+            );
+        }
         // ---- **默认网络（bridge）** ⇒ 按钮要灰 ＋ 说清为什么 ----
         let nets = dockerui::networks_rows_for_test(&panel2.st);
         if nets.iter().any(|r| r.0 == "bridge") {
