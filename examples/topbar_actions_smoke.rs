@@ -6,6 +6,10 @@
 //! ② 「新建终端，新建数据库，容器几个按钮从『+』里放出来」⇒ 这三颗
 //!    **直出在顶栏右端**，不用点两次。
 //!
+//! ⚠️ **阶段 194 追加**：用户 2026-11-28 19:52 截图报「这好像禁用了，
+//!   点不了」——三颗按钮**有会话时仍然是灰的**。
+//!   ⇒ 断言⑥（开了会话 ⇒ 变亮）＋ 断言⑦（关掉会话 ⇒ 又灰）**钉住它**。
+//!
 //! ⚠️ **为什么用「父容器索引」而不是 x 坐标**：窗口没被 WM 摆过时坐标不
 //!   可靠；GTK4 的 `HeaderBar` 内部是 **start / center / end** 三个盒子 ⇒
 //!   「在 end 组里」就是「在右边」⇒ 稳定且不依赖窗口管理器。
@@ -88,6 +92,11 @@ fn all_buttons_of(header: &gtk::HeaderBar) -> Vec<gtk::Button> {
 }
 
 fn main() {
+    // ⚠️ **配置隔离**（AGENTS.md）：断言⑥要**真的开一个会话** ⇒ 会写
+    //   「最近连接」「布局」等文件 ⇒ 不隔离就会**污染用户的真实配置**。
+    //   ⚠️ 必须在任何 glib 调用**之前**调。
+    let _home = puttyplus::uitest::isolate_configs("topbar");
+
     let fails = std::cell::Cell::new(0usize);
     macro_rules! check {
         ($name:expr, $cond:expr, $detail:expr) => {{
@@ -124,6 +133,9 @@ fn main() {
         // ⚠️ **窗口得有个内容区**（Xvfb 没 WM ⇒ 空窗口的 HeaderBar 会被
         //   压扁 ⇒ 截出来的字竖着；真机上有 WM 不存在这个问题）。
         let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        // ⚠️ **把笔记本放进内容区**：断言⑥要**真的开一个会话** ⇒ 页面得在
+        //   窗口里（否则控件没 realized，`grab_focus` 之类会有警告）。
+        body.append(&tabs.notebook);
         win.set_child(Some(&body));
         win.present();
         pump(40);
@@ -259,11 +271,41 @@ fn main() {
             );
         }
 
+        // ---- ⑥ 开一个会话 ⇒ 那三颗**变亮**（阶段 194 的真 bug）----
+        //
+        // ⚠️ **为什么必须真的开一个会话**：这个 bug 的本质是「**刷新时机**」
+        //   ——纯逻辑测不出来 ⇒ 必须走 `Tabs::open()` 真开一页、走真信号。
+        //
+        // ⚠️ **用户 2026-11-28 19:52 的原话**：「这好像禁用了，点不了」——
+        //   他**有**会话（aly）⇒ 三颗却是灰的。
+        //
+        // ⚠️ **为什么连一个不存在的地址**：这里只关心「有没有会话」这件事
+        //   （跟 `newmenu_smoke` 第 6 节同一手法）⇒ 连不上不影响断言。
+        let opts = puttyplus::args::ConnOptions {
+            proto: "ssh".into(),
+            host: "127.0.0.1".into(),
+            port: 9,
+            user: "nobody".into(),
+            ..Default::default()
+        };
+        tabs.open(&opts);
+        pump(600);
+        let sens: Vec<Option<bool>> = found
+            .iter()
+            .map(|f| f.as_ref().map(|b| b.is_sensitive()))
+            .collect();
+        check!(
+            "⑥ 开了会话后那三颗**变亮**（点得动；用户 2026-11-28 报的就是这个）",
+            sens.iter().all(|s| *s == Some(true)),
+            format!("sensitive={sens:?}")
+        );
+
         // ---- 截图（**可选**）：`PP_TOPBAR_SHOT=/tmp/topbar` ⇒ 截一张新顶栏 ----
         //
-        // ⚠️ `PP_TOPBAR_LIT=1` ⇒ 把那三颗**点亮**（截图用：正常情况下没会话
-        //   时它们是灰的 ⇒ 截出来是灰的，看不出「亮着」什么样）。
-        //   ⚠️ **必须放在断言之后**（提前点亮 ⇒ 断言②「没会话时是灰的」会红）。
+        // ⚠️ **放在这里（会话开着的时候）** ⇒ 截出来的三颗是**真亮着**的
+        //   （不是手动点亮）⇒ 这张图能证明「有会话就能点」。
+        // ⚠️ `PP_TOPBAR_LIT=1` 保留：把三颗**强制点亮**（截「无会话时也亮」
+        //   的效果图用）。
         if let Ok(base) = std::env::var("PP_TOPBAR_SHOT") {
             if std::env::var("PP_TOPBAR_LIT").is_ok() {
                 for b in all_buttons_of(&header) {
@@ -281,6 +323,21 @@ fn main() {
             }
             pump(20);
             shot(&format!("{base}.png"));
+        }
+
+        // ---- ⑦ 关掉那个会话 ⇒ 又**灰**回去（刷新两条路都得通）----
+        if let Some(page) = tabs.current_page_widget() {
+            tabs.close_page_forced(&page);
+            pump(300);
+            let sens2: Vec<Option<bool>> = found
+                .iter()
+                .map(|f| f.as_ref().map(|b| b.is_sensitive()))
+                .collect();
+            check!(
+                "⑦ 关掉会话后那三颗又灰回去（没有会话就不给点）",
+                sens2.iter().all(|s| *s == Some(false)),
+                format!("sensitive={sens2:?}")
+            );
         }
 
         if fails.get() == 0 {

@@ -10,6 +10,7 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::gio;
+use gtk::glib;
 
 use crate::i18n::tr;
 use crate::trf;
@@ -636,26 +637,84 @@ pub fn build_header(
     // ⚠️ **没会话时那三颗要灰着**（P1-2 的老教训：亮着但点了没反应 ⇒
     //   用户以为程序卡了）。切标签时「当前会话」会变 ⇒ 跟着刷新。
     //
-    // ⚠️ **弱引用**（AGENTS.md 的引用环红线）：notebook 持有这个回调 ⇒
-    //   回调若抓 `Rc<Tabs>` 强引用 ⇒ notebook → 回调 → Tabs → notebook ⇒
-    //   **环** ⇒ 窗口永远回收不掉 ⇒ 这里只抓 `Weak`。
+    // ⚠️⚠️ **阶段 194（用户 2026-11-28 报的真 bug：三颗永远灰着、点不了）**：
+    //   原来这里**只有 `switch-page` 一条**刷新路径，而它有两处踩坑
+    //   （2026-11-28 用探针 `examples/_probe_switch.rs` 实测）：
+    //   ① GTK4 的 `switch-page` 在 **`current_page()` 更新之前**发 ⇒
+    //      信号里读 `current_page()` 拿到的是**上一页**
+    //      （实测：信号说 num=1 时 `current_page()` 还是 0）；
+    //   ② **开首个连接时 GTK 根本不发 `switch-page`**：欢迎页被摘掉 ⇒
+    //      笔记本从非空变空（实测：**不发信号**）⇒ 随后 `append_page` 才发
+    //      一次 —— 而那一刻新标签**还没进 `self.tabs`**（`Tabs::open()` 里
+    //      先 `append_page`、后 `push(Tab)`）⇒ 认不出会话 ⇒ 判成「没有
+    //      会话」⇒ 灰；再往后 `set_current_page` 切到**同一个**页（实测：
+    //      **不发信号**）⇒ **再没人刷新** ⇒ 永远灰着。
+    //   ⇒ 修法两条（都要）：
+    //     - 切页时用**信号给的 page 控件**认会话（不读 `current_page()`）；
+    //     - **再加一条「标签数量变了」的刷新路径**（`Tabs` 的页数钩子），
+    //       它在 `Tabs::open()` / `close_page_forced()` 的**末尾**触发 ⇒
+    //       那时页已在册、`current_page()` 也已更新 ⇒ 判得准。
+    //
+    // ⚠️ **弱引用**（AGENTS.md 的引用环红线）：这两个回调被 notebook / Tabs
+    //   **长期**持有 ⇒ 抓强引用就可能成环 ⇒ 按钮用 `WeakRef`、`Tabs` 用
+    //   `Weak`（长期存活的东西一律 `downgrade()`）。
     {
-        let btns = session_btns.clone();
+        let btns: Vec<glib::WeakRef<gtk::Button>> =
+            session_btns.iter().map(|b| b.downgrade()).collect();
         let tw = Rc::downgrade(tabs);
-        let refresh: Rc<dyn Fn()> = Rc::new(move || {
-            let has = tw
-                .upgrade()
-                .map(|t| t.current_panel_state().is_some())
-                .unwrap_or(false);
-            for b in btns.iter() {
-                b.set_sensitive(has);
-            }
-        });
-        refresh();
-        tabs.notebook.connect_switch_page(move |_, _, _| refresh());
+
+        // 初始状态：不在信号里 ⇒ 读 `current_page()` 是**安全**的
+        // （GTK 已经更新好了）。
+        let has0 = tw
+            .upgrade()
+            .map(|t| t.current_panel_state().is_some())
+            .unwrap_or(false);
+        set_session_buttons_sensitive(&btns, has0);
+
+        // ① 切页：**用信号给的 page 控件**认会话（见上面的 ①）。
+        {
+            let btns2 = btns.clone();
+            let tw2 = Rc::downgrade(tabs);
+            tabs.notebook.connect_switch_page(move |_, page, _| {
+                let has = tw2
+                    .upgrade()
+                    .map(|t| t.panel_state_for(page).is_some())
+                    .unwrap_or(false);
+                set_session_buttons_sensitive(&btns2, has);
+            });
+        }
+
+        // ② 标签**数量**变了（开/关连接）⇒ 也刷一次（见上面的 ②）。
+        //
+        // ⚠️ 这个钩子**一个窗口只有一个**（`set_pages_hook` 是覆盖式的）⇒
+        //   正好合用：语言切换会**重建顶栏**（`build_header` 再跑一遍）⇒
+        //   新钩子替换旧钩子 ⇒ 旧按钮不会被僵尸回调继续刷。
+        {
+            let btns2 = btns.clone();
+            let tw2 = Rc::downgrade(tabs);
+            tabs.set_pages_hook(move |_has| {
+                let has = tw2
+                    .upgrade()
+                    .map(|t| t.current_panel_state().is_some())
+                    .unwrap_or(false);
+                set_session_buttons_sensitive(&btns2, has);
+            });
+        }
     }
 
     header
+}
+
+/// 把顶栏那三颗「新建」按钮一起亮/灰。
+///
+/// ⚠️ **弱引用**（AGENTS.md 引用环红线）：这个回调被 notebook / Tabs 长期
+///   持有 ⇒ 按钮若抓强引用 ⇒ 可能形成环 ⇒ 只抓 `WeakRef`。
+fn set_session_buttons_sensitive(btns: &[glib::WeakRef<gtk::Button>], has: bool) {
+    for w in btns.iter() {
+        if let Some(b) = w.upgrade() {
+            b.set_sensitive(has);
+        }
+    }
 }
 
 /// 从终端 widget 向上找同级 SearchBar 并切换（避免 Tab 持 TermPane 的循环依赖）。
