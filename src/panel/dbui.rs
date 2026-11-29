@@ -1531,7 +1531,10 @@ fn build(st: &Rc<PanelState>) -> DbUi {
     //
     // ⚠️ **状态用 `Cell` 记着，不靠按钮文案反推**：文案会随语言变
     //   （英文界面 tooltip 是 "Expand SQL editor"）⇒ 靠文案判状态会失灵。
-    let sql_state = Rc::new(Cell::new(crate::settings::db_sql_collapsed()));
+    // ⚠️ **阶段 207：不再记住「展开过」**（用户 2026-11-29：「SQL 区不用记住
+    //   是否展开过」）⇒ 每次打开工作台都**默认收起**（阶段 188 的原意：
+    //   尽量显示数据，把下半区让给结果网格）。
+    let sql_state = Rc::new(Cell::new(true));
     //
     // ⚠️ **收起不只是把编辑区藏起来**（实测，护栏见 `examples/db_rowno_smoke.rs`）：
     //   只 `set_visible(false)` 的话，Paned 的分隔条**不动** ⇒ 下半区照样
@@ -1583,8 +1586,8 @@ fn build(st: &Rc<PanelState>) -> DbUi {
                 let next = !state2.get();
                 state2.set(next);
                 set_sql_collapsed(&paned, &overlay, &btn, &arrow, next);
-                // ⚠️ **记住用户的选择**：他要写 SQL 时展开过一次 ⇒ 下次别再收起
-                crate::settings::set_db_sql_collapsed(next);
+                // ⚠️ **阶段 207：不记**（用户 2026-11-29：「SQL 区不用记住是否
+                //   展开过」）⇒ 展开/收起**只对本次会话有效**。
                 // ⚠️ **编辑区收/放 ⇒ 四颗按钮跟着变灰/变亮**
                 //   （用户 2026-11-28：「编辑区域如果没有出现，这些按钮最好
                 //   禁用，否则用户不知道干啥」）。
@@ -2792,8 +2795,8 @@ fn expand_sql_on_drag(
     }
     state.set(false);
     sql_editor_ui(overlay, btn, arrow, false);
-    // ⚠️ **记住**：用户自己把那块地方拖出来了 ⇒ 下次别再替他收起。
-    crate::settings::set_db_sql_collapsed(false);
+    // ⚠️ **阶段 207：不记**（用户 2026-11-29：「SQL 区不用记住是否展开过」）
+    //   ⇒ 用户自己拖出来也**不写进设置** ⇒ 下次打开还是收起。
     true
 }
 

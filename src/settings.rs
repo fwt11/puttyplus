@@ -782,22 +782,17 @@ pub fn get_bool(group: &str, key: &str, default: bool) -> bool {
     kf.boolean(group, key).unwrap_or(default)
 }
 
-/// 数据库工作台的 **SQL 编辑区是不是收着的**（阶段 188）。
+/// ⚠️ **数据库工作台的「SQL 编辑区收没收着」不再存设置**（阶段 207）。
 ///
-/// ⚠️ **默认 true（收着）**：用户 2026-11-28 原话「sql 编辑的区域还是很大，
-///   应该是尽量显示数据，用户不一定需要编辑 sql，所以它不需要这么大」
-///   ⇒ 默认把下半区**让给结果网格**，只留工具条那一行。
+/// 历史：阶段 188 加过「**展开过就记住**」（存 `[db] sql_collapsed`）⇒
+/// 阶段 197 发现用户的设置里是 `sql_collapsed=false` ⇒ **一打开工作台编辑区
+/// 就展开** ⇒ 用户 2026-11-28 报「sql 编辑的区域又占满屏幕了」。
 ///
-/// ⚠️ **用户手动展开过就记住**：他要是自己要写 SQL，展开过一次就别再
-///   每次都给他收起（⇒ 存成设置，下次按他上次的状态来）。
-pub fn db_sql_collapsed() -> bool {
-    get_bool("db", "sql_collapsed", true)
-}
-
-/// 记住「SQL 编辑区收没收着」。
-pub fn set_db_sql_collapsed(on: bool) {
-    set_bool("db", "sql_collapsed", on);
-}
+/// ⇒ **用户 2026-11-29 拍板：「SQL 区不用记住是否展开过」** ⇒ 整个设置项
+///   **删掉**：每次打开工作台都**默认收起**（阶段 188 的原意：尽量显示数据）
+///   ⇒ 用户本次会话里展开/收起都有效，但**下次不记得**。
+///   ⇒ 展开态的高度护栏（阶段 197：恒定 202px）在
+///   [`crate::panel::dbui`] 里，与本项无关。
 
 /// 存一个布尔键。
 pub fn set_bool(group: &str, key: &str, value: bool) {    let p = path();

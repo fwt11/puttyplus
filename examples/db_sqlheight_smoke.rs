@@ -13,7 +13,7 @@
 //!   ⇒ 修法：**每次高度变化都重钉一次**（`notify::height`）。
 //!
 //! 盯的断言：
-//! - **启动即展开**时，SQL 区的高度 **≤ 260px**（≈ 5 行）；
+//! - **展开后**，SQL 区的高度 **≤ 260px**（≈ 5 行）；
 //! - **窗口拉大**后，SQL 区**仍然 ≤ 260px**（不是按自然高度铺开）；
 //! - 收起来时，位置**贴到合法上限**（空间真的还给结果网格）。
 //!
@@ -101,16 +101,8 @@ fn main() {
         let _ = std::fs::remove_file(&p);
         unsafe { std::env::set_var(k, &p) };
     }
-    // ⚠️ **现场复现**：用户设置里就是 `[db] sql_collapsed=false`
-    //   （阶段 188「展开过就记住」留下的）⇒ **一打开就是展开态**。
-    //   ⇒ 先把这个状态**写进隔离的设置文件**，再建工作台。
-    {
-        let p = std::env::temp_dir().join(format!(
-            "pp-sqlheight-settings.ini-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::write(&p, "[db]\nsql_collapsed=false\n");
-    }
+    // ⚠️ **阶段 207：不再往设置里写 `sql_collapsed`** ⇒ 「展开过就记住」
+    //   这个设置项**整个删掉**了 ⇒ 每次打开工作台都**默认收起**。
     unsafe { std::env::set_var("GTK_A11Y", "none") };
     gtk::init().expect("gtk init");
     puttyplus::theme::apply(puttyplus::theme::Theme::Dark);
@@ -160,16 +152,17 @@ fn main() {
         "工作台没打开".to_string()
     );
 
-    // ⚠️ **启动即展开**（设置里 sql_collapsed=false）
+    // ⚠️ **阶段 207：打开工作台 ⇒ SQL 编辑区默认「收起」**
+    //   （用户 2026-11-29：「SQL 区不用记住是否展开过」⇒ 不记 ⇒ 每次都默认）
     check!(
-        "启动时 SQL 编辑区是**展开的**（复现用户现场）",
-        sql_editor.is_visible(),
-        "编辑区没展开 ⇒ 没复现到现场".to_string()
+        "打开工作台时 SQL 编辑区是**收着的**（不记住展开过）",
+        !sql_editor.is_visible(),
+        "编辑区一打开就展开了".to_string()
     );
     check!(
-        "记录的状态也是「展开」",
-        !puttyplus::panel::dbui::sql_editor_collapsed(&panel.st),
-        "状态还记着「收着」".to_string()
+        "记录的状态也是「收起」",
+        puttyplus::panel::dbui::sql_editor_collapsed(&panel.st),
+        "状态还记着「展开」".to_string()
     );
 
     let editor_w: gtk::Widget = sql_editor.clone().upcast();
@@ -184,26 +177,75 @@ fn main() {
         std::process::exit(1);
     };
 
-    /* ================= ① 启动时的 SQL 区高度 ================= */
+    /* ================= ① 展开它（阶段 207：不再靠设置，要**点按钮**） ================= */
+
+    // 找「展开 / 收起」那颗按钮（后面收起那一步也要用 ⇒ 先找出来）。
+    let toggle = {
+        let mut stack = vec![ui_page.clone()];
+        let mut found: Option<gtk::Button> = None;
+        while let Some(w) = stack.pop() {
+            if let Some(b) = w.downcast_ref::<gtk::Button>() {
+                if b.tooltip_text().map(|t| t.contains("SQL 编辑器")).unwrap_or(false) {
+                    found = Some(b.clone());
+                    break;
+                }
+            }
+            let mut c = w.first_child();
+            while let Some(ch) = c {
+                stack.push(ch.clone());
+                c = ch.next_sibling();
+            }
+        }
+        found
+    };
+    let Some(toggle) = toggle else {
+        eprintln!("找不到展开按钮，后面没法测");
+        std::process::exit(1);
+    };
+    toggle.emit_clicked();
+    pump(400);
+    check!(
+        "点一下 ⇒ SQL 编辑区**展开**",
+        sql_editor.is_visible(),
+        "编辑区没展开".to_string()
+    );
+    check!(
+        "状态也是「展开」",
+        !puttyplus::panel::dbui::sql_editor_collapsed(&panel.st),
+        "状态还记着「收着」".to_string()
+    );
+    // ⚠️ **阶段 207 的核心**：展开过**不写进设置** ⇒ 下次打开还是收起。
+    let ini = std::env::temp_dir().join(format!(
+        "pp-sqlheight-settings.ini-{}",
+        std::process::id()
+    ));
+    let ini_txt = std::fs::read_to_string(&ini).unwrap_or_default();
+    check!(
+        "展开过**没有写进设置**（阶段 207：不用记住）",
+        !ini_txt.contains("sql_collapsed"),
+        format!("设置文件里写着：{ini_txt:?}")
+    );
+
+    /* ================= ② 展开后的 SQL 区高度 ================= */
 
     let sql_h = paned.height() - paned.position();
     println!(
-        "[info] 启动时：分隔条高 {}px、位置 {}px ⇒ SQL 区 {}px",
+        "[info] 展开后：分隔条高 {}px、位置 {}px ⇒ SQL 区 {}px",
         paned.height(),
         paned.position(),
         sql_h
     );
     check!(
-        "**启动时** SQL 编辑区只占一小块（≤260px，不是按自然高度铺开）",
+        "**展开后** SQL 编辑区只占一小块（≤260px，不是按自然高度铺开）",
         sql_h > 0 && sql_h <= 260,
         format!(
-            "启动时 SQL 区高 {sql_h}px（分隔高 {}px、位置 {}px）",
+            "展开后 SQL 区高 {sql_h}px（分隔高 {}px、位置 {}px）",
             paned.height(),
             paned.position()
         )
     );
 
-    /* ================= ② 窗口拉大 ⇒ 仍然只占一小块 ================= */
+    /* ================= ③ 窗口拉大 ⇒ 仍然只占一小块 ================= */
 
     sub_win.set_default_size(1500, 1040);
     sub_win.set_size_request(1500, 1040);
@@ -225,7 +267,7 @@ fn main() {
         )
     );
 
-    /* ================= ③ 结果区拿到的是「正常高度」 ================= */
+    /* ================= ④ 结果区拿到的是「正常高度」 ================= */
 
     let start_h = paned
         .start_child()
@@ -246,34 +288,12 @@ fn main() {
         )
     );
 
-    /* ================= ④ 收起来 ⇒ 位置贴底 ================= */
+    /* ================= ⑤ 收起来 ⇒ 位置贴底 ================= */
 
-    let toggle = {
-        let mut stack = vec![ui_page.clone()];
-        let mut found: Option<gtk::Button> = None;
-        while let Some(w) = stack.pop() {
-            if let Some(b) = w.downcast_ref::<gtk::Button>() {
-                if b.tooltip_text().map(|t| t.contains("SQL 编辑器")).unwrap_or(false) {
-                    found = Some(b.clone());
-                    break;
-                }
-            }
-            let mut c = w.first_child();
-            while let Some(ch) = c {
-                stack.push(ch.clone());
-                c = ch.next_sibling();
-            }
-        }
-        found
-    };
-    let Some(toggle) = toggle else {
-        eprintln!("找不到收起按钮，后面没法测");
-        std::process::exit(1);
-    };
     toggle.emit_clicked();
     pump(400);
     check!(
-        "点一下 ⇒ SQL 编辑区**收起来**",
+        "再点一下 ⇒ SQL 编辑区**收起来**",
         !sql_editor.is_visible(),
         "编辑区没收起来".to_string()
     );
@@ -293,7 +313,7 @@ fn main() {
         )
     );
 
-    /* ================= ⑤ 收起态不许被「窗口变化」顶出来 ================= */
+    /* ================= ⑥ 收起态不许被「窗口变化」顶出来 ================= */
 
     // ⚠️ **重钉位置会带来一个副作用**：窗口一变，GTK 会把「夹紧后的位置」
     //   **写回** ⇒ 那个值可能**小于**合法上限 ⇒ 我们的「用户在拖分隔条」
