@@ -1032,6 +1032,37 @@ fn main() {
             cfg.contains("nginx:latest") && cfg.contains("运行中") && cfg.contains("always"),
             format!("运行配置卡片是：\n{cfg}")
         );
+        // ---- 阶段 202：详情页的键值表改成 Davish 那套观感 ----
+        //
+        // ⚠️ **① 卡片标题是「小灰字」**（`.pp-section`）⇒ 与左栏分组标题、
+        //   页面分组标题同一套 ⇒ **不许**回到 Adwaita 的 `heading`（大号黑体）。
+        let titles = dockerui::kv_card_titles_for_test(&panel.st);
+        check!(
+            "㉜ 详情页四张卡的标题是**小灰字**（`.pp-section`）不是大号黑体",
+            titles.len() == 4
+                && titles.iter().all(|(_, cls)| {
+                    cls.iter().any(|c| c == "pp-section") && !cls.iter().any(|c| c == "heading")
+                }),
+            format!("卡片标题 = {titles:?}")
+        );
+        // ⚠️ **② 技术值用等宽字**（纯 ASCII ⇒ `.pp-mono`；中文值不许挂）。
+        let kvs = dockerui::kv_value_classes_for_test(&panel.st, "config");
+        let mono_of = |k: &str| -> Option<bool> {
+            kvs.iter()
+                .find(|(key, _, _)| key == k)
+                .map(|(_, _, cls)| cls.iter().any(|c| c == "pp-mono"))
+        };
+        check!(
+            "㉜ 详情页的**技术值用等宽字**（镜像 tag / 重启策略…）",
+            mono_of("镜像") == Some(true) && mono_of("重启策略") == Some(true),
+            format!("镜像={:?} 重启策略={:?}", mono_of("镜像"), mono_of("重启策略"))
+        );
+        check!(
+            "㉜ 详情页的**中文值不用等宽字**（状态：运行中）",
+            mono_of("状态") == Some(false),
+            format!("状态 = {:?}", mono_of("状态"))
+        );
+
         let net = dockerui::detail_card_for_test(&panel.st, "net");
         check!(
             "⑨ 网络与端口卡片有网络和端口",

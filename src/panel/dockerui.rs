@@ -1690,6 +1690,11 @@ struct DetailUi {
     net: gtk::Grid,
     mount: gtk::Grid,
     env: gtk::Grid,
+    /// 四张卡的**标题标签**（阶段 202）。
+    ///
+    /// ⚠️ **留着句柄**：冒烟要钉「标题是小灰字（`.pp-section`）而不是大号黑体
+    ///   （`heading`）」⇒ 得能读到它的样式类。
+    kv_titles: [gtk::Label; 4],
     /// **compose 项目详情**那块（阶段 111：选中项目行时显示，与容器详情互斥）。
     proj_root: gtk::Box,
     /// 项目标题（「compose 项目：postgres」）。
@@ -2029,10 +2034,13 @@ fn grid_kv_text(grid: &gtk::Grid) -> String {
 ///
 /// 美化·地基 3/5：卡片挂 `.pp-card`（圆角 + 边框 + 卡片面色）⇒
 /// 概览页从「四坨文字」变成真正意义上的**四张卡**。
-fn mk_kv_card(title: &str) -> (gtk::Box, gtk::Grid) {
+fn mk_kv_card(title: &str) -> (gtk::Box, gtk::Grid, gtk::Label) {
     let head = gtk::Label::new(Some(title));
     head.set_xalign(0.0);
-    head.add_css_class("heading");
+    // ⚠️ **阶段 202：卡片标题用「小灰字」**（`.pp-section`），不是 Adwaita 的
+    //   `heading`（大号黑体）⇒ 与**左栏分组标题**、页面里的分组标题**同一套
+    //   观感**（Davish 就是这样：分组标题小、灰、轻，内容自己说话）。
+    head.add_css_class("pp-section");
     let grid = gtk::Grid::new();
     grid.set_column_spacing(12);
     grid.set_row_spacing(4);
@@ -2047,7 +2055,7 @@ fn mk_kv_card(title: &str) -> (gtk::Box, gtk::Grid) {
     b.add_css_class("pp-card");
     b.append(&head);
     b.append(&sw);
-    (b, grid)
+    (b, grid, head)
 }
 
 /// 往键值表里**填内容**（先清空再填 ⇒ 不会越填越多）。
@@ -2066,6 +2074,14 @@ fn fill_kv(grid: &gtk::Grid, kv: &Kv) {
         vl.set_wrap(true);
         vl.set_selectable(true);
         vl.set_hexpand(true);
+        // ⚠️ **阶段 202：技术值用等宽字**（时间 / 路径 / 端口 / 镜像 tag /
+        //   环境变量 / `root` 这种）⇒ 同一列的值**上下对齐**，扫一眼就知道
+        //   哪几行是「技术值」。
+        //   ⇒ 判据是「**纯 ASCII**」：中文（运行中、已停止、可写…）用比例字
+        //   才好看 ⇒ 一条规则覆盖全部，不用给每个字段手工标。
+        if !v.is_empty() && v.is_ascii() {
+            vl.add_css_class("pp-mono");
+        }
         grid.attach(&kl, 0, i as i32, 1, 1);
         grid.attach(&vl, 1, i as i32, 1, 1);
     }
@@ -4174,10 +4190,10 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     //   ⇒ 关闭靠**窗口自己的 X**（`close-request` ⇒ 藏起来不销毁）＋ **Esc**。
 
     // 一张卡片 = 标题 + **键值表**（UI 审查 D9：不是一坨自动换行的文本）。
-    let (c_config, card_config) = mk_kv_card(tr("运行配置"));
-    let (c_net, card_net) = mk_kv_card(tr("网络与端口"));
-    let (c_mount, card_mount) = mk_kv_card(tr("挂载"));
-    let (c_env, card_env) = mk_kv_card(tr("环境变量"));
+    let (c_config, card_config, t_config) = mk_kv_card(tr("运行配置"));
+    let (c_net, card_net, t_net) = mk_kv_card(tr("网络与端口"));
+    let (c_mount, card_mount, t_mount) = mk_kv_card(tr("挂载"));
+    let (c_env, card_env, t_env) = mk_kv_card(tr("环境变量"));
 
     let grid = gtk::Grid::new();
     grid.set_column_spacing(8);
@@ -4660,6 +4676,7 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
             net: card_net,
             mount: card_mount,
             env: card_env,
+            kv_titles: [t_config, t_net, t_mount, t_env],
             proj_root: p_root,
             proj_title: p_title,
             proj_info: p_info,
@@ -8401,6 +8418,75 @@ pub fn detail_pill_for_test(st: &Rc<PanelState>) -> (String, Vec<String>) {
                 .map(|s| s.to_string())
                 .collect();
             (u.detail.pill.text().to_string(), classes)
+        })
+        .unwrap_or_default()
+}
+
+/// 测试钩子：详情页四张卡的**标题**（文字 ＋ 样式类）（阶段 202）。
+///
+/// ⚠️ **钉的是「小灰字」**：标题要挂 `.pp-section`（小号、半调、加粗），
+///   **不许**回到 Adwaita 的 `heading`（大号黑体）⇒ 那就不是同一套观感了。
+pub fn kv_card_titles_for_test(st: &Rc<PanelState>) -> Vec<(String, Vec<String>)> {
+    st.docker_ui
+        .borrow()
+        .as_ref()
+        .map(|u| {
+            u.detail
+                .kv_titles
+                .iter()
+                .map(|l| {
+                    (
+                        l.text().to_string(),
+                        l.css_classes().iter().map(|s| s.to_string()).collect(),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 测试钩子：某张卡片的**键值对**（键、值、值的样式类）（阶段 202）。
+///
+/// ⚠️ **钉的是「技术值用等宽字」**：纯 ASCII 的值（时间 / 路径 / 镜像 tag）
+///   要挂 `.pp-mono`；中文的值（运行中、已停止…）**不许**挂 ⇒ 中文用等宽字
+///   不好看。
+pub fn kv_value_classes_for_test(
+    st: &Rc<PanelState>,
+    which: &str,
+) -> Vec<(String, String, Vec<String>)> {
+    st.docker_ui
+        .borrow()
+        .as_ref()
+        .map(|u| {
+            let grid = match which {
+                "config" => &u.detail.config,
+                "net" => &u.detail.net,
+                "mount" => &u.detail.mount,
+                "env" => &u.detail.env,
+                _ => return Vec::new(),
+            };
+            let mut cells: Vec<gtk::Label> = Vec::new();
+            let mut child = grid.first_child();
+            while let Some(c) = child {
+                if let Some(l) = c.downcast_ref::<gtk::Label>() {
+                    cells.push(l.clone());
+                }
+                child = c.next_sibling();
+            }
+            // 每两格一组：键 | 值。
+            let mut out = Vec::new();
+            let mut i = 0;
+            while i + 1 < cells.len() {
+                let k = cells[i].text().to_string();
+                let v = cells[i + 1].clone();
+                out.push((
+                    k,
+                    v.text().to_string(),
+                    v.css_classes().iter().map(|s| s.to_string()).collect(),
+                ));
+                i += 2;
+            }
+            out
         })
         .unwrap_or_default()
 }
