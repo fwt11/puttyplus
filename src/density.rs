@@ -548,7 +548,14 @@ pub fn pick(normal: i32, compact: i32, xcompact: i32) -> i32 {
 ///   已经算好的行布局重排 ⇒ 只有"列变了"才会重算
 ///   （见 [`refresh_tree_rows`]）。
 ///
-/// ⇒ 三档：标准每边 2px（行高 = 文字高 + 4）、紧凑 1px、超紧凑 0px。
+/// ⇒ 三档：**标准每边 5px**、紧凑 3px、超紧凑 1px。
+///
+/// ⚠️ **阶段 206：标准档从「每边 2px」放宽到「每边 5px」** —— 那是
+///   Davish 的**呼吸感**：它的表格行高约 **42px**（单行文字），我们原来
+///   只有 **21px**（文字高 17 + 4）⇒ 一屏挤得满满的、扫起来费劲。
+///   ⇒ 现在 17 + 10 = **27px**（≈ UI 审查文档里写的「文件列表行高 28」）。
+///   ⇒ ⚠️ **紧凑 / 超紧凑也跟着放宽一档**（3 / 1）⇒ 「紧凑」还是紧凑，
+///   但不再挤成一条线。
 pub fn row_padding() -> i32 {
     row_padding_for(current())
 }
@@ -556,9 +563,9 @@ pub fn row_padding() -> i32 {
 /// [`row_padding`] 的纯函数版（单测直接测它，不依赖当前档位）。
 fn row_padding_for(d: Density) -> i32 {
     match d {
-        Density::Normal => 2,
-        Density::Compact => 1,
-        Density::ExtraCompact => 0,
+        Density::Normal => 5,
+        Density::Compact => 3,
+        Density::ExtraCompact => 1,
     }
 }
 
@@ -911,8 +918,25 @@ mod tests {
     /// ⚠️ 这是**代码层**的值（GTK 4.18 的 CSS 压不动行高）。
     #[test]
     fn 行高随密度递减() {
-        assert_eq!(row_padding_for(Density::Normal), 2);
-        assert_eq!(row_padding_for(Density::Compact), 1);
-        assert_eq!(row_padding_for(Density::ExtraCompact), 0);
+        assert_eq!(row_padding_for(Density::Normal), 5);
+        assert_eq!(row_padding_for(Density::Compact), 3);
+        assert_eq!(row_padding_for(Density::ExtraCompact), 1);
+    }
+
+    /// **阶段 206：标准档的行高留白要够「呼吸」**（Davish 的行高约 42px）。
+    ///
+    /// ⚠️ **为什么钉住**：以前标准档是每边 2px（行高 = 文字高 + 4 = 21px）
+    ///   ⇒ 一屏挤得满满的 ⇒ 这次放宽到每边 5px（27px）⇒ 钉住下限，
+    ///   免得哪天又被「压紧」回去。
+    #[test]
+    fn 标准档行高留白够呼吸() {
+        assert!(
+            row_padding_for(Density::Normal) >= 5,
+            "标准档的行高留白只有 {}px（应当 ≥5px）",
+            row_padding_for(Density::Normal)
+        );
+        // ⚠️ **逐档递减**（紧凑档的意义就是这个）。
+        assert!(row_padding_for(Density::Compact) < row_padding_for(Density::Normal));
+        assert!(row_padding_for(Density::ExtraCompact) < row_padding_for(Density::Compact));
     }
 }

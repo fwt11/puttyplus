@@ -71,7 +71,12 @@ mod imp {
             } else {
                 LINE2_DY as i32
             };
-            (h + tag_h + 8, h + tag_h + 8)
+            // ⚠️ **阶段 206：留白跟密度走**（`density::row_padding()`）。
+            //   以前这里是**写死的 8** ⇒ ① 容器表**不受密度设置影响**
+            //   （文件列表受、容器表不受 ⇒ 两张表一个样一个不一样）；
+            //   ② 也没法「放宽呼吸感」（行高只由 `row_padding()` 说了算）。
+            let pad = crate::density::row_padding() * 2;
+            (h + tag_h + pad, h + tag_h + pad)
         }
 
         fn snapshot<P: IsA<gtk::Widget>>(
