@@ -77,17 +77,18 @@ impl Theme {
         }
     }
 
-    /// 主题的**原始** CSS：末尾还是 `BASE_PLACEHOLDER`，必须经 `css_with`
-    /// 拼上骨架后才能交给 GTK。对外一律用 [`css_text`]——`apply` 曾经直接
-    /// 把这份原始串塞给 `load_from_string`，结果只加载了 `@define-color`，
-    /// 整套组件规则（窗口底色、选中态、滚动条…）从未生效，而单测比对的是
-    /// 拼好的 `css_text`，所以一直是绿的。
-    fn css(self) -> Option<&'static str> {
+    /// 这套主题的**颜色令牌**（`None` = 跟随系统 ⇒ 令牌由系统主题现算）。
+    ///
+    /// ⚠️ **对外一律用 [`css_text`]**——`apply` 曾经直接把半成品 CSS 塞给
+    ///   `load_from_string`，结果只加载了 `@define-color`，整套组件规则
+    ///   （窗口底色、选中态、滚动条…）从未生效，而单测比对的是拼好的
+    ///   `css_text`，所以一直是绿的。
+    fn tokens(self) -> Option<&'static Tokens> {
         match self {
             Theme::System => None,
-            Theme::Dark => Some(DARK_CSS),
-            Theme::Light => Some(LIGHT_CSS),
-            Theme::HighContrast => Some(CONTRAST_CSS),
+            Theme::Dark => Some(&TOKENS_DARK),
+            Theme::Light => Some(&TOKENS_LIGHT),
+            Theme::HighContrast => Some(&TOKENS_CONTRAST),
         }
     }
 }
@@ -112,14 +113,19 @@ impl State {
 /// 某主题下某个状态的颜色（纯函数，便于单测）。
 pub fn state_hex_for(t: Theme, s: State) -> &'static str {
     match (t, s) {
-        // 浅色：压白底要够深
-        (Theme::Light, State::Ok) => "#1a7f4b",
-        (Theme::Light, State::Warn) => "#8a5a00",
-        (Theme::Light, State::Err) => "#c0392b",
-        // 高对比：纯黑底上用高亮色
-        (Theme::HighContrast, State::Ok) => "#00ff88",
-        (Theme::HighContrast, State::Warn) => "#ffd400",
-        (Theme::HighContrast, State::Err) => "#ff5555",
+        // ⚠️ **固定三套主题从 [`Tokens`] 取**（阶段 200）：以前这里是**另抄
+        //   一份**的（`#1a7f4b` / `#2fa86b` …）⇒ 改主题色时**只改一处**，
+        //   CSS 画的药丸与 Rust 自绘的药丸就悄悄不是一个颜色了。
+        //   ⇒ 现在只有一个事实来源。
+        (Theme::Dark, State::Ok) => TOKENS_DARK.ok,
+        (Theme::Dark, State::Warn) => TOKENS_DARK.warn,
+        (Theme::Dark, State::Err) => TOKENS_DARK.err,
+        (Theme::Light, State::Ok) => TOKENS_LIGHT.ok,
+        (Theme::Light, State::Warn) => TOKENS_LIGHT.warn,
+        (Theme::Light, State::Err) => TOKENS_LIGHT.err,
+        (Theme::HighContrast, State::Ok) => TOKENS_CONTRAST.ok,
+        (Theme::HighContrast, State::Warn) => TOKENS_CONTRAST.warn,
+        (Theme::HighContrast, State::Err) => TOKENS_CONTRAST.err,
         // 深色与「跟随系统」：系统底色不可知，取一组在明暗底上都站得住的
         // 中间色（非文字指示器，只需满足 3:1）
         (_, State::Ok) => "#2fa86b",
@@ -280,20 +286,23 @@ fn solid_state_bg(bg: &str, fg: &str, amount: f64) -> String {
 /// **用途**：冒烟/单测要能拿到"这个主题下说明文字到底是哪个色"来量对比度。
 pub fn dim_hex() -> String {
     match current_theme() {
-        Theme::Dark => "#9aa0a6".into(),
-        Theme::Light => "#5c636a".into(),
-        Theme::HighContrast => "#ffffff".into(),
+        // ⚠️ **固定主题从 [`Tokens`] 取**（阶段 200）：以前这里是**另抄一份**
+        //   的 ⇒ 改 CSS 里的 `pp_dim` 时这里不会跟着变 ⇒ 自绘的次要文字
+        //   跟 CSS 画的次要文字会差半档。
         Theme::System => system_dim().unwrap_or_else(|| "#5c636a".into()),
+        t => tokens_for(t)
+            .map(|k| k.dim.to_string())
+            .unwrap_or_else(|| "#5c636a".into()),
     }
 }
 
 /// 当前主题的底色（CSS 里的 `pp_bg`）。
 pub fn bg_hex() -> String {
     match current_theme() {
-        Theme::Dark => "#17191c".into(),
-        Theme::Light => "#f3f4f6".into(),
-        Theme::HighContrast => "#000000".into(),
-        Theme::System => system_bg().unwrap_or_else(|| "#f3f4f6".into()),
+        Theme::System => system_bg().unwrap_or_else(|| "#f2f3f5".into()),
+        t => tokens_for(t)
+            .map(|k| k.bg.to_string())
+            .unwrap_or_else(|| "#f2f3f5".into()),
     }
 }
 
@@ -312,11 +321,11 @@ pub fn muted_hex() -> String {
 /// 那个默认色是白的（白底白字，字看着"没了"）。
 pub fn fg_hex() -> String {
     match current_theme() {
-        Theme::Dark => "#dcdfe4".into(),
-        Theme::Light => "#1f2328".into(),
-        Theme::HighContrast => "#ffffff".into(),
         Theme::System => system_fg_bg()
             .map(|(fg, _, _)| fg)
+            .unwrap_or_else(|| "#1f2328".into()),
+        t => tokens_for(t)
+            .map(|k| k.fg.to_string())
             .unwrap_or_else(|| "#1f2328".into()),
     }
 }
@@ -329,12 +338,14 @@ pub fn fg_hex() -> String {
 /// 恒 ≥ 4.5:1（底色夹在正文色与底色之间）。
 pub fn chip_bg_hex() -> String {
     match current_theme() {
-        Theme::Dark => "#33383f".into(),
-        Theme::Light => "#e4e8ec".into(),
-        Theme::HighContrast => "#333333".into(),
         Theme::System => system_fg_bg()
             .map(|(fg, bg, _)| mix_hex(&fg, &bg, 0.86))
-            .unwrap_or_else(|| "#e4e8ec".into()),
+            .unwrap_or_else(|| "#e8eaee".into()),
+        // ⚠️ **固定主题从 [`Tokens`] 取**（阶段 200）：跟 CSS 里的 `pp_chip`
+        //   必须是同一个值（单测 `徽章底色与调色板一致` 钉着）。
+        t => tokens_for(t)
+            .map(|k| k.chip.to_string())
+            .unwrap_or_else(|| "#e8eaee".into()),
     }
 }
 
@@ -528,10 +539,13 @@ pub fn syn_colors() -> SynColors {
 /// 只能用同色盖住。
 pub fn panel_hex() -> String {
     match current_theme() {
-        Theme::Dark => "#1e2124".into(),
-        Theme::Light => "#ffffff".into(),
-        Theme::HighContrast => "#000000".into(),
         Theme::System => system_base_hex().unwrap_or_else(|| "#ffffff".into()),
+        // ⚠️ **固定主题从 [`Tokens`] 取**（阶段 200）：跟 CSS 里的 `pp_panel`
+        //   必须是同一个值 —— 药丸底色（`pill_bg_hex` 混的就是它）就靠这个
+        //   与 CSS 画的药丸对得上。
+        t => tokens_for(t)
+            .map(|k| k.panel.to_string())
+            .unwrap_or_else(|| "#ffffff".into()),
     }
 }
 
@@ -882,6 +896,7 @@ fn system_tokens() -> Option<String> {
          @define-color pp_chip mix(@pp_fg, @pp_bg, 0.86);\n\
          @define-color pp_dim_sel @pp_fg;\n\
          @define-color pp_input mix(@pp_fg, @pp_bg, 0.94);\n\
+         @define-color pp_block mix(@pp_fg, @pp_bg, 0.94);\n\
          @define-color pp_selected @pp_accent_soft;\n"
     ))
 }
@@ -927,17 +942,25 @@ const COMPONENTS: &str = r#"
 /* 内置查看/编辑器的行号栏：跟正文一个底色，**不画分隔线**——Zed、gedit、
    VS Code 都没有这条线，有了这道边框加上两栏之间的缝隙，整个行号栏看着
    就像"另一个窗口"。行号栏自己也不画滚动条（整屏只该有正文那一根）：
-   实现上用 PolicyType::External 关掉，下面几条是兜底。 */
-.pp-gutter { background-color: @pp_panel; }
+   实现上用 PolicyType::External 关掉，下面几条是兜底。
+   ⚠️ **视觉基线 v1（阶段 200）**：底色改成**块面**（`@pp_block`）⇒
+   编辑器是"嵌在页面里的一块"，跟 Davish 的日志块一个观感。 */
+.pp-gutter { background-color: @pp_block; }
 .pp-gutter-scroll scrollbar.vertical {
   min-width: 0; background: transparent; border: none; margin: 0; padding: 0;
 }
-/* 正文滚动区：底色跟行号栏一致，两者连成一片（不画边框、不留缝） */
+/* 正文滚动区：底色跟行号栏一致，两者连成一片（不画边框、不留缝）
+   ⚠️ **视觉基线 v1（阶段 200）**：底色是**块面**（`@pp_block`）⇒
+   编辑器正文是一块"嵌在页面里的灰块"，跟 Davish 的日志区一致。
+   ⚠️ **但滚动容器本身要用内容面色**（下面那条）：正文 TextView 自己画
+   块面底 + 圆角 ⇒ 四角切掉的地方要露出**页面底**，否则圆角看不见
+   （圆角处会露出同样颜色的块面 ⇒ 等于没圆角）。 */
 .pp-editor-scroll { background-color: @pp_panel; }
 /* 载入占位层（阶段 105）：双击远程文件后、内容到达之前盖在正文上的一层。
    ⚠️ **底色要跟正文一致**：底下那块空 TextView 要是露出来，用户会以为
-   "编辑器已经开了但是空的"。 */
-.pp-placeholder { background-color: @pp_panel; }
+   "编辑器已经开了但是空的"。
+   ⚠️ **视觉基线 v1**：跟着正文一起改成块面。 */
+.pp-placeholder { background-color: @pp_block; }
 /* 读取失败的提示文字（阶段 105） */
 .pp-err-text { color: @pp_err; }
 /* 编辑器的**字号档**（阶段 84）：正文与行号栏**同一档**——
@@ -1654,6 +1677,14 @@ button, .circular, .flat {
   border-color: @pp_border;
   color: @pp_fg;
 }
+/* ⚠️ **视觉基线 v1（阶段 200）：按钮要有圆角**。
+   Davish 那种"浅灰圆角按钮"是它的气质的一半；我们以前全是直角 ⇒
+   看着像一堆系统默认控件拼起来的。
+   ⚠️ **必须排除 `.circular`**：那是圆形按钮（刷新之类）⇒ 给了 6px 圆角
+     就变成"切了一刀的圆"，比直角还怪。
+   ⚠️ **`.flat` 也要**：平面按钮虽然无边框，但悬停时有一块底 ⇒ 方角
+     的底块跟周围的圆角元素不搭。 */
+button:not(.circular) { border-radius: 6px; }
 button:hover { background-color: @pp_hover; }
 button:checked {
   background-color: @pp_accent;
@@ -1695,10 +1726,55 @@ button.pp-icon-btn {
   min-width: 30px;
   min-height: 30px;
 }
-entry, spinbutton, textview, .view {
+entry, spinbutton {
   background-color: @pp_panel;
   color: @pp_fg;
   border-color: @pp_border;
+}
+/* ⚠️ **`.view` 会命中 TextView**（GTK4 里 GtkTextView 也带 `view` 样式类）
+   ⇒ 它把**编辑器正文**设成了面板色（白）⇒ 块面失效（实测：文件查看窗里
+   正文是白的，而日志块是灰的 —— 差别只在日志块有个专属类且写在后面）。
+   ⚠️ **类选择器比节点选择器更具体**（`.view` 0,1,0 > `textview` 0,0,1）
+     ⇒ 光在后面加 `textview` 规则**赢不了**。
+   ⇒ 这里只点名要控制的两类；TextView 的底色交给下面那条 `textview` 规则。 */
+treeview.view, iconview.view { background-color: @pp_panel; }
+/* ⚠️ **视觉基线 v1（阶段 200）：编辑器正文用块面**（`@pp_block`）。
+   原来 textview 跟 `entry` 挤在同一条规则里 ⇒ 跟面板同色 ⇒ 编辑器
+   跟页面**连成一片**，看不出"这是一块可以读代码/日志的地方"。
+   Davish 的日志区是**浅灰块**浮在白页面上 ⇒ 这里同构。
+   ⚠️ 单独一条（不放进上面那条）⇒ 优先级靠"更晚出现"取胜。
+   ⚠️ **这里不设圆角**：编辑器是「行号栏 + 正文」并排 ⇒ 正文切角会在
+     两块之间裂开一道白缝 ⇒ 整块保持矩形（跟 Zed / gedit / VS Code 一致）。
+     要圆角的是**独立成块的日志区** ⇒ 见 `.pp-log-block`。 */
+textview {
+  background-color: @pp_block;
+  color: @pp_fg;
+  border-color: @pp_border;
+}
+/* 内置编辑器的正文（`fileedit.rs` 挂的类）：显式声明是**块面** ——
+   免得将来又被某条更具体的规则盖掉（`.view` 那条就盖过一次）。 */
+.pp-editor { background-color: @pp_block; }
+/* 日志块：Davish 的日志区是**浅灰圆角块**浮在白页面上。
+   ⚠️ **正文自己画底 ⇒ 圆角被自己的矩形底盖掉**（实测：只给 TextView 设
+     `border-radius` 时看不见圆角）⇒ **反过来**：外层容器画圆角底、内层
+     正文透明。
+   ⚠️ **为什么这能成**：GTK4 的 ScrolledWindow 会画自己的底色（带圆角），
+     而 TextView 设透明后不再用自己的矩形底去盖住那个角。 */
+/* ⚠️ **实测结论（阶段 200 用探针查过）**：
+     ① TextView **自己画底**，内部**没有** viewport（`first_child` 为空）
+        ⇒ `border-radius` 直接生效（16px 品红圆角清晰可见）；
+     ② 但 TextView 的样式类里**有 `view`** ⇒ BASE 里那条 `.view`（类选择器）
+        **排在后面就赢** ⇒ 编辑器正文曾被设成面板色（白）。
+   ⇒ 下面这条要**排在 `.view` 之后**才生效（它在 COMPONENTS 段，BASE 之后）。
+   ⚠️ **类选择器之间比的是「谁写在后面」**（同特异度），不是谁名字更长。 */
+.pp-log-block {
+  background-color: @pp_block;
+  border-radius: 8px;
+}
+/* 日志块的滚动容器：块面底（万一 TextView 没铺满时不露白）。 */
+.pp-log-scroll {
+  background-color: @pp_block;
+  border-radius: 8px;
 }
 /* ---- 输入面（阶段 175 / UI-08）----
    ⚠️ **为什么单独一个面**：输入框跟面板**分开** ⇒ 一眼看出「这里能打字」。
@@ -1712,15 +1788,23 @@ treeview.view { background-color: @pp_panel; }
    「整块被选中」。GTK4 的 TreeView 没有「按行 hover」的 CSS 节点，
    行级高亮只能靠选中态。 */
 
-/* 表格节奏（美化·地基批）：单元格统一 4px 7px 的内边距 ⇒ 行高有呼吸感
-   （以前是 Adwaita 默认的紧凑挤法）。⚠️ 紧凑密度会在 `.pp-compact` 下
-   覆盖回 1px 4px（density.rs）⇒ 两边不冲突。 */
-treeview.view cell {
-  padding: 4px 7px;
-}
+/* ⚠️ **阶段 200：删掉了「treeview.view cell + padding」这条规则**。
+   它**从来没有生效过**：GTK 4.18 的 TreeView 里没有 `cell` 这个 CSS 节点
+   （横向 padding 也不起作用），行高由**单元格渲染器自己的 padding** 决定
+   ⇒ 代码层 `density::row_padding()`（见 density.rs 里的实测记录）。
+   ⇒ 以前这里写 4px 7px、density.rs 里还写着「紧凑会覆盖回 1px 4px」，
+   两处都在描述一条**不存在**的规则 ⇒ 谁照着改行高，谁白改。
+   ⇒ 现在删掉：**行高只有一个地方说了算** —— `density::row_padding()`。
+   ⚠️ 上面刻意不把那条规则的原文抄进来（带花括号的完整写法）——
+   免得下面的回归断言「CSS 里不许再出现它」把**注释**也命中了。 */
 
 treeview header button, .treeview header button {
-  background-color: @pp_bg;
+  /* ⚠️ **视觉基线 v1（阶段 200）：表头跟内容区同底色**。
+     以前是 `@pp_bg`（窗底）⇒ 表头是**比表格内容更深的一块** ⇒ 一眼
+     像"另一个区域"。Davish 的表头是**白底 + 灰色小字**，靠字色跟正文
+     分层，不靠底色 ⇒ 现在跟内容区同底（`@pp_panel`）。
+     ⚠️ 深色主题下这同样成立（表头跟内容区连成一片，靠灰字分层）。 */
+  background-color: @pp_panel;
   border-color: @pp_border;
   /* 表头降半调：小一号的次要色 + 加粗 ⇒ 数据是主角，表头是标签。 */
   color: @pp_dim;
@@ -1877,109 +1961,231 @@ tooltip { background-color: @pp_bg; color: @pp_fg; border-color: @pp_border; }
 label.pp-error { color: @pp_err; }
 "#;
 
-const DARK_CSS: &str = concat!(
-    r#"
-@define-color pp_bg      #17191c;
-@define-color pp_panel   #1e2124;
-@define-color pp_card    #26292e;
-@define-color pp_fg      #dcdfe4;
-@define-color pp_dim     #9aa0a6;
-@define-color pp_border  #3a3f47;
-@define-color pp_hover   #2f3339;
-@define-color pp_accent  #3774c4;
-@define-color pp_accent_hover #326db4;
-@define-color pp_accent_active #2d64a5;
-@define-color pp_on_accent #ffffff;
-@define-color pp_on_err #ffffff;
-@define-color pp_accent_soft #253349;
-@define-color pp_dim_sel #aab2bb;
-@define-color pp_scroll  #454b54;
-@define-color pp_chip    #33383f;
-@define-color pp_ok      #2fa86b;
-@define-color pp_warn    #c98a1f;
-@define-color pp_err     #c74743;
-@define-color pp_err_hover #b7413d;
-@define-color pp_err_active #a93c38;
-@define-color pp_input   #141618;
-@define-color pp_selected #253349;
-"#,
-    "BASE_PLACEHOLDER"
-);
+/* ---------------- 视觉基线 v1：颜色令牌（阶段 200） ----------------
 
-const LIGHT_CSS: &str = concat!(
-    r#"
-@define-color pp_bg      #eceef1;
-@define-color pp_panel   #f7f8fa;
-@define-color pp_card    #ffffff;
-@define-color pp_fg      #1f2328;
-@define-color pp_dim     #5c636a;
-@define-color pp_border  #d3d7dd;
-@define-color pp_hover   #e6e9ed;
-@define-color pp_accent  #2f6fd0;
-@define-color pp_accent_hover #2b66bf;
-@define-color pp_accent_active #275cad;
-@define-color pp_on_accent #ffffff;
-@define-color pp_on_err #ffffff;
-@define-color pp_accent_soft #e8f0fc;
-@define-color pp_dim_sel #4a5560;
-@define-color pp_scroll  #c5cad1;
-@define-color pp_chip    #e4e8ec;
-@define-color pp_ok      #1a7f4b;
-@define-color pp_warn    #8a5a00;
-@define-color pp_err     #c0392b;
-@define-color pp_err_hover #b03526;
-@define-color pp_err_active #a13022;
-@define-color pp_input   #ffffff;
-@define-color pp_selected #dbe8fb;
-"#,
-    "BASE_PLACEHOLDER"
-);
+⚠️ **为什么把三套主题的色值收成一张表**（原来这里是三段各抄一遍的
+   `@define-color` CSS 串）：
 
-const CONTRAST_CSS: &str = concat!(
-    r#"
-@define-color pp_bg      #000000;
-@define-color pp_panel   #000000;
-@define-color pp_card    #000000;
-@define-color pp_fg      #ffffff;
-@define-color pp_dim     #ffffff;
-@define-color pp_border  #ffffff;
-@define-color pp_hover   #333333;
-@define-color pp_accent  #0000ff;
-@define-color pp_accent_hover #0000e6;
-@define-color pp_accent_active #0000cc;
-@define-color pp_on_accent #ffffff;
-@define-color pp_on_err #000000;
-@define-color pp_accent_soft #0000ff;
-@define-color pp_dim_sel #ffffff;
-@define-color pp_scroll  #ffffff;
-@define-color pp_chip    #333333;
-@define-color pp_ok      #00ff88;
-@define-color pp_warn    #ffd400;
-@define-color pp_err     #ff5555;
-@define-color pp_err_hover #ff6767;
-@define-color pp_err_active #ff7a7a;
-@define-color pp_input   #000000;
-@define-color pp_selected #0000ff;
-"#,
-    "BASE_PLACEHOLDER"
-);
+   **两份早就抄岔了，而且是静悄悄地岔**：CSS 里的浅色 `pp_panel` 是
+   `#f7f8fa`，而 Rust 侧的 `panel_hex()` 返回 `#ffffff` ⇒ cairo 自绘的
+   药丸底色（`pill_bg_hex` 混的是 `panel_hex`）跟 CSS 画的药丸底色
+   **不是一个颜色**；`bg_hex()`（`#f3f4f6`）也跟 CSS 的 `pp_bg`
+   （`#eceef1`）不是一回事。⇒ 自绘的东西跟 CSS 画的东西永远差半档，
+   谁也说不清哪里不对，但看着就是"不协调"。
 
-/// `concat!` 不接受变量，用一个包装函数把 BASE 拼进去（编译期完成，零运行时开销）。
-fn css_with(base: &str) -> String {
-    base.replace("BASE_PLACEHOLDER", BASE)
+   ⇒ 现在**只留这一份表**：CSS 的 `@define-color` 段由它生成，Rust 侧的
+   `bg_hex` / `panel_hex` / `chip_bg_hex` / `state_hex_for` 也从它取
+   ⇒ **不可能再岔**（单测 `css_与_rust_侧同源` 钉着）。
+
+⚠️ **浅色主题的取法**（视觉基线 v1，对标 Davish 的层次）：
+   它的页面是**白**的，**块**（概览卡 / 日志块 / 侧栏）是**浅灰**的 ——
+   块靠"比页面暗一档"浮出来，不是靠边框。而我们原来是
+   `窗底 #eceef1 / 面板 #f7f8fa / 卡片 #ffffff` ⇒ 卡片是**白**的，
+   跟内容面几乎同色 ⇒ **层次是扁的**（卡片浮不出来）。
+   ⇒ 现在反过来：`窗底 #f2f3f5 / 面板 #ffffff / 卡片 #f4f5f7`
+   —— 白内容区 + 浅灰块，块靠色差浮出来，**边框只留一丝**。
+*/
+
+//// 一套主题的**全部颜色令牌**。
+///
+/// ⚠️ **单一事实来源**：CSS 的 `@define-color` 段与 Rust 侧的
+///   `bg_hex` / `panel_hex` / `chip_bg_hex` / `state_hex_for` **都从这里取**
+///   ⇒ 不存在"CSS 一份、Rust 一份"的漂移（那正是阶段 200 之前的老毛病）。
+pub struct Tokens {
+    /// 窗底：窗口背景、侧栏、页签栏（最外层那一面）。
+    pub bg: &'static str,
+    /// 内容面：页面主体、表格、列表（Davish 的白纸）。
+    pub panel: &'static str,
+    /// 卡片面：概览卡、键值卡、药丸容器（浮在内容面上的块）。
+    pub card: &'static str,
+    /// 块面：代码块 / 日志块 / 编辑器正文（Davish 的日志区那种灰块）。
+    pub block: &'static str,
+    /// 正文色。
+    pub fg: &'static str,
+    /// 次要文字色（必须够 4.5:1，见 `固定主题的说明文字对比度够_aa`）。
+    pub dim: &'static str,
+    /// 选中行上的次要文字色（选中底色更深 ⇒ 文字要更深才读得清）。
+    pub dim_sel: &'static str,
+    /// 分割线 / 边框。
+    pub border: &'static str,
+    /// 悬停底色。
+    pub hover: &'static str,
+    /// 强调色。
+    pub accent: &'static str,
+    pub accent_hover: &'static str,
+    pub accent_active: &'static str,
+    /// 强调色**淡底**（选中段、淡强调按钮）。
+    pub accent_soft: &'static str,
+    /// 强调色上的文字色。
+    pub on_accent: &'static str,
+    /// 错误色上的文字色。
+    pub on_err: &'static str,
+    /// 滚动条滑块。
+    pub scroll: &'static str,
+    /// 中性徽章底。
+    pub chip: &'static str,
+    /// 语义色：成功 / 警告 / 错误（与 `State` 一一对应）。
+    pub ok: &'static str,
+    pub warn: &'static str,
+    pub err: &'static str,
+    pub err_hover: &'static str,
+    pub err_active: &'static str,
+    /// 输入面（输入框 / 搜索框）：跟内容面分开 ⇒ 一眼看出"这里能打字"。
+    pub input: &'static str,
+    /// 选中行底色。
+    pub selected: &'static str,
+}
+
+impl Tokens {
+    /// 生成 CSS 的 `@define-color` 段。
+    ///
+    /// ⚠️ **顺序有意义**：`css_color_for_test` 靠**前缀**匹配找令牌
+    ///   （`pp_accent` 是 `pp_accent_hover` 的前缀）⇒ 取第一个匹配 ⇒
+    ///   `pp_accent` / `pp_dim` / `pp_err` 这几个**短名必须排在长名前面**。
+    fn css_block(&self) -> String {
+        let mut s = String::with_capacity(1024);
+        for (name, value) in [
+            ("pp_bg", self.bg),
+            ("pp_panel", self.panel),
+            ("pp_card", self.card),
+            ("pp_block", self.block),
+            ("pp_fg", self.fg),
+            ("pp_dim", self.dim),
+            ("pp_dim_sel", self.dim_sel),
+            ("pp_border", self.border),
+            ("pp_hover", self.hover),
+            ("pp_accent", self.accent),
+            ("pp_accent_hover", self.accent_hover),
+            ("pp_accent_active", self.accent_active),
+            ("pp_accent_soft", self.accent_soft),
+            ("pp_on_accent", self.on_accent),
+            ("pp_on_err", self.on_err),
+            ("pp_scroll", self.scroll),
+            ("pp_chip", self.chip),
+            ("pp_ok", self.ok),
+            ("pp_warn", self.warn),
+            ("pp_err", self.err),
+            ("pp_err_hover", self.err_hover),
+            ("pp_err_active", self.err_active),
+            ("pp_input", self.input),
+            ("pp_selected", self.selected),
+        ] {
+            s.push_str(&format!("@define-color {name} {value};\n"));
+        }
+        s
+    }
+}
+
+/// 深色：三层已经立住（窗底 < 面板 < 卡片）⇒ 视觉基线 v1 **只加块面**，
+/// 其余不动。
+const TOKENS_DARK: Tokens = Tokens {
+    bg: "#17191c",
+    panel: "#1e2124",
+    card: "#26292e",
+    /// 块面比面板**暗**一档（代码块是"嵌进去"的，不是浮出来）。
+    block: "#191c1f",
+    fg: "#dcdfe4",
+    dim: "#9aa0a6",
+    dim_sel: "#aab2bb",
+    border: "#3a3f47",
+    hover: "#2f3339",
+    accent: "#3774c4",
+    accent_hover: "#326db4",
+    accent_active: "#2d64a5",
+    accent_soft: "#253349",
+    on_accent: "#ffffff",
+    on_err: "#ffffff",
+    scroll: "#454b54",
+    chip: "#33383f",
+    ok: "#2fa86b",
+    warn: "#c98a1f",
+    err: "#c74743",
+    err_hover: "#b7413d",
+    err_active: "#a93c38",
+    input: "#141618",
+    selected: "#253349",
+};
+
+/// 浅色：视觉基线 v1 的重点 —— **白内容区 + 浅灰块 + 一丝边框**。
+const TOKENS_LIGHT: Tokens = Tokens {
+    /// 窗底 / 侧栏：很浅的灰（Davish 的侧栏就是这个调子）。
+    bg: "#f2f3f5",
+    /// 内容面：**白**（Davish 的页面是白的）。
+    panel: "#ffffff",
+    /// 卡片面：浅灰 ⇒ 白底上浮得出来（这是与旧版的**方向性**差别）。
+    card: "#f4f5f7",
+    /// 块面（代码 / 日志）：浅灰，跟卡片同调。
+    block: "#f4f5f7",
+    fg: "#1f2328",
+    dim: "#5c636a",
+    dim_sel: "#4a5560",
+    /// 分割线：比旧版（`#d3d7dd`）**淡一截** ⇒ Davish 的"弱分割线"。
+    border: "#e4e6ea",
+    hover: "#eceef1",
+    accent: "#2f6fd0",
+    accent_hover: "#2b66bf",
+    accent_active: "#275cad",
+    accent_soft: "#e8f0fc",
+    on_accent: "#ffffff",
+    on_err: "#ffffff",
+    scroll: "#c5cad1",
+    chip: "#e8eaee",
+    ok: "#1a7f4b",
+    warn: "#8a5a00",
+    err: "#c0392b",
+    err_hover: "#b03526",
+    err_active: "#a13022",
+    /// 输入面：浅灰（Davish 的搜索框是灰底）⇒ 一眼看出"这里能打字"。
+    input: "#f2f3f5",
+    selected: "#dbe8fb",
+};
+
+/// 高对比：黑就是黑 ⇒ 没有第三层可分；块面跟面板同色。
+const TOKENS_CONTRAST: Tokens = Tokens {
+    bg: "#000000",
+    panel: "#000000",
+    card: "#000000",
+    block: "#000000",
+    fg: "#ffffff",
+    dim: "#ffffff",
+    dim_sel: "#ffffff",
+    border: "#ffffff",
+    hover: "#333333",
+    accent: "#0000ff",
+    accent_hover: "#0000e6",
+    accent_active: "#0000cc",
+    accent_soft: "#0000ff",
+    on_accent: "#ffffff",
+    on_err: "#000000",
+    scroll: "#ffffff",
+    chip: "#333333",
+    ok: "#00ff88",
+    warn: "#ffd400",
+    err: "#ff5555",
+    err_hover: "#ff6767",
+    err_active: "#ff7a7a",
+    input: "#000000",
+    selected: "#0000ff",
+};
+
+/// 某主题的令牌（`None` = 跟随系统 ⇒ 令牌由系统主题现算，见
+/// [`system_tokens`]）。
+fn tokens_for(t: Theme) -> Option<&'static Tokens> {
+    t.tokens()
 }
 
 /// 某主题实际要交给 GTK 的完整 CSS。
 ///
-/// - 显式主题：主题色 + 骨架 + 组件类
+/// - 显式主题：令牌 + 骨架 + 组件类
 /// - 跟随系统：系统语义色 + 修复规则 + 组件类（拿不到系统色时 None，
 ///   即完全不注入，保持原来的行为）
 pub fn css_text(t: Theme) -> Option<String> {
     match t {
         Theme::System => system_tokens().map(|tok| format!("{tok}{FIX}{COMPONENTS}")),
-        _ => t
-            .css()
-            .map(|base| format!("{}{}", css_with(base), COMPONENTS)),
+        _ => {
+            let tk = tokens_for(t)?;
+            Some(format!("{}{}{}", tk.css_block(), BASE, COMPONENTS))
+        }
     }
 }
 
@@ -2185,17 +2391,22 @@ mod tests {
         // 曾经 BASE 开头写了 `@define-color pp_bg @bg;`，把每套主题的
         // pp_bg/pp_fg 覆盖成对不存在的 @bg/@fg 的引用（解析退化成白色），
         // 结果"深色"主题白底白字。这里钉死：主题块里的定义必须原样生效。
+        //
+        // ⚠️ **阶段 200：改成从 CSS 里「解析」出真值**（`css_color_for_test`），
+        //   不再匹配 `@define-color pp_bg      #xxxxxx;` 这样的**子串** ——
+        //   以前那个写法把「对齐空格个数」也钉进去了 ⇒ 令牌一改格式
+        //   （哪怕颜色没变）就假红（阶段 200 实际踩到：`pp_chip` 那条）。
         for (t, bg) in [
-            // ⚠️ 浅色窗底在阶段 175 / UI-08 改成了 `#eceef1`
-            //   （原来 `#f3f4f6` 跟面板挨太近 ⇒ 三层分不开）。
             (Theme::Dark, "#17191c"),
-            (Theme::Light, "#eceef1"),
+            // ⚠️ 浅色窗底在阶段 200 / 视觉基线 v1 改成了 `#f2f3f5`
+            //   （Davish 的浅灰侧栏调子；旧值 `#eceef1` 更深）。
+            (Theme::Light, "#f2f3f5"),
             (Theme::HighContrast, "#000000"),
         ] {
             let css = css_text(t).unwrap();
-            assert!(
-                css.contains(&format!("@define-color pp_bg      {bg};"))
-                    || css.contains(&format!("@define-color pp_bg {bg};")),
+            assert_eq!(
+                css_color_for_test(&css, "pp_bg"),
+                bg,
                 "{t:?} 的 pp_bg 定义被覆盖了"
             );
             assert!(
@@ -2325,20 +2536,30 @@ mod tests {
     /// ⚠️ 这是阶段 73 的核心断言：审计 P1-10 说默认主题（跟随系统）把
     /// **禁用色**当说明文字用，白底上只有 3.03:1；固定主题本来就没问题，
     /// 但也得钉住——别哪天改配色改出个偏淡的。
+    /// 三套**固定**主题的说明文字色都要够 4.5:1。
+    ///
+    /// ⚠️ **阶段 200：色值从 CSS 里解析**（不再抄一份副本）—— 以前这里
+    ///   硬编码了 `#f3f4f6` / `#f7f8fa` 这些**当时的**值 ⇒ 改了配色它
+    ///   根本不报（假绿）。现在改一个字节就报。
+    /// ⚠️ **底色从 2 个加到 5 个**：新增的「卡片面 / 块面 / 输入面」也是
+    ///   说明文字会落上去的地方（视觉基线 v1 引入的第三、第四层）。
     #[test]
     fn 固定主题的说明文字对比度够_aa() {
-        // (主题, pp_dim, pp_bg, pp_panel)
-        let cases = [
-            (Theme::Dark, "#9aa0a6", "#17191c", "#1e2124"),
-            (Theme::Light, "#5c636a", "#f3f4f6", "#ffffff"),
-            (Theme::HighContrast, "#ffffff", "#000000", "#000000"),
-        ];
-        for (t, dim, bg, panel) in cases {
-            for b in [bg, panel] {
-                let c = contrast_ratio(dim, b);
+        for t in [Theme::Dark, Theme::Light, Theme::HighContrast] {
+            let css = css_text(t).expect("固定主题有 CSS");
+            let dim = css_color_for_test(&css, "pp_dim");
+            for name in [
+                "pp_bg",
+                "pp_panel",
+                "pp_card",
+                "pp_block",
+                "pp_input",
+            ] {
+                let b = css_color_for_test(&css, name);
+                let c = contrast_ratio(&dim, &b);
                 assert!(
                     c >= CONTRAST_AA,
-                    "{t:?} 的说明文字 {dim} 在 {b} 上只有 {c:.2}:1，不到 {CONTRAST_AA}:1"
+                    "{t:?} 的说明文字 {dim} 在 {name}（{b}）上只有 {c:.2}:1，不到 {CONTRAST_AA}:1"
                 );
             }
         }
@@ -2455,16 +2676,19 @@ mod tests {
     ///
     /// 上一条钉的是"规则在不在"，这条钉的是"这个色够不够深"——
     /// 规则在、但前景色本身太浅，照样看不见。
+    /// 行里的文字色（@pp_fg）压在行底色（@pp_panel）上要够 AA。
+    ///
+    /// 上一条钉的是"规则在不在"，这条钉的是"这个色够不够深"——
+    /// 规则在、但前景色本身太浅，照样看不见。
+    ///
+    /// ⚠️ **阶段 200：色值从 CSS 解析**（原先是抄一份副本 ⇒ 改配色不报）。
     #[test]
     fn 列表行文字对比度够_aa() {
-        // (主题, pp_fg, pp_panel)
-        let cases = [
-            (Theme::Dark, "#dcdfe4", "#1e2124"),
-            (Theme::Light, "#1f2328", "#ffffff"),
-            (Theme::HighContrast, "#ffffff", "#000000"),
-        ];
-        for (t, fg, panel) in cases {
-            let c = contrast_ratio(fg, panel);
+        for t in [Theme::Dark, Theme::Light, Theme::HighContrast] {
+            let css = css_text(t).expect("固定主题有 CSS");
+            let fg = css_color_for_test(&css, "pp_fg");
+            let panel = css_color_for_test(&css, "pp_panel");
+            let c = contrast_ratio(&fg, &panel);
             assert!(
                 c >= CONTRAST_AA,
                 "{t:?} 的行文字色 {fg} 在行底色 {panel} 上只有 {c:.2}:1"
@@ -2476,16 +2700,19 @@ mod tests {
     ///
     /// ⚠️ 徽章底色是"正文色往底色混 0.86"来的 ⇒ 次要色压上去只有
     /// ~4.1:1（低于 AA）⇒ 徽章里的数字必须用**正文色**。
+    /// 计数徽章：底色与上面的字必须读得清（阶段 93）。
+    ///
+    /// ⚠️ 徽章底色是"正文色往底色混 0.86"来的 ⇒ 次要色压上去只有
+    /// ~4.1:1（低于 AA）⇒ 徽章里的数字必须用**正文色**。
+    ///
+    /// ⚠️ **阶段 200：色值从 CSS 解析**（原先是抄一份副本 ⇒ 改配色不报）。
     #[test]
     fn 计数徽章的对比度够_aa() {
-        // (主题, 徽章底色 pp_chip, 徽章上的字 pp_fg)
-        let cases = [
-            (Theme::Dark, "#33383f", "#dcdfe4"),
-            (Theme::Light, "#e4e8ec", "#1f2328"),
-            (Theme::HighContrast, "#333333", "#ffffff"),
-        ];
-        for (t, chip, fg) in cases {
-            let c = contrast_ratio(fg, chip);
+        for t in [Theme::Dark, Theme::Light, Theme::HighContrast] {
+            let css = css_text(t).expect("固定主题有 CSS");
+            let chip = css_color_for_test(&css, "pp_chip");
+            let fg = css_color_for_test(&css, "pp_fg");
+            let c = contrast_ratio(&fg, &chip);
             assert!(
                 c >= CONTRAST_AA,
                 "{t:?} 的徽章底色 {chip} 上的字 {fg} 只有 {c:.2}:1"
@@ -2502,30 +2729,39 @@ mod tests {
     ///   ⇒ **面板与卡片同色**，两层分不开（审核 P2-2：「浅色主题中窗口、
     ///   面板、卡片表面接近」）⇒ 现在浅色是
     ///   `bg #eceef1 / panel #f7f8fa / card #ffffff` ⇒ 三层都分得开。
+    /// 三层表面（窗底 / 内容面 / 卡片面）必须**两两分得开**。
+    ///
+    /// ⚠️ **阶段 200 / 视觉基线 v1：浅色的方向变了**。
+    ///   旧版浅色是「窗底 < 面板 < 卡片」一路**变亮**（卡片是纯白）⇒
+    ///   卡片跟内容面几乎同色 ⇒ **层次是扁的**（审核 P2-2 说的那个问题）。
+    ///   Davish 的做法相反：**页面是白的**，**块（卡片）是浅灰的** ⇒
+    ///   块靠"比页面暗一档"浮出来。
+    ///   ⇒ 断言不再钉"谁比谁亮"，改钉**两两可辨**：
+    ///   ① 卡片 ↔ 内容面（"卡片感"的来源）；
+    ///   ② 窗底 ↔ 内容面（侧栏 vs 页面）。
+    ///
+    /// ⚠️ **判据用"两者之间的对比度"**而不是亮度差：亮度差在暗色那几级
+    ///   （#17191c / #1e2124 / #26292e）差得很小，阈值定高了会假红。
+    ///   1.05:1 的"两者对比度"换算成肉眼刚好能看出深浅。
+    /// ⚠️ **高对比没有第三层可分**（黑就是黑）——设计决定，不断言。
     #[test]
-    fn 卡片面比窗底亮一层_暗色三层分得开() {
-        let lum = |hex: &str| contrast_ratio(hex, "#000000");
-        // 暗色：窗底 < 面板 < 卡片，一层比一层亮
-        let (bg, panel, card) = ("#17191c", "#1e2124", "#26292e");
-        assert!(
-            lum(panel) > lum(bg),
-            "暗色面板 {panel} 应比窗底 {bg} 亮一层"
-        );
-        assert!(
-            lum(card) > lum(panel),
-            "暗色卡片 {card} 应比面板 {panel} 亮一层"
-        );
-        // 浅色：窗底 < 面板 < 卡片（阶段 175 / UI-08 补的第三层）
-        let (bg, panel, card) = ("#eceef1", "#f7f8fa", "#ffffff");
-        assert!(
-            lum(panel) > lum(bg),
-            "浅色面板 {panel} 应比窗底 {bg} 亮一层"
-        );
-        assert!(
-            lum(card) > lum(panel),
-            "浅色卡片 {card} 应比面板 {panel} 亮一层"
-        );
-        // 高对比没有第三层可分（黑就是黑）——这是设计决定，不断言
+    fn 三层表面两两分得开() {
+        for t in [Theme::Dark, Theme::Light] {
+            let css = css_text(t).expect("固定主题有 CSS");
+            let bg = css_color_for_test(&css, "pp_bg");
+            let panel = css_color_for_test(&css, "pp_panel");
+            let card = css_color_for_test(&css, "pp_card");
+            let c = contrast_ratio(&card, &panel);
+            assert!(
+                c >= 1.05,
+                "{t:?}：卡片面 {card} 与内容面 {panel} 挨得太近（{c:.3}:1）⇒ 卡片浮不出来"
+            );
+            let c = contrast_ratio(&bg, &panel);
+            assert!(
+                c >= 1.05,
+                "{t:?}：窗底 {bg} 与内容面 {panel} 挨得太近（{c:.3}:1）⇒ 侧栏与页面分不开"
+            );
+        }
     }
 
     /// **阶段 175 / UI-08**：三套主题都必须有**同一套**语义令牌。
@@ -2541,6 +2777,7 @@ mod tests {
                 "@define-color pp_bg",
                 "@define-color pp_panel",
                 "@define-color pp_card",
+                "@define-color pp_block",
                 "@define-color pp_input",
                 "@define-color pp_border",
                 "@define-color pp_hover",
@@ -2585,8 +2822,6 @@ mod tests {
                 ".pp-pill-err",
                 ".pp-kbd {",
                 ".pp-mono {",
-                "treeview.view cell {",
-                "padding: 4px 7px;",
             ] {
                 assert!(css.contains(frag), "{t:?} 缺原语「{frag}」");
             }
@@ -2595,16 +2830,25 @@ mod tests {
 
     /// 徽章底色得跟调色板里的 `pp_chip` 对得上（一个写死、一个现算，
     /// 差了就说明有人只改了一处）。
+    /// 徽章底色得跟调色板里的 `pp_chip` 对得上（一个写死、一个现算，
+    /// 差了就说明有人只改了一处）。
+    ///
+    /// ⚠️ **阶段 200**：改成从 CSS 里**解析** `pp_chip` 的真值再比 ——
+    ///   以前是匹配子串 `@define-color pp_chip    #xxxxxx;` ⇒ 把对齐空格
+    ///   也钉进去了，令牌一改格式就假红（实际踩到）。
     #[test]
     fn 徽章底色与调色板一致() {
         for (t, chip) in [
             (Theme::Dark, "#33383f"),
-            (Theme::Light, "#e4e8ec"),
+            // ⚠️ 浅色徽章底在阶段 200 / 视觉基线 v1 改成了 `#e8eaee`
+            //   （旧值 `#e4e8ec` 偏深，跟新的弱分割线体系不搭）。
+            (Theme::Light, "#e8eaee"),
             (Theme::HighContrast, "#333333"),
         ] {
-            let css = css_text(t).expect("非 System 主题都该有 CSS");
-            assert!(
-                css.contains(&format!("@define-color pp_chip    {chip};")),
+            let css = css_text(t).expect("固定主题有 CSS");
+            assert_eq!(
+                css_color_for_test(&css, "pp_chip"),
+                chip,
                 "{t:?} 的调色板里没有 pp_chip {chip}"
             );
         }
@@ -2676,4 +2920,221 @@ mod tests {
             }
         }
     }
+
+    /* ---------------- 视觉基线 v1 的新事实（阶段 200） ---------------- */
+
+    /// ⚠️ **阶段 200 的核心断言：CSS 与 Rust 侧必须是同一份色值。**
+    ///
+    /// **为什么这条最重要**：以前 CSS 里写着一份 `@define-color`，Rust 侧
+    /// （`bg_hex` / `panel_hex` / `chip_bg_hex` / `state_hex_for`）又抄了
+    /// 一份 ⇒ **两份早就岔了**：
+    /// - CSS 浅色 `pp_panel` = `#f7f8fa`，Rust 侧 `panel_hex()` = `#ffffff`
+    ///   ⇒ cairo 自绘的药丸底色（混的是 `panel_hex`）跟 CSS 画的药丸
+    ///   **不是一个颜色**；
+    /// - CSS `pp_bg` = `#eceef1`，Rust 侧 `bg_hex()` = `#f3f4f6`。
+    ///
+    /// 这种岔没人报得出来（都是"能看"的颜色），但整屏看着就是"不协调"。
+    /// ⇒ 现在色值只有一张表（[`Tokens`]），CSS 由它生成、Rust 侧从它取
+    /// ⇒ 这条断言把「别再抄一份」钉死。
+    #[test]
+    fn css_与_rust_侧同源() {
+        for t in [Theme::Dark, Theme::Light, Theme::HighContrast] {
+            // 直接拨线程局部的 CURRENT（不碰 set_theme：那会写 settings.ini）
+            CURRENT.with(|c| c.set(t));
+            let css = css_text(t).expect("固定主题有 CSS");
+            let color = |name| css_color_for_test(&css, name);
+            assert_eq!(bg_hex(), color("pp_bg"), "{t:?}：bg_hex 与 CSS 的 pp_bg 不一致");
+            assert_eq!(
+                panel_hex(),
+                color("pp_panel"),
+                "{t:?}：panel_hex 与 CSS 的 pp_panel 不一致"
+            );
+            assert_eq!(
+                chip_bg_hex(),
+                color("pp_chip"),
+                "{t:?}：chip_bg_hex 与 CSS 的 pp_chip 不一致"
+            );
+            assert_eq!(
+                dim_hex(),
+                color("pp_dim"),
+                "{t:?}：dim_hex 与 CSS 的 pp_dim 不一致"
+            );
+            assert_eq!(
+                fg_hex(),
+                color("pp_fg"),
+                "{t:?}：fg_hex 与 CSS 的 pp_fg 不一致"
+            );
+            assert_eq!(
+                state_hex(State::Ok),
+                color("pp_ok"),
+                "{t:?}：state_hex(Ok) 与 CSS 的 pp_ok 不一致"
+            );
+            assert_eq!(
+                state_hex(State::Warn),
+                color("pp_warn"),
+                "{t:?}：state_hex(Warn) 与 CSS 的 pp_warn 不一致"
+            );
+            assert_eq!(
+                state_hex(State::Err),
+                color("pp_err"),
+                "{t:?}：state_hex(Err) 与 CSS 的 pp_err 不一致"
+            );
+        }
+    }
+
+    /// 「块面」（代码块 / 日志块）必须**真的接到 CSS 上**。
+    ///
+    /// ⚠️ **为什么要单测**：加了令牌却不接到 CSS 上 ⇒ 那一层等于没加
+    ///   （看着一样）—— 这正是 `输入面与选中面接到了css上` 那条断言的思路。
+    #[test]
+    fn 块面接到了_css_上() {
+        for t in [Theme::Dark, Theme::Light, Theme::HighContrast] {
+            let css = css_text(t).expect("固定主题有 CSS");
+            for frag in [
+                "@define-color pp_block",
+                ".pp-gutter { background-color: @pp_block; }",
+                ".pp-placeholder { background-color: @pp_block; }",
+                // 日志块：正文切角 + 容器用内容面底 ⇒ 圆角才露得出来
+                ".pp-log-block {",
+                ".pp-log-scroll {",
+            ] {
+                assert!(css.contains(frag), "{t:?}：块面没接到 CSS 上（缺 {frag}）");
+            }
+            // 编辑器正文（TextView）也要用块面 ⇒ 跟页面分得开
+            assert!(
+                css.contains("textview {\n  background-color: @pp_block;"),
+                "{t:?}：编辑器正文没用块面"
+            );
+            // ⚠️ **滚动容器反而要用内容面**：正文切了角 ⇒ 四角处要露出
+            //   **页面底**才看得出圆角（若容器也是块面 ⇒ 露同色 ⇒ 白切）。
+            assert!(
+                css.contains(".pp-editor-scroll { background-color: @pp_panel; }"),
+                "{t:?}：编辑器的滚动容器底色不是内容面 ⇒ 圆角/块面层次不对"
+            );
+            // 日志块：容器画圆角底 + 正文透明 ⇒ 才是一块圆角灰块
+            assert!(
+                css.contains(".pp-log-scroll {\n  background-color: @pp_block;\n  border-radius: 8px;\n}"),
+                "{t:?}：日志块不是「圆角块面」⇒ 跟 Davish 的观感差一层"
+            );
+            // ⚠️ **类选择器之间比的是「谁写在后面」** ⇒ 日志块的类必须在
+            //   `.view` 之后（BASE 段）才赢 ⇒ 它必须在 COMPONENTS 段。
+            let log_block = css.find(".pp-log-block {").unwrap_or(0);
+            let dot_view = css.find(".view {").unwrap_or(0);
+            assert!(
+                log_block > dot_view,
+                "{t:?}：.pp-log-block 写在 .view 之前 ⇒ 会被它盖掉（块面失效）"
+            );
+            // 编辑器正文（`.pp-editor`）显式是块面 ⇒ 免得又被 `.view` 盖掉
+            assert!(
+                css.contains(".pp-editor { background-color: @pp_block; }"),
+                "{t:?}：编辑器正文没显式声明块面"
+            );
+        }
+    }
+
+    /// **视觉基线 v1 的两处形状约定**（Davish 那种"圆角 + 无重边框"的观感）：
+    /// - 按钮有圆角（但 `.circular` 圆形按钮要排除）；
+    /// - 表头跟内容区**同底色**（靠灰色小字分层，不靠一块更深的底）。
+    #[test]
+    fn 视觉基线的按钮圆角与表头同底() {
+        for t in [Theme::Dark, Theme::Light, Theme::HighContrast] {
+            let css = css_text(t).expect("固定主题有 CSS");
+            assert!(
+                css.contains("button:not(.circular) { border-radius: 6px; }"),
+                "{t:?}：按钮没有圆角"
+            );
+            // 表头那条规则里必须用 pp_panel（内容面），不能再用 pp_bg（窗底）
+            // ⚠️ **必须用 `rfind`**：规则写的是
+            //   `treeview header button, .treeview header button {` ⇒
+            //   这个子串在**一行里出现两次** ⇒ 用 `split().nth(1)` 拿到的是
+            //   中间那截 ", ."（实测踩过）。
+            let head = css
+                .rfind("treeview header button")
+                .and_then(|i| css[i..].split_once('{'))
+                .and_then(|(_, rest)| rest.split_once('}'))
+                .map(|(body, _)| body)
+                .unwrap_or_default();
+            assert!(
+                head.contains("background-color: @pp_panel;"),
+                "{t:?}：表头底色不是内容面（{head}）"
+            );
+        }
+    }
+
+    /// ⚠️ **回归钉**：**跟随系统**的令牌块也得定义**每一个**被 CSS 用到的
+    /// 令牌 —— 少一个 ⇒ 引用它的规则**整条被 GTK 丢弃**（不报错，只是那条
+    /// 规则不生效）⇒ "加了令牌却没生效"最难查。
+    /// ⚠️ 阶段 200 实测：`system_tokens()` 里没有 `pp_block` ⇒ 跟随系统时
+    ///   编辑器正文不是块面（而固定主题是）⇒ **同一段代码两种观感**。
+    #[test]
+    fn 跟随系统的令牌块不许缺令牌() {
+        let Some(css) = css_text(Theme::System) else {
+            // 拿不到系统色是合法的（无显示环境）—— 那就没有 CSS 可查。
+            return;
+        };
+        for name in [
+            "pp_bg",
+            "pp_panel",
+            "pp_card",
+            "pp_block",
+            "pp_fg",
+            "pp_dim",
+            "pp_border",
+            "pp_hover",
+            "pp_accent",
+            "pp_accent_soft",
+            "pp_input",
+            "pp_selected",
+        ] {
+            assert!(
+                css.contains(&format!("@define-color {name} ")),
+                "跟随系统的令牌块缺 {name} ⇒ 引用它的规则会被 GTK 丢弃"
+            );
+        }
+    }
+
+    /// ⚠️ **回归钉**：**不许有裸的 `.view` 选择器**。
+    ///
+    /// GTK 4 里 `GtkTextView` 的样式类里**含 `view`**（用探针查过：
+    /// `css_classes() == ["view", "pp-log-block"]`）⇒ BASE 里一条
+    /// `entry, spinbutton, textview, .view { … }` 会让 **`.view` 在同一条
+    /// 规则里排在后面** ⇒ **它赢** ⇒ 编辑器正文被刷成面板色（白）⇒
+    /// 块面失效（阶段 200 实测：文件查看窗里正文是白的，日志块却是灰的 ——
+    /// 差别只在日志块有个专属类、且写在后面）。
+    /// ⇒ 只允许**带前缀**的 `.view`（`treeview.view` / `iconview.view`）。
+    #[test]
+    fn 不许有裸的_view_选择器() {
+        for t in [Theme::Dark, Theme::Light, Theme::HighContrast] {
+            let css = css_text(t).expect("固定主题有 CSS");
+            for rule in css.split('}') {
+                let sel = rule.split('{').next().unwrap_or("");
+                for one in sel.split(',') {
+                    let s = one.trim();
+                    assert!(
+                        s != ".view",
+                        "{t:?}：CSS 里有裸的 `.view` 选择器 ⇒ 它会命中 TextView\
+                         （GTK 4 里 TextView 带 `view` 类）⇒ 编辑器正文被刷成面板色、块面失效"
+                    );
+                }
+            }
+        }
+    }
+
+    /// ⚠️ **回归钉**：行高**只能**由代码层决定（`density::row_padding()`）。
+    ///
+    /// GTK 4.18 的 TreeView 没有 `cell` 这个 CSS 节点 ⇒ 以前 theme.rs 里
+    /// 那条 `treeview.view cell { padding: 4px 7px; }` 是**空转**的，
+    /// 而单测还把它当成"行高已定"的证据 ⇒ **假绿**。
+    /// ⇒ 现在钉死：CSS 里**不许**再出现那条无效规则。
+    #[test]
+    fn 行高只由代码层说了算() {
+        for t in [Theme::Dark, Theme::Light, Theme::HighContrast] {
+            let css = css_text(t).expect("固定主题有 CSS");
+            assert!(
+                !css.contains("treeview.view cell {"),
+                "{t:?}：又写回了 `treeview.view cell` 规则（GTK 4.18 里没有这个节点 ⇒ 空转）"
+            );
+        }
+    }
+
 }

@@ -743,6 +743,72 @@ mod lint_tests {
     /// 为什么：CSS 优先级高于 widget 的 inline style ⇒ 两个都写的话，
     /// **CSS 赢**（这正是我们要的）—— 但读代码的人会以为
     /// `set_margin_*` 才是生效的那个 ⇒ 以后改 CSS 规则却"没反应"。
+    /// ⚠️ **同一个函数上不许有两个 `#[test]`**（阶段 200 踩过）。
+    ///
+    /// **为什么要有这条**：Rust 允许一个函数带**两个** `#[test]` 属性 ⇒
+    /// libtest 会把它**展开成两个同名测试** ⇒ 测试数**虚增**：看着像
+    /// "多测了几条"，其实只是同一条断言跑了两遍。
+    /// 阶段 200 批量替换断言时残留了 5 个重复属性 ⇒ 单测数从 1036 变成
+    /// 1045，**多出来的 5 条全是假的**（且掩盖了"到底改没改"的核对）。
+    ///
+    /// **判据**：每个 `#[test]` 往后（跳过文档注释与空行）必须紧跟一个
+    /// `fn`；两个 `#[test]` 指向**同一个函数的同一行**就是重复。
+    /// ⚠️ **按「文件 + 行号」认领**（不按函数名）—— 不同模块里可能有
+    ///   同名的 `fn`（按名字认会误报）。
+    #[test]
+    fn 同一个函数上不许有两个_test_属性() {
+        let mut bad: Vec<String> = Vec::new();
+        let mut files = Vec::new();
+        rust_files(&src_dir(), &mut files);
+        for f in files {
+            let Ok(src) = std::fs::read_to_string(&f) else {
+                continue;
+            };
+            let lines: Vec<&str> = src.lines().collect();
+            let mut owners: Vec<usize> = Vec::new();
+            for (idx, line) in lines.iter().enumerate() {
+                if line.trim() != "#[test]" {
+                    continue;
+                }
+                // 往后找这个 #[test] 归属的 fn
+                // ⚠️ **要跳过属性行**（`#[...]`）：重复的 `#[test]` 正好是
+                //   「属性 → 文档注释 → 属性」⇒ 只跳注释的话，遇到中间的
+                //   属性就放弃认领 ⇒ **抓不到**（实测踩过）。
+                let mut j = idx + 1;
+                while j < lines.len() {
+                    let t = lines[j].trim();
+                    if t.is_empty() || t.starts_with("//") || t.starts_with("#[") {
+                        j += 1;
+                        continue;
+                    }
+                    if t.starts_with("fn ") {
+                        owners.push(j);
+                    }
+                    break;
+                }
+            }
+            let mut seen: Vec<usize> = Vec::new();
+            for o in owners {
+                if seen.contains(&o) {
+                    let name = lines[o].trim_start_matches("fn ");
+                    let name = name.split(['(', '<']).next().unwrap_or("").trim();
+                    bad.push(format!(
+                        "{}:{} 的 {name} 上有两个 #[test]",
+                        f.display(),
+                        o + 1
+                    ));
+                } else {
+                    seen.push(o);
+                }
+            }
+        }
+        assert!(
+            bad.is_empty(),
+            "同一个函数上出现了重复的 #[test]（测试数会虚增）：\n{}",
+            bad.join("\n")
+        );
+    }
+
     #[test]
     fn 留白类不许配硬编码margin() {
         /// `add_css_class` 前后这么多行内不许出现 `set_margin_`。

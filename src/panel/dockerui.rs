@@ -4114,6 +4114,9 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     log_view.set_right_margin(6);
     log_view.set_top_margin(4);
     log_view.set_bottom_margin(4);
+    // ⚠️ **视觉基线 v1（阶段 200）**：日志正文是**浅灰圆角块**（Davish 那个
+    //   观感）⇒ 圆角由这一类给（见 theme.rs 的 `.pp-log-block`）。
+    log_view.add_css_class("pp-log-block");
     let log_buffer = log_view.buffer().clone();
 
     let log_search = gtk::SearchEntry::new();
@@ -4164,6 +4167,10 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     log_scroll.set_policy(gtk::PolicyType::Always, gtk::PolicyType::Automatic);
     log_scroll.set_child(Some(&log_view));
     log_scroll.set_vexpand(true);
+    // ⚠️ **视觉基线 v1（阶段 200）**：滚动容器用**内容面**底色 ⇒ 正文
+    //   TextView 的圆角（`.pp-log-block`）才露得出来 ⇒ 日志区是一块
+    //   **浅灰圆角块**浮在白页面上（Davish 那个观感）。
+    log_scroll.add_css_class("pp-log-scroll");
 
     let log_status = gtk::Label::new(Some(""));
     log_status.set_xalign(0.0);
