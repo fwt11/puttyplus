@@ -618,21 +618,17 @@ fn main() {
             "内容里不该再有「关闭」按钮（窗口自己那个 X 就够了）"
         );
 
-        // 点**窗口自己的 X**（走 `close-request`）⇒ 弹窗藏起来。
+        // ⚠️ **阶段 208：没有窗了** ⇒ 「关掉」＝ **回到列表页**。
         dockerui::request_close_detail_for_test(&panel.st);
         pump(300);
         assert!(
             !dockerui::detail_visible_for_test(&panel.st),
-            "点了窗口的 X 弹窗还开着"
+            "回到列表页后详情页还亮着"
         );
-        // ⚠️ **关掉不许销毁内容**（弹窗里装着**共享的**详情控件）。
-        assert!(
-            dockerui::detail_window_alive_for_test(&panel.st),
-            "关一次就把弹窗销毁了"
-        );
+        // ⚠️ **离开详情页不许销毁内容**（内容是**共享的**）。
         assert!(
             dockerui::detail_content_attached_for_test(&panel.st),
-            "关一次就把详情内容销毁了（内容被解除父子关系了）"
+            "离开详情页就把详情内容销毁了（内容被解除父子关系了）"
         );
 
         // **再打开还得能用**（这条专门抓「关一次就再也开不出来」）。
@@ -647,34 +643,23 @@ fn main() {
             "再打开时详情内容没了"
         );
 
-        // 模拟点窗口的 X（走 `close-request`）⇒ 隐藏 + **不销毁**。
-        //
-        // ⚠️ **必须关两次**：GTK 4.18 的 `gtk_window_close()` **只有第一次
-        //   有效**（第一次发 `close-request` 并把窗口藏起来；之后再 `close()`
-        //   就只发信号、**窗口不藏** ⇒ 「第一次能关，第二次关不掉」——
-        //   项目自己的最小复现见 `examples/gtktest.rs`）⇒
-        //   `close-request` 必须自己 `hide` + `Stop`（不许走 GTK 的默认处理）
-        //   ⇒ **每一次**都关得掉。
+        // ⚠️ **阶段 208：反复「进详情页 → 回列表页」** ⇒ 内容必须一直活着。
         for round in 1..=2 {
             dockerui::dispatch_action_for_test(&panel.st, "solo-a", "container", "detail");
             pump(300);
             assert!(
                 dockerui::detail_visible_for_test(&panel.st),
-                "第 {round} 轮：弹窗应当能打开"
+                "第 {round} 轮：详情页应当能打开"
             );
             dockerui::request_close_detail_for_test(&panel.st);
             pump(300);
             assert!(
                 !dockerui::detail_visible_for_test(&panel.st),
-                "第 {round} 轮：点 X 没关掉弹窗（GTK 4.18 的 close() 只有第一次有效）"
-            );
-            assert!(
-                dockerui::detail_window_alive_for_test(&panel.st),
-                "第 {round} 轮：点 X 把弹窗销毁了（应当只是藏起来）"
+                "第 {round} 轮：回到列表页后详情页还亮着"
             );
             assert!(
                 dockerui::detail_content_attached_for_test(&panel.st),
-                "第 {round} 轮：点 X 把详情内容销毁了"
+                "第 {round} 轮：离开详情页把详情内容销毁了"
             );
         }
     }

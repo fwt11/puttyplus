@@ -13,7 +13,7 @@
 //! ```
 
 /// （中文原文, 英文译文）—— 按中文原文排序，供二分查找。
-pub static EN: [(&str, &str); 2266] = [
+pub static EN: [(&str, &str); 2275] = [
     ("\n\n⚠ 有规则没能写进 PuTTY 会话（该格式表达不了），仍留在 PuTTYPlus 里：\n{v0}", "\n\n⚠ Some rules could not be written into the PuTTY session (that format cannot express them); they stay in PuTTYPlus:\n{v0}"),
     ("\n\n失败：\n{v0}", "\n\nFailed:\n{v0}"),
     ("\n\n当前会话没有保存在连接列表里——不影响使用：从这个会话打开工作台就能看到这条连接。它跟着当前会话走，当前会话不保存，它也不会进连接列表。", "\n\nThis session is not saved in the connection list — that does not affect anything: opening the workbench from this session shows the connection. It follows the current session; if the session is not saved, it is not added to the connection list either."),
@@ -238,6 +238,8 @@ pub static EN: [(&str, &str); 2266] = [
     ("… 等共 {n} 个\n", "… and {n} more in total\n"),
     ("……（共 {n} 个）", "… ({n} in total)"),
     ("…等 {v0} 项", "…and {v0} more"),
+    ("← 返回列表", "← Back to list"),
+    ("← 返回文件列表", "← Back to file list"),
     ("↑ 升序", "↑ ascending"),
     ("↓ 降序", "↓ descending"),
     ("⇄ 跨服务器", "⇄ Across servers"),
@@ -672,6 +674,7 @@ pub static EN: [(&str, &str); 2266] = [
     ("发送连接命令失败（worker 已退出）", "Sending the connect command failed (the worker has exited)"),
     ("取不到容器", "Cannot get the containers"),
     ("取不到容器详情", "Could not get the container details"),
+    ("取不到容器详情：{m}", "Could not get container details: {m}"),
     ("取不到这个容器的信息（容器可能已经被删掉了）", "Could not get the information of this container (it may have been deleted already)"),
     ("取消", "Cancel"),
     ("取消 {n}", "Cancel {n}"),
@@ -727,6 +730,8 @@ pub static EN: [(&str, &str); 2266] = [
     ("响铃", "Bell"),
     ("唯一", "Unique"),
     ("回到上一级目录", "Go up one directory"),
+    ("回到容器列表", "Back to the container list"),
+    ("回到容器文件列表", "Back to the container file list"),
     ("回放", "Replay"),
     ("回放 {v0} — PuTTYPlus", "Replay {v0} — PuTTYPlus"),
     ("回放只是把录到的内容重放一遍：颜色是按屏幕还原的；输出快过采样间隔、滚动缓冲被挤爆时会缺；输入事件不录（文件里不会有你敲的密码）。", "The replay just plays back what was recorded: the colours are restored from the screen; output that comes faster than the sampling interval can get lost when the scroll buffer overflows; input events are not recorded (the file will not contain the password you typed)."),
@@ -816,10 +821,14 @@ pub static EN: [(&str, &str); 2266] = [
     ("容器名不合法", "The container name is not valid"),
     ("容器和网络会被删除，这个项目也会从列表里消失", "The containers and network will be deleted, and this project will disappear from the list"),
     ("容器文件", "Container files"),
+    ("容器文件 · {n}", "Container files · {n}"),
     ("容器日志", "Container logs"),
+    ("容器日志 · {n}", "Container logs · {n}"),
     ("容器正在运行，不用再启动（先「停止」才能启动）", "The container is already running, no need to start it (stop it first)"),
     ("容器没在运行 ⇒ 进不去。先把这个容器启动起来（或切到正在运行的容器）再试。", "The container is not running ⇒ cannot enter it. Start the container first (or switch to a running one) and try again."),
     ("容器没有在运行，不用停（先「启动」才能停）", "The container is not running, no need to stop it (start it first)"),
+    ("容器终端", "Container terminal"),
+    ("容器终端 · {n}", "Container terminal · {n}"),
     ("容器终端已经开着（在另一个窗口里）", "The container terminal is already open (in another window)"),
     ("容器终端已退出", "The container terminal has exited"),
     ("容器终端已退出（退出码 {c}）", "The container terminal has exited (exit code {c})"),

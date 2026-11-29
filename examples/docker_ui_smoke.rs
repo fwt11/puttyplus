@@ -169,6 +169,26 @@ fn shot(path: &str) {
 
 
 /// 当前**顶层窗口**的个数（用来验「点动作按钮 ⇒ 弹出确认框」）。
+/// **可见**的顶层窗口数。
+///
+/// ⚠️ **为什么单列一个**：「不弹窗」= **用户眼前没有多出窗口** ⇒ 只数
+///   **看得见的**。⚠️ **GTK 内部会造一些不可见的 0×0 窗口**（实测：点「文件」
+///   那一步会多出一个 `visible=false`、尺寸 0×0、**没有子控件**的窗口）
+///   ⇒ 数「全部顶层窗口」会被这些**内部产物**干扰 ⇒ 断言会假红。
+fn visible_toplevel_count() -> u32 {
+    use gtk::gio::prelude::ListModelExt;
+    let m = gtk::Window::toplevels();
+    let mut n = 0;
+    for i in 0..m.n_items() {
+        if let Some(w) = m.item(i).and_downcast::<gtk::Window>() {
+            if w.is_visible() {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
 fn toplevel_count() -> u32 {
     use gtk::gio::prelude::ListModelExt;
     gtk::Window::toplevels().n_items()
@@ -1135,14 +1155,53 @@ fn main() {
         );
         let wtitle = dockerui::detail_window_title_for_test(&panel.st);
         check!(
-            "⑨ 弹窗标题里有容器名",
+            "⑨ 详情页标题里有容器名",
             wtitle.contains("web"),
-            format!("弹窗标题是 {wtitle:?}")
+            format!("详情页标题是 {wtitle:?}")
         );
-        // 想看图？`PP_DOCKER_SHOT=/tmp/docker` ⇒ 截一张详情弹窗。
+        // 想看图？`PP_DOCKER_SHOT=/tmp/docker` ⇒ 截一张详情页。
         if let Ok(base) = std::env::var("PP_DOCKER_SHOT") {
             shot(&format!("{base}-detail-popup.png"));
         }
+
+        // ---- 阶段 208：容器工作台**彻底单页化**（不弹窗，只换页）----
+        //
+        // ⚠️ **用户 2026-11-29**：「Davish 是用 web 技术开发的，容器管理其实
+        //   是一个单页应用，按钮点进去不会弹出新的对话框，只是页面显示的内容
+        //   变了，所有信息都是在一个地方显示」⇒ 我们原来「点容器 ⇒ 浮出 4 扇
+        //   独立窗口」恰恰最不像它 ⇒ 现在全部收进**工作区 Stack**。
+        //
+        // ⚠️ **核心判据 = 「四块内容都在工作区 Stack 里」**（结构不变式 ⇒
+        //   **确定**，不像「数顶层窗口」那样会抖 —— GTK 内部会造不可见的
+        //   0×0 窗口，面板窗口的可见性也会随事件循环变 ⇒ 拿它当判据会
+        //   **假红**）。
+        check!(
+            "㉝ 点「详情」⇒ **换页**（工作区当前页 = 详情页）",
+            dockerui::work_page_for_test(&panel.st) == dockerui::WORK_DETAIL,
+            format!("工作区在 {:?}", dockerui::work_page_for_test(&panel.st))
+        );
+        check!(
+            "㉝ **四块内容都在工作区里**（不是浮在上面的独立窗口）",
+            dockerui::all_pages_in_workspace_for_test(&panel.st),
+            "详情/日志/文件/终端 里有一块不在工作区 Stack 里"
+        );
+        check!(
+            "㉝ 四页都有「← 返回列表」按钮",
+            dockerui::back_button_count_for_test(&panel.st) == 4,
+            format!("返回按钮有 {} 颗", dockerui::back_button_count_for_test(&panel.st))
+        );
+        // ⚠️ **真的点那颗按钮**（不是直接调内部函数）⇒ 抓「用户点得到」。
+        check!(
+            "㉝ 点「← 返回列表」⇒ 回到列表页",
+            dockerui::click_back_for_test(&panel.st, dockerui::WORK_DETAIL)
+                && dockerui::work_page_for_test(&panel.st) == dockerui::WORK_LIST,
+            format!("工作区在 {:?}", dockerui::work_page_for_test(&panel.st))
+        );
+        check!(
+            "㉝ 回到列表页 ⇒ 四块内容**仍然**在工作区里（没被拆出去）",
+            dockerui::all_pages_in_workspace_for_test(&panel.st),
+            "离开详情页后有一块内容被拆出去了"
+        );
 
         // ⚠️ **刷新不能把选中顶掉**（自动刷新每 7 秒来一次 ⇒ 用户刚选中的
         //    容器要是被「刷新」清掉，详情也就跟着没了）。
@@ -1917,51 +1976,68 @@ fn main() {
                 pump(200);
             }
 
-            // ================= ⑰ 组：阶段 165 —— 概览 / 日志 / 文件 各一扇窗 =================
+            // ================= ⑰ 组：阶段 208 —— 概览 / 日志 / 文件 改成**同一页里换页** =================
             //
-            // ⚠️ **用户 2026-11-24**：「其他这几个 tab 都单独出来吧，每次点鼠标
-            //   右键就只出来一个窗口就行了」⇒ 三块内容**各一扇窗**，同一时刻
-            //   **只显示一扇**。
+            // ⚠️ **用户 2026-11-24**（「各一扇窗」）⇒ **阶段 208 推翻**（用户
+            //   2026-11-29：「Davish 是单页应用，按钮点进去不会弹出新的对话框，
+            //   只是页面显示的内容变了，所有信息都是在一个地方显示」）⇒
+            //   三块内容现在都是**工作区 Stack 的一页** ⇒ **同一时刻只显示一页**，
+            //   而且**顶层窗口数一个都不多**。
             {
-                // ---- 点「日志」⇒ 日志窗开、别的窗关 ----
+                // ---- 点「日志」⇒ 换到日志页 ----
                 dockerui::dispatch_action_for_test(&panel2.st, &name, "container", "logs");
                 pump(400);
                 check!(
-                    "⑰ 点「日志」弹出的是日志窗",
+                    "⑰ 点「日志」换到的是日志页",
                     dockerui::logs_window_open_for_test(&panel2.st),
-                    "日志窗没开"
+                    "没换到日志页"
                 );
                 check!(
-                    "⑰ 同一时刻只出来一个窗口（概览窗关着）",
+                    "⑰ 同一时刻只显示一页（详情页让位）",
                     !dockerui::overview_window_open_for_test(&panel2.st),
-                    "概览窗还开着"
+                    "详情页还亮着"
                 );
-                // ---- 点「属性」⇒ 概览窗开、日志窗关 ----
+                check!(
+                    "⑰ 点「日志」**不弹窗**（日志那块在工作区里）",
+                    dockerui::all_pages_in_workspace_for_test(&panel2.st),
+                    "日志那块不在工作区 Stack 里（那就是弹窗了）"
+                    );
+                // ---- 点「属性」⇒ 换回详情页 ----
                 dockerui::dispatch_action_for_test(&panel2.st, &name, "container", "detail");
                 pump(400);
                 check!(
-                    "⑰ 点「属性」弹出的是概览窗",
+                    "⑰ 点「属性」换到的是详情页",
                     dockerui::overview_window_open_for_test(&panel2.st),
-                    "概览窗没开"
+                    "没换到详情页"
                 );
                 check!(
-                    "⑰ 概览窗开了 ⇒ 日志窗自动关掉（一次只出来一个窗口）",
+                    "⑰ 详情页 ⇒ 日志页自动让位（一次只显示一页）",
                     !dockerui::logs_window_open_for_test(&panel2.st),
-                    "日志窗还开着"
+                    "日志页还亮着"
                 );
-                // ---- 点「文件」⇒ 文件窗开、概览窗关 ----
+                check!(
+                    "⑰ 点「属性」**不弹窗**（详情那块在工作区里）",
+                    dockerui::all_pages_in_workspace_for_test(&panel2.st),
+                    "详情那块不在工作区 Stack 里（那就是弹窗了）"
+                    );
+                // ---- 点「文件」⇒ 换到文件页 ----
                 dockerui::dispatch_action_for_test(&panel2.st, &name, "container", "files");
                 pump(400);
                 check!(
-                    "⑰ 点「文件」弹出的是文件窗",
+                    "⑰ 点「文件」换到的是文件页",
                     dockerui::files_window_open_for_test(&panel2.st),
-                    "文件窗没开"
+                    "没换到文件页"
                 );
                 check!(
-                    "⑰ 文件窗开了 ⇒ 概览窗自动关掉",
+                    "⑰ 文件页 ⇒ 详情页自动让位",
                     !dockerui::overview_window_open_for_test(&panel2.st),
-                    "概览窗还开着"
+                    "详情页还亮着"
                 );
+                check!(
+                    "⑰ 点「文件」**不弹窗**（文件那块在工作区里）",
+                    dockerui::all_pages_in_workspace_for_test(&panel2.st),
+                    "文件那块不在工作区 Stack 里（那就是弹窗了）"
+                    );
                 if let Ok(base) = std::env::var("PP_DOCKER_SHOT") {
                     shot(&format!("{base}-files.png"));
                 }
@@ -3484,7 +3560,7 @@ fn main() {
         // ---- 卷页 ----
         // ⚠️ **先关掉详情窗**（概览 / 日志 / 文件）⇒ 它们是独立窗口 ⇒
         //   不关就会盖在容器页上面 ⇒ 截图拍不到卷页。
-        dockerui::close_detail_windows_for_test(&panel2.st);
+        dockerui::goto_list_page_for_test(&panel2.st);
         pump(300);
         dockerui::seg_show_for_test(&panel2.st, dockerui::SEG_VOLUMES);
         let mut waited = 0;
@@ -3900,22 +3976,22 @@ fn main() {
             let size = dockerui::file_view_window_size_for_test(&panel2.st);
             match size {
                 Some((text_h, win_h)) => {
-                    println!("[信息] 查看文件窗：正文 {text_h}px / 窗口 {win_h}px");
+                    println!("[信息] 查看文件页：正文 {text_h}px / 页面 {win_h}px");
                     // ⚠️ **核心断言**：正文高度必须**远大于一行**（≈20px）
                     //   ⇒ 否则就是用户报的「只显示1行」。
                     check!(
-                        "㉗ 查看文件窗的正文占满了（不是只显示1行）",
+                        "㉗ 查看文件页的正文占满了（不是只显示1行）",
                         text_h > 60,
                         format!("正文 {text_h}px / 窗口 {win_h}px")
                     );
                     check!(
-                        "㉗ 正文区比窗口矮不了太多（不是缩在顶上）",
+                        "㉗ 正文区比页面矮不了太多（不是缩在顶上）",
                         win_h > 0 && text_h * 2 >= win_h,
                         format!("正文 {text_h}px / 窗口 {win_h}px")
                     );
                 }
                 None => check!(
-                    "㉗ 查看文件窗开得起来",
+                    "㉗ 查看文件页开得起来",
                     false,
                     "开了「查看文件」却拿不到句柄"
                 ),

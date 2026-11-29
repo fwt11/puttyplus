@@ -57,6 +57,27 @@ pub const SEG_IMAGES: &str = "images";
 pub const SEG_VOLUMES: &str = "volumes";
 pub const SEG_NETWORKS: &str = "networks";
 
+/// **工作区的页面**（阶段 208：容器工作台**彻底单页化**）。
+///
+/// ⚠️ **为什么要有这层**：Davish 是 **Web 单页应用** ⇒ 点容器**不弹新窗**，
+///   只是**页面内容换了**（左栏一直在，右侧换成详情/日志/文件）。
+///   我们原来是「点容器 ⇒ 浮出 4 扇独立窗口」⇒ 恰恰是最不像 Davish 的地方。
+///   ⇒ 现在把**列表 / 详情 / 日志 / 文件 / 终端**收进**同一个 `gtk::Stack`**
+///   ⇒ 点一下**换页**，左栏不动。
+///
+/// ⚠️ **名字是 `pub const`** ⇒ 冒烟断言**从库里取**，不抄一份
+///   （阶段 200 的教训：抄岔 ⇒ 假绿）。
+pub const WORK_LIST: &str = "list";
+pub const WORK_DETAIL: &str = "detail";
+pub const WORK_LOGS: &str = "logs";
+pub const WORK_FILES: &str = "files";
+pub const WORK_TERM: &str = "term";
+/// **compose 项目详情**（阶段 208：跟容器详情**共用**详情页 ⇒ 登记返回按钮
+/// 时用它当键，免得两处各写一份字符串）。
+pub const WORK_PROJECT: &str = "project";
+/// **「查看文件」页**（阶段 208：预览窗也收进工作区 ⇒ 彻底单页）。
+pub const WORK_FILEVIEW: &str = "fileview";
+
 /// **左侧分组导航栏的宽度**（像素，阶段 201）。
 ///
 /// ⚠️ **为什么是固定值**：左栏的内容很短（分组标题 + 几行「图标 + 文字 +
@@ -1284,32 +1305,36 @@ pub struct DockerUi {
     /// ⚠️ **阶段 155**：它住在**弹窗**里（不是页面下半区）⇒ 建弹窗时要把它
     ///   装进去。
     detail_box: gtk::Box,
-    /// **日志窗的内容盒**（标题行 ＋ 日志正文；阶段 165）。
+    /// **日志页的内容盒**（标题行 ＋ 日志正文；阶段 165）。
     logs_box: gtk::Box,
-    /// **文件窗的内容盒**（标题行 ＋ 文件区；阶段 165）。
+    /// **文件页的内容盒**（标题行 ＋ 文件区；阶段 165）。
     files_box: gtk::Box,
-    /// **详情弹窗**（阶段 165：**概览**单独一扇窗）。
+    /// **各页的「← 返回列表」按钮**（阶段 208）。
     ///
-    /// ⚠️ **为什么是弹窗**：用户说「不要下面那部分了，整个页面都改成列表」
-    ///   ⇒ 页面只剩一张满高的列表 ⇒ 详情（概览 / 日志 / 文件 ＋
-    ///   compose 项目）只能**另开一扇窗**。
-    /// ⚠️ **建一次、复用**：关掉只是**隐藏**（不销毁）⇒ 控件状态不丢。
-    detail_window: RefCell<Option<gtk::Window>>,
-    /// **日志弹窗**（阶段 165：日志**独立一扇窗**）。
+    /// ⚠️ **为什么存着**：冒烟要能**真的点它**（走 `connect_clicked` 那条路）
+    ///   ⇒ 光测 `goto_work_page()` 等于没测「用户点得到返回键」。
+    back_btns: RefCell<HashMap<String, gtk::Button>>,
+    /// ⚠️ **阶段 208：工作区 Stack**（**列表 / 详情 / 日志 / 文件 / 终端**）。
     ///
-    /// ⚠️ **用户 2026-11-24**：「其他这几个 tab 都单独出来吧，每次点鼠标
-    ///   右键就只出来一个窗口就行了」⇒ 概览 / 日志 / 文件**各一扇窗**，
-    ///   同一时刻只显示一扇。
-    logs_window: RefCell<Option<gtk::Window>>,
-    /// **文件弹窗**（阶段 165：文件**独立一扇窗**）。
-    files_window: RefCell<Option<gtk::Window>>,
-    /// **「查看文件」窗**（阶段 167：双击文件弹出的只读文本窗）。
+    /// ⚠️ **为什么**：Davish 是 Web 单页应用 ⇒ 点容器**不弹窗**、只**换页**。
+    ///   我们原来是「点容器 ⇒ 浮出 4 扇独立窗口」⇒ 恰恰最不像它。
+    ///   ⇒ 现在这五块**共用这一个 Stack** ⇒ 点一下换页，**左栏不动**。
     ///
-    /// ⚠️ **为什么存着**：冒烟要能量它的**正文高度**（用户 2026-11-25
+    /// ⚠️ **建一次、复用**：换页只是 `set_visible_child_name()` ⇒ 控件状态
+    ///   不丢（跟以前「关窗只是隐藏、不销毁」一个脾气）。
+    work_stack: gtk::Stack,
+    /// **「查看文件」页**（阶段 208：预览窗也收进工作区 ⇒ 彻底单页）。
+    ///
+    /// ⚠️ **为什么连它也收进来**：用户 2026-11-29 选定「**彻底单页**」
+    ///   ⇒ 连「双击文件看内容」这个预览窗都不该**浮在主窗上面**。
+    file_view_page: gtk::Box,
+    /// 「查看文件」页的**标题**（显示的是那个文件的路径）。
+    file_view_title: gtk::Label,
+    /// 「查看文件」页里的**正文控件**（只读 `TextView`）。
+    ///
+    /// ⚠️ **为什么存着**：冒烟要量它的**正文高度**（用户 2026-11-25
     ///   「查看容器里面的文件，现在只能显示1行」）⇒ 没有句柄就量不到。
-    file_view_window: RefCell<Option<gtk::Window>>,
-    /// 「查看文件」窗里的**正文控件**（同上，量高度用）。
-    file_view_text: RefCell<Option<gtk::TextView>>,
+    file_view_text: gtk::TextView,
     /// **「上传内容」选择窗**（阶段 192：自绘的「选文件或目录」窗口）。
     ///
     /// ⚠️ **为什么自己画**：GTK4 原生的文件选择器做不到「一个对话框里
@@ -1356,16 +1381,24 @@ pub struct DockerUi {
     /// ⚠️ 窗口关掉时**要清掉**（`stop_terminal`）⇒ 不然这里攥着一个
     ///    已经被销毁的控件 ⇒ 用它会炸。
     term_view: RefCell<Option<crate::termview::TermView>>,
-    /// 容器内终端的**落点**（**独立窗口**；懒建）。
+    /// 容器内终端的**落点**（**工作区的一页**；懒建）。
     ///
-    /// ⚠️ **为什么又改回弹窗**（用户 2026-11-23）：UI 审查 D19 把它从
-    ///   「另开窗口」改成「详情区里的一个页签」⇒ 用户觉得**弹出一个
-    ///   终端窗口**更合适（跟 Docker Desktop 的 Exec 一样）⇒ 改回来。
-    ///   ⚠️ **D19 提的老坑这次补上**：那个窗口**没有 transient parent**
-    ///   （可能落在主窗后面，用户还以为没弹出来）⇒ 现在挂到主窗口下面。
-    term_window: RefCell<Option<gtk::Window>>,
-    /// 终端**窗口**建好了没有（建过就复用 ⇒ 滚动缓冲不丢）。
-    term_window_ready: Cell<bool>,
+    /// ⚠️ **阶段 208：终端也从「独立窗口」收进页面** ⇒ 用户 2026-11-29
+    ///   29：「Davish 是单页应用，点进去不会弹出新的对话框，只是页面显示的
+    ///   内容变了」⇒ 容器内终端也走同一条路（**工作区的一页**）。
+    ///   ⇒ 好处不止是「像 Davish」：以前那扇终端窗**是浮在主窗上面的**
+    ///   ⇒ 跟主窗口**抢位置**、还多一个任务栏条目。
+    term_page_box: gtk::Box,
+    /// 终端**页面**建好了没有（建过就复用 ⇒ 滚动缓冲不丢）。
+    term_page_ready: Cell<bool>,
+    /// 终端页的**标题标签**（「容器终端 · 谁」）。
+    term_title: gtk::Label,
+    /// 终端页的**根盒**（页头 ＋ 工具条 ＋ 搜索条 ＋ 终端控件）。
+    ///
+    /// ⚠️ **为什么存着**：`teardown_terminal` 要把这一整块**从
+    ///   `term_page_box` 里摘掉** ⇒ 不然下一次建终端时**新旧两块叠在一起**
+    ///   （旧的那块里是**已经断了的**终端控件）。
+    term_page_root: RefCell<Option<gtk::Box>>,
     /// **正在关**容器内终端（**重入保护**，阶段 125）。
     ///
     /// ⚠️ **为什么需要**：「关闭终端」按钮与页签关闭钩子都会调
@@ -1711,6 +1744,11 @@ struct DetailUi {
 /// ⚠️ **容器里没有 SFTP** ⇒ 浏览 / 上传 / 下载全靠 `docker exec`
 ///   （命令与解析见 [`crate::backend::docker`]）。
 struct FilesUi {
+    /// **页头标题**（阶段 208：「容器文件 · 谁」）。
+    ///
+    /// ⚠️ **为什么要有句柄**：以前文件是一扇**窗** ⇒ 标题在**窗口标题栏**上
+    ///   ⇒ 现在文件是**工作区的一页** ⇒ 标题得**自己摆一行**。
+    title: gtk::Label,
     /// **路径栏**（当前远程目录；回车 ⇒ 去这个目录）。
     path: gtk::Entry,
     /// 文件表（**平表**：图标 / 名字 / 大小 / 权限 ＋ 两个隐藏列）。
@@ -2049,6 +2087,12 @@ fn mk_kv_card(title: &str) -> (gtk::Box, gtk::Grid, gtk::Label) {
     sw.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
     sw.set_child(Some(&grid));
     sw.set_vexpand(true);
+    // ⚠️ **阶段 208：给键值区一个「最小高度」**。
+    //   四张卡摆成 2×2 ⇒ 每一张分到的高度**有限** ⇒ 键值区被压到**两三行**
+    //   ⇒ **最后一行被切掉一半**（看着像渲染坏了）。
+    //   ⇒ 键值区至少 **5 行**高（≈120px）⇒ 内容超了就在**卡里**滚
+    //   （卡外还有页面级的滚动 ⇒ 两层都不丢内容）。
+    sw.set_min_content_height(120);
     let b = gtk::Box::new(gtk::Orientation::Vertical, 4);
     b.set_hexpand(true);
     b.set_vexpand(true);
@@ -2145,6 +2189,12 @@ fn state_markup(state: &str) -> String {
 struct LogUi {
     /// 整块（**只在日志页里显示** ⇒ 概览页看不见它）。
     root: gtk::Box,
+    /// **页头标题**（阶段 208：「容器日志 · 谁」）。
+    ///
+    /// ⚠️ **为什么要有句柄**：以前日志是一扇**窗** ⇒ 标题在**窗口标题栏**上
+    ///   ⇒ 现在日志是**工作区的一页** ⇒ 标题得**自己摆一行** ⇒ 打开时把
+    ///   容器名写进去（用户得知道自己在看谁的日志）。
+    title: gtk::Label,
     /// 日志正文（**只读**、等宽）。
     view: gtk::TextView,
     /// 正文缓冲（**增量追加** ⇒ 不整表重画）。
@@ -2976,7 +3026,12 @@ impl DockerUi {
 
     /// 详情取失败 ⇒ 说清楚为什么（**别静默**）。
     fn detail_error(&self, msg: &str) {
-        self.detail.title.set_text(tr("取不到容器详情"));
+        // ⚠️ **阶段 208：不再把标题换成「取不到容器详情」**。
+        //   以前标题在**窗口标题栏**上 ⇒ 换掉 ⇒ 用户知道出错了；
+        //   现在标题在**页头**上 ⇒ 换掉就**看不出是哪个容器**了
+        //   （用户点了 💡 却在看一个没名字的页面）⇒
+        //   **标题保住容器名**，错误原因照旧**写进第一张卡**（下面那句）。
+        self.set_segment_status(SEG_CONTAINERS, &trf!("取不到容器详情：{m}", m = msg));
         // 取不到详情 ⇒ 没有状态可说 ⇒ 药丸收起来（别挂着上一个容器的状态）
         self.detail.pill.set_visible(false);
         // ⚠️ **错态也放进键值表**（第一行是原因，其余留空）。
@@ -3051,16 +3106,12 @@ impl DockerUi {
 
     /* ---------------- 阶段 112：日志 ---------------- */
 
-    /// **日志窗是不是开着**（用户在看日志）。
+    /// **日志页是不是开着**（用户在看日志）。
     ///
-    /// ⚠️ **阶段 165**：日志是**独立窗口**（不再是页签）⇒ 判据变成
-    ///   「那扇窗可见吗」。
+    /// ⚠️ **阶段 208**：日志是**工作区的一页**（不再是独立窗口）⇒ 判据
+    ///   变成「工作区当前显示的是不是日志页」。
     fn log_page_visible(&self) -> bool {
-        self.logs_window
-            .borrow()
-            .as_ref()
-            .map(|w| w.is_visible())
-            .unwrap_or(false)
+        self.work_stack.visible_child_name().as_deref() == Some(WORK_LOGS)
     }
 
     /// 收到**一块**日志 ⇒ 拆成行、收下、该显示就显示。
@@ -4164,9 +4215,20 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     //
     // ⚠️ **阶段 155**：这块以前在页面**下半区**（Paned 的下半格）⇒ 用户说
     //   「不要下面那部分了，整个页面都改成列表」⇒ 现在它**装在弹窗里**
-    //   （见 `ensure_detail_window`）⇒ 页面只剩**一张满高的列表**。
+    //   （见 `goto_detail_page`）⇒ 页面只剩**一张满高的列表**。
     // ⚠️ **标题行里的四个按钮也没了**（启动 / 停止 / 重启 / 进入容器）
     //   ⇒ 全部搬进**「操作」列**（每行一排图标按钮）⇒ 这里只管**看**。
+    // ⚠️ **阶段 208：标题行前面加一颗「返回列表」**。
+    //   以前这四块内容各在一扇**独立窗口**里 ⇒ 关闭靠窗口的 ✕ ＋ Esc；
+    //   现在它们是**工作区 Stack 的一页** ⇒ 关闭 = **回到列表页**。
+    //   ⇒ 每页的标题行都摆一颗「← 返回列表」⇒ 用户永远知道**怎么回去**。
+    //   ⚠️ **为什么用文字不用图标**：`go-previous-symbolic` 在本机
+    //   **不存在**（ePapirus 只有非 symbolic 的 `go-previous`）⇒ 阶段 201
+    //   的教训：图标名要**运行时探测**；这里直接用**文字** ⇒ 一定画得出来。
+    let d_back = gtk::Button::with_label(tr("← 返回列表"));
+    d_back.set_tooltip_text(Some(tr("回到容器列表")));
+    d_back.add_css_class("flat");
+
     let d_title = gtk::Label::new(Some(""));
     d_title.set_xalign(0.0);
     d_title.set_hexpand(true);
@@ -4181,6 +4243,7 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     let d_pill = gtk::Label::new(None);
     d_pill.add_css_class("pp-pill");
     d_pill.set_valign(gtk::Align::Center);
+    d_row.append(&d_back);
     d_row.append(&d_title);
     d_row.append(&d_pill);
     // ⚠️⚠️ **阶段 191：内容里不再摆「关闭」按钮**（用户 2026-11-28：「右上角
@@ -4408,10 +4471,15 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     log_head.set_margin_start(8);
     log_head.set_margin_end(8);
     log_head.set_margin_top(4);
+    // ⚠️ **阶段 208**：跟详情页一样，前面摆一颗「← 返回列表」。
+    let log_back = gtk::Button::with_label(tr("← 返回列表"));
+    log_back.set_tooltip_text(Some(tr("回到容器列表")));
+    log_back.add_css_class("flat");
     let log_head_title = gtk::Label::new(Some(tr("容器日志")));
     log_head_title.set_xalign(0.0);
     log_head_title.set_hexpand(true);
     log_head_title.add_css_class("heading");
+    log_head.append(&log_back);
     log_head.append(&log_head_title);
     let logs_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
     logs_box.append(&log_head);
@@ -4422,14 +4490,71 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     files_head.set_margin_start(8);
     files_head.set_margin_end(8);
     files_head.set_margin_top(4);
+    // ⚠️ **阶段 208**：跟详情页一样，前面摆一颗「← 返回列表」。
+    let files_back = gtk::Button::with_label(tr("← 返回列表"));
+    files_back.set_tooltip_text(Some(tr("回到容器列表")));
+    files_back.add_css_class("flat");
     let files_head_title = gtk::Label::new(Some(tr("容器文件")));
     files_head_title.set_xalign(0.0);
     files_head_title.set_hexpand(true);
     files_head_title.add_css_class("heading");
+    files_head.append(&files_back);
     files_head.append(&files_head_title);
     let files_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
     files_box.append(&files_head);
     files_box.append(&f_root);
+
+    // ---- 「查看文件」页（阶段 208：预览窗也收进工作区）----
+    //
+    // ⚠️ **为什么连它也收进来**：用户 2026-11-29 选定「**彻底单页**」
+    //   ⇒ 连「双击文件看内容」这个预览窗都不该**浮在主窗上面**。
+    let file_view_back = gtk::Button::with_label(tr("← 返回文件列表"));
+    file_view_back.set_tooltip_text(Some(tr("回到容器文件列表")));
+    file_view_back.add_css_class("flat");
+    let file_view_title = gtk::Label::new(Some(""));
+    file_view_title.set_xalign(0.0);
+    file_view_title.set_hexpand(true);
+    file_view_title.add_css_class("heading");
+    let file_view_head = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    file_view_head.set_margin_start(8);
+    file_view_head.set_margin_end(8);
+    file_view_head.set_margin_top(4);
+    file_view_head.append(&file_view_back);
+    file_view_head.append(&file_view_title);
+    let file_view_text = gtk::TextView::new();
+    file_view_text.set_editable(false);
+    file_view_text.set_cursor_visible(false);
+    file_view_text.set_monospace(true);
+    file_view_text.set_wrap_mode(gtk::WrapMode::Word);
+    file_view_text.set_left_margin(6);
+    file_view_text.set_right_margin(6);
+    file_view_text.set_top_margin(4);
+    file_view_text.set_bottom_margin(4);
+    let file_view_scroll = gtk::ScrolledWindow::new();
+    file_view_scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
+    // ⚠️ **必须 `vexpand` ＋ `hexpand`**（阶段 167：用户 2026-11-25
+    //   「查看容器里面的文件，现在只能显示1行」）⇒ 根因是 `ScrolledWindow`
+    //   放在**竖直 Box** 里却**没设 `vexpand`** ⇒ 正文只拿到 1 行高度。
+    file_view_scroll.set_vexpand(true);
+    file_view_scroll.set_hexpand(true);
+    file_view_scroll.set_child(Some(&file_view_text));
+    let file_view_page = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    file_view_page.set_margin_bottom(6);
+    file_view_page.append(&file_view_head);
+    file_view_page.append(&file_view_scroll);
+
+    // ---- 容器内终端的**落点**（阶段 208：工作区的一页；懒建）----
+    //
+    // ⚠️ **为什么是空盒子**：终端控件要**终端后端**（VTE / ghostty）⇒ 建起来
+    //   有代价 ⇒ 沿用以前的「懒建」策略（第一次打开容器终端时才建）。
+    //   ⇒ 这一页先摆个**空盒子**，真建好以后 `append` 进去。
+    let term_page_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    // ⚠️ **阶段 208：终端页的标题标签**（**建页时就造好**）⇒
+    //   终端控件是**懒建**的，但标题得**一直有句柄**（打开时要写容器名）。
+    let term_title = gtk::Label::new(Some(tr("容器终端")));
+    term_title.set_xalign(0.0);
+    term_title.set_hexpand(true);
+    term_title.add_css_class("heading");
 
     // ---- compose 项目详情（阶段 155：**也搬进弹窗**了）----
     //
@@ -4445,6 +4570,13 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     p_row.set_margin_start(8);
     p_row.set_margin_end(8);
     p_row.set_margin_top(4);
+    // ⚠️ **阶段 208**：**项目详情与容器详情互斥**（同一页里两块换着显示）
+    //   ⇒ 容器详情那行会跟着隐藏 ⇒ **项目详情自己也得有一颗「返回列表」**
+    //   （否则选中 compose 项目后就没有回去的路了）。
+    let p_back = gtk::Button::with_label(tr("← 返回列表"));
+    p_back.set_tooltip_text(Some(tr("回到容器列表")));
+    p_back.add_css_class("flat");
+    p_row.append(&p_back);
     p_row.append(&p_title);
     // ⚠️ **阶段 191：内容里不再摆「关闭」**（同一扇窗 ⇒ 关闭靠窗口自己的 X
     //   ＋ Esc ⇒ 见容器详情那处的说明）。
@@ -4467,12 +4599,22 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     p_root.append(&p_scroll);
     p_root.set_visible(false);
 
-    // 两块详情**装在同一个盒子里**（**阶段 155**：这个盒子进了**弹窗**）。
+    // 两块详情**装在同一个盒子里**（**阶段 155**；阶段 208 进了**工作区的一页**）。
     //
     // ⚠️ **为什么还是两个盒子**（不合成一个）：容器详情与 compose 项目详情
     //   **互斥**（看容器时不该露出别的项目的信息）⇒ 两块各自 `set_visible`。
+    //
+    // ⚠️ **阶段 208：容器详情外面套一层滚动容器**。
+    //   四张卡（运行配置 / 网络与端口 / 挂载 / 环境变量）**加起来比页面高**
+    //   ⇒ 不套滚动 ⇒ **下面的卡被裁掉**、用户看不到（以前在一扇窗里也是
+    //   裁的，只是没人在意）⇒ 现在它是**主内容区** ⇒ 必须能滚。
+    let d_scroll = gtk::ScrolledWindow::new();
+    d_scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Never);
+    d_scroll.set_vexpand(true);
+    d_scroll.set_hexpand(true);
+    d_scroll.set_child(Some(&d_root));
     let detail_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    detail_box.append(&d_root);
+    detail_box.append(&d_scroll);
     detail_box.append(&p_root);
 
     // ---- 状态行 ----
@@ -4521,7 +4663,7 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     //   **竖向 Paned** ⇒ 用户说「不要下面那部分了，整个页面都改成列表」
     //   ⇒ **Paned 撤掉** ⇒ 页面只剩工具条 + 满高的表格。
     //   详情（概览 / 日志 / 监控 / 文件 ＋ compose 项目）**搬进弹窗**
-    //   （见 `ensure_detail_window`）⇒ 点「操作」列里的 💡 打开。
+    //   （见 `goto_detail_page`）⇒ 点「操作」列里的 💡 打开。
     let top = gtk::Box::new(gtk::Orientation::Vertical, 0);
     // ⚠️ **阶段 195：概览卡在最上面**（先看整体，再看列表）。
     top.append(&cards);
@@ -4540,12 +4682,33 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     let _ = seg_stack.add_named(&volumes_root, Some(SEG_VOLUMES));
     let _ = seg_stack.add_named(&networks_root, Some(SEG_NETWORKS));
 
+    // ⚠️ **阶段 208：工作区 Stack**（**列表 / 详情 / 日志 / 文件 / 终端**）。
+    //
+    // ⚠️ **为什么要有这层**：Davish 是 **Web 单页应用** ⇒ 点容器**不弹新窗**，
+    //   只是**页面内容换了**（左栏一直在，右侧换成详情 / 日志 / 文件）。
+    //   我们原来是「点容器 ⇒ 浮出 4 扇独立窗口」⇒ 恰恰最不像它。
+    //   ⇒ 现在五块**共用这一个 Stack** ⇒ 点一下**换页**，**左栏不动**。
+    //
+    // ⚠️ **`WORK_LIST` 这一页装的是 `seg_stack`**（容器/镜像/卷/网络四段）
+    //   ⇒ 两层 Stack 的分工：**外层 = 「我在看什么」**（列表 or 某个容器的
+    //   详情/日志/文件/终端），**内层 = 「列表里看哪一段」**。
+    let work_stack = gtk::Stack::new();
+    work_stack.set_vexpand(true);
+    work_stack.set_hexpand(true);
+    work_stack.set_transition_type(gtk::StackTransitionType::Crossfade);
+    let _ = work_stack.add_named(&seg_stack, Some(WORK_LIST));
+    let _ = work_stack.add_named(&detail_box, Some(WORK_DETAIL));
+    let _ = work_stack.add_named(&logs_box, Some(WORK_LOGS));
+    let _ = work_stack.add_named(&files_box, Some(WORK_FILES));
+    let _ = work_stack.add_named(&term_page_box, Some(WORK_TERM));
+    let _ = work_stack.add_named(&file_view_page, Some(WORK_FILEVIEW));
+
     // ⚠️ **阶段 201：页面根布局 = 左栏 + 右内容**（Davish 那个结构）。
     //   左边是**分组导航**（窄栏），右边是**当前段的内容**。
     let right = gtk::Box::new(gtk::Orientation::Vertical, 0);
     right.set_vexpand(true);
     right.set_hexpand(true);
-    right.append(&seg_stack);
+    right.append(&work_stack);
     right.append(&status_bar);
 
     // ⚠️ **为什么用 `Paned`、不是横向 `Box`**（2026-11-29 实测踩出来的）：
@@ -4659,11 +4822,11 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
         detail_box: detail_box.clone(),
         logs_box: logs_box.clone(),
         files_box: files_box.clone(),
-        detail_window: RefCell::new(None),
-        logs_window: RefCell::new(None),
-        files_window: RefCell::new(None),
-        file_view_window: RefCell::new(None),
-        file_view_text: RefCell::new(None),
+        work_stack: work_stack.clone(),
+        back_btns: RefCell::new(HashMap::new()),
+        file_view_page: file_view_page.clone(),
+        file_view_title: file_view_title.clone(),
+        file_view_text: file_view_text.clone(),
         upload_pick: RefCell::new(None),
         // ⚠️ **阶段 191：内容里没有「关闭」按钮了**（用窗口自己的 X）⇒
         //   这张表永远是空的（留着是为了让冒烟能钉住"别再加回来"）。
@@ -4683,6 +4846,7 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
         },
         log: LogUi {
             root: log_root,
+            title: log_head_title.clone(),
             view: log_view,
             buffer: log_buffer,
             scroll: log_scroll,
@@ -4758,6 +4922,7 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
         volumes_pending: Cell::new(false),
         networks_pending: Cell::new(false),
         files: FilesUi {
+            title: files_head_title.clone(),
             path: f_path,
             store: f_store,
             view: f_view_tbl,
@@ -4779,8 +4944,10 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
         networks_busy: Cell::new(false),
         term_chan: RefCell::new(None),
         term_running: Cell::new(false),
-        term_window: RefCell::new(None),
-        term_window_ready: Cell::new(false),
+        term_page_box: term_page_box.clone(),
+        term_page_ready: Cell::new(false),
+        term_title: term_title.clone(),
+        term_page_root: RefCell::new(None),
         term_closing: Cell::new(false),
         term_view: RefCell::new(None),
         term_bar: RefCell::new(None),
@@ -4802,6 +4969,56 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
         restoring: Cell::new(false),
         last_action: RefCell::new(String::new()),
     });
+
+    {
+        // ⚠️ **阶段 208：四颗「← 返回列表」按钮**（详情 / 项目详情 / 日志 /
+        //   文件）⇒ 点了就**换回列表页**（不是关窗 —— 现在没有窗了）。
+        //
+        // ⚠️ **为什么在这里接**：`build()` 里造按钮的时候 `ui` **还不存在**
+        //   （正在造它）⇒ 闭包拿不到 `ui` ⇒ 等 `ui` 建好再接。
+        for (key, b) in [
+            (WORK_DETAIL, &d_back),
+            (WORK_LOGS, &log_back),
+            (WORK_FILES, &files_back),
+            (WORK_PROJECT, &p_back),
+        ] {
+            let weak = Rc::downgrade(&ui);
+            b.connect_clicked(move |_| {
+                let Some(ui) = weak.upgrade() else { return };
+                goto_work_page(&ui, WORK_LIST);
+            });
+            ui.back_btns.borrow_mut().insert(key.to_string(), b.clone());
+        }
+        // ⚠️ **Esc = 返回列表**（以前是「Esc 关窗」，现在就是「回到上一页」）。
+        //
+        // ⚠️ **光标在输入框里时不抢 Esc**（日志页的搜索框要靠 Esc 清空）
+        //   ⇒ 只在焦点**不在可编辑控件**上时才返回。
+        let weak = Rc::downgrade(&ui);
+        let esc = gtk::EventControllerKey::new();
+        esc.connect_key_pressed(move |_, keyval, _, _| {
+            if keyval != gtk::gdk::Key::Escape {
+                return glib::Propagation::Proceed;
+            }
+            let Some(ui) = weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            // ⚠️ **只查那两个输入框**（日志搜索框 / 文件路径栏）⇒
+            //   焦点在它们身上时 Esc 是「清空」，别抢。
+            //   ⚠️ **为什么不用 `focus()` 问工作区**：`gtk::Stack` 上的
+            //   `focus()` 在 gtk4-rs 里解析到 `CellAreaExt::focus` ⇒ 编译不过
+            //   ⇒ 改成直接问**那两个框**自己有没有焦点。
+            if ui.log.search.has_focus() || ui.files.path.has_focus() {
+                return glib::Propagation::Proceed;
+            }
+            // ⚠️ **终端页不抢 Esc**：那儿是**真的 shell** ⇒ Esc 可能有意义。
+            if ui.work_stack.visible_child_name().as_deref() == Some(WORK_TERM) {
+                return glib::Propagation::Proceed;
+            }
+            goto_work_page(&ui, WORK_LIST);
+            glib::Propagation::Stop
+        });
+        ui.work_stack.add_controller(esc);
+    }
 
     {
         // ⚠️ **视口宽度变了就重排列**（阶段 171）。
@@ -5244,7 +5461,7 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
                         }
                     }
                     Msg::FileView { path, r } => match r {
-                        Ok(text) => show_file_window(stw.upgrade().as_ref(), &path, &text, Some(&u)),
+                        Ok(text) => show_file_window(&u, &path, &text),
                         Err(msg) => {
                             if let Some(st) = stw.upgrade() {
                                 let parent = host_window(&u, &st);
@@ -5417,8 +5634,8 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
                         //   没了又出来）。
                         close_term_channel(&u);
                         u.term_running.set(false);
-                        // 窗口开着 ⇒ 给新容器起一条。
-                        if u.term_window.borrow().is_some() {
+                        // 终端页建过 ⇒ 给新容器起一条。
+                        if u.term_page_ready.get() {
                             open_container_terminal(&st, &u, &n);
                         }
                     }
@@ -5488,8 +5705,8 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     // ================= 阶段 112：日志 =================
     // ⚠️ **阶段 165：日志是独立窗口** ⇒ 起流 / 停流都挂在**窗口**上，
     //   不再挂在「页签切换」上：
-    // - 打开日志窗 ⇒ 起流（`open_logs_window` 里显式调）；
-    // - 关掉日志窗 ⇒ 停流（`ensure_logs_window` 的 `connect_hide`）。
+    // - 打开日志页 ⇒ 起流（`goto_logs_page` 里显式调）；
+    // - 离开日志页 ⇒ 停流（`goto_work_page` 里）。
     // ⚠️ **为什么关窗就停**：`docker logs -f` 是长跑的 ⇒ 一直挂着就是在
     //   用户的服务器上白占一个进程（还占着一条 SSH 通道）。
     // ================= 阶段 116：文件页 =================
@@ -6424,13 +6641,13 @@ fn dispatch_row_action(st: &Rc<PanelState>, ui: &Rc<DockerUi>, hit: &ActionHit) 
                 ui.detail.proj_root.set_visible(false);
                 load_detail(st, ui, &name);
             }
-            // 概览窗（阶段 165：概览 / 日志 / 文件各一扇窗）。
+            // ⚠️ **阶段 208：页头标题**（以前是窗口标题 ⇒ 现在在页头上）。
             let title = if is_project {
                 trf!("compose 项目：{n}", n = name)
             } else {
-                trf!("容器：{n}", n = name)
+                trf!("详情：{n}", n = name)
             };
-            open_detail_window(st, ui, &title);
+            goto_detail_page(ui, &title);
         }
         ActionKind::Enter => {
             // ⚠️ **不是写操作**（只是进容器里跑个 shell）⇒ 不用二次确认。
@@ -6476,12 +6693,12 @@ fn dispatch_row_action(st: &Rc<PanelState>, ui: &Rc<DockerUi>, hit: &ActionHit) 
         }
         ActionKind::Files => {
             // ⚠️ **文件窗看的是「选中容器的目录」** ⇒ 打开时就把它设成选中。
-            open_files_window(st, ui, &name);
+            goto_files_page(st, ui, &name);
         }
         ActionKind::Logs => {
             // ⚠️ **阶段 165**：日志**独立一扇窗**，打开就起流（不再靠
             //   「页签变了」这种隐式触发 ⇒ 换一个容器再点也照样起流）。
-            open_logs_window(st, ui, &name);
+            goto_logs_page(st, ui, &name);
         }
         ActionKind::CopyId => {
             let id = ui.selected_container_id();
@@ -6509,239 +6726,66 @@ fn dispatch_row_action(st: &Rc<PanelState>, ui: &Rc<DockerUi>, hit: &ActionHit) 
 ///
 /// ⚠️ **只藏，不销毁**：弹窗里装着**共享的**详情控件（`detail_box`）
 ///   ⇒ 销毁了就再也开不出来（控件全成悬空句柄）。
-/// ⚠️ **阶段 191：这里原来有个「关闭」按钮，现在没了**。
+/// ⚠️ **阶段 191：内容里不再摆「关闭」按钮**。
 ///
 /// 用户 2026-11-28：「右上角专门的关闭按钮也不需要了，**用窗口本身的关闭
-/// 按钮**就够了」⇒ 概览 / 日志 / 容器文件 / 项目详情这四块**都不再摆**
-/// 「关闭」⇒ 关闭靠**窗口自己的 X**（`close-request` ⇒ 藏起来、不销毁）
-/// ＋ **Esc**（`new_tool_window` 里那个）。
+/// 按钮**就够了」⇒ 概览 / 日志 / 容器文件 / 项目详情这四块**都不摆**
+/// 「关闭」。
+/// ⚠️ **阶段 208 之后**：这四块**不再是窗**（是工作区 Stack 的四页）
+///   ⇒ 关闭 = **回到列表页** ⇒ 每页标题行那颗**「← 返回列表」**就是出口。
+
+/// ⚠️ **阶段 208：换页**（**不弹窗**了）。
 ///
-/// ⚠️ **为什么不担心"外面那个 X 不一定在"**：这扇窗**明明有标题栏**
-///   （`gtk::Window` + `set_title` ⇒ 有 WM 就有标题栏与 X）⇒ 原来那条
-///   理由在真机上不成立。
-
-/// **三扇详情窗里的哪一扇**（阶段 165）。
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum DetailWin {
-    /// 概览（容器详情 ＋ compose 项目详情）。
-    Overview,
-    /// 日志。
-    Logs,
-    /// 文件。
-    Files,
-}
-
-/// **建一扇工具窗**（阶段 165：概览 / 日志 / 文件各一扇）。
+/// ⚠️ **为什么**：用户 2026-11-29 29:53：「Davish 是用 web 技术开发的，容器
+///   管理其实是一个单页应用，按钮点进去不会弹出新的对话框，只是页面显示的
+///   内容变了，所有信息都是在一个地方显示」⇒ 我们原来「点容器 ⇒ 浮出 4 扇
+///   独立窗口」恰恰是**最不像它**的地方 ⇒ 现在**五块共用一个 Stack**。
 ///
-/// ⚠️ **三扇窗的规矩一样**（记尺寸 / 挂宿主窗口 / Esc 关闭 / 只藏不销毁）
-///   ⇒ 写一份，三处共用（免得各写各的、行为慢慢漂移）。
+/// ⚠️ **切走日志页 ⇒ 停流**：以前是「关掉日志窗 ⇒ `connect_hide` ⇒ 停流」
+///   ⇒ 现在换成「**离开日志页就停**」⇒ 远端那条 `docker logs -f` 不会一直
+///   挂着（远端资源不能白占）。
+fn goto_work_page(ui: &Rc<DockerUi>, page: &str) {
+    if page != WORK_LOGS {
+        // ⚠️ **离开日志页 ⇒ 停流**。
+        stop_logs(ui);
+    }
+    ui.work_stack.set_visible_child_name(page);
+}
+
+/// **打开详情页**（标题带上是谁）。
 ///
-/// ⚠️ **关掉只是隐藏，不销毁**（AGENTS.md 的老坑）：窗里装的是**共享的**
-///   控件 ⇒ 销毁了就再也开不出来（控件全成悬空句柄）。
-fn new_tool_window(
-    st: &Rc<PanelState>,
-    ui: &Rc<DockerUi>,
-    size_key: &str,
-    title: &str,
-    child: &gtk::Box,
-) -> gtk::Window {
-    let win = gtk::Window::new();
-    win.set_title(Some(title));
-    // ⚠️ **阶段 156**：**记住尺寸**（AGENTS.md：工具窗要记尺寸）⇒ 下次按它开。
-    let (mut dw, mut dh) = (880, 620);
-    if let Some((w, h)) = crate::settings::window_size(size_key) {
-        if w >= 240 && h >= 180 {
-            dw = w;
-            dh = h;
-        }
-    }
-    win.set_default_size(dw, dh);
-    // ⚠️ **必须挂到宿主窗口下面**（transient parent）⇒ 不然弹窗可能落在
-    //   主窗**后面**（UI 审查 D19 的老坑）。
-    if let Some(parent) = host_window(ui, st) {
-        win.set_transient_for(Some(&parent));
-    }
-    win.set_child(Some(child));
-    // ⚠️ **这里必须 `hide` + `Stop`，不能 `Proceed`**：`Proceed` = 继续走
-    //   GTK 的默认处理 ⇒ 它会把窗口**销毁**（见 `src/panel/dbui.rs:5616-5618`
-    //   的老坑）⇒ 而窗里装的是**共享控件** ⇒ 一关内容就没了 ⇒ 下次打开是坏的。
-    {
-        let key = size_key.to_string();
-        win.connect_close_request(move |w| {
-            crate::settings::save_window_size(&key, w);
-            w.set_visible(false);
-            glib::Propagation::Stop
-        });
-    }
-    // ⚠️ **Esc 关闭**（普通 `GtkWindow` 不像 `GtkDialog` 那样 Esc 自动关）。
-    {
-        let w = win.clone();
-        let key = gtk::EventControllerKey::new();
-        key.connect_key_pressed(move |_, keyval, _, _| {
-            if keyval == gtk::gdk::Key::Escape {
-                // ⚠️ **光标在输入框里时不抢 Esc**（日志窗的搜索框要靠 Esc
-                //   清空）⇒ 只在焦点**不在可编辑控件**上时才关窗。
-                if let Some(f) = gtk::prelude::GtkWindowExt::focus(&w) {
-                    if f.is::<gtk::Entry>() {
-                        return glib::Propagation::Proceed;
-                    }
-                }
-                w.set_visible(false);
-                glib::Propagation::Stop
-            } else {
-                glib::Propagation::Proceed
-            }
-        });
-        win.add_controller(key);
-    }
-    win
+/// ⚠️ **标题立刻写上**（详情是**异步**取回来的 ⇒ 不先写，用户会看到
+///   一秒钟的空标题）。
+fn goto_detail_page(ui: &Rc<DockerUi>, title: &str) {
+    ui.detail.title.set_text(title);
+    goto_work_page(ui, WORK_DETAIL);
 }
 
-/// **概览弹窗**（容器详情 ＋ compose 项目详情）。
-fn ensure_detail_window(st: &Rc<PanelState>, ui: &Rc<DockerUi>) -> gtk::Window {
-    if let Some(w) = ui.detail_window.borrow().as_ref() {
-        return w.clone();
-    }
-    let win = new_tool_window(
-        st,
-        ui,
-        "docker_detail",
-        tr("容器详情"),
-        &ui.detail_box,
-    );
-    // ⚠️ **万一还是被销毁了**（将来谁又引入了 destroy）⇒ 把句柄摘掉
-    //   ⇒ 下次**重建**，而不是拿一个野句柄去 `present()`。
-    {
-        let u = Rc::downgrade(ui);
-        win.connect_destroy(move |_| {
-            if let Some(u) = u.upgrade() {
-                *u.detail_window.borrow_mut() = None;
-            }
-        });
-    }
-    *ui.detail_window.borrow_mut() = Some(win.clone());
-    win
-}
-
-/// **日志弹窗**（阶段 165：日志**独立一扇窗**）。
-fn ensure_logs_window(st: &Rc<PanelState>, ui: &Rc<DockerUi>) -> gtk::Window {
-    if let Some(w) = ui.logs_window.borrow().as_ref() {
-        return w.clone();
-    }
-    let win = new_tool_window(st, ui, "docker_logs", tr("容器日志"), &ui.logs_box);
-    // ⚠️ **藏起来 ⇒ 日志流停掉**（不然远端一直挂着 `docker logs -f`）。
-    {
-        let u = Rc::downgrade(ui);
-        win.connect_hide(move |_| {
-            if let Some(u) = u.upgrade() {
-                stop_logs(&u);
-            }
-        });
-    }
-    {
-        let u = Rc::downgrade(ui);
-        win.connect_destroy(move |_| {
-            if let Some(u) = u.upgrade() {
-                *u.logs_window.borrow_mut() = None;
-            }
-        });
-    }
-    *ui.logs_window.borrow_mut() = Some(win.clone());
-    win
-}
-
-/// **文件弹窗**（阶段 165：文件**独立一扇窗**）。
-fn ensure_files_window(st: &Rc<PanelState>, ui: &Rc<DockerUi>) -> gtk::Window {
-    if let Some(w) = ui.files_window.borrow().as_ref() {
-        return w.clone();
-    }
-    let win = new_tool_window(st, ui, "docker_files", tr("容器文件"), &ui.files_box);
-    {
-        let u = Rc::downgrade(ui);
-        win.connect_destroy(move |_| {
-            if let Some(u) = u.upgrade() {
-                *u.files_window.borrow_mut() = None;
-            }
-        });
-    }
-    *ui.files_window.borrow_mut() = Some(win.clone());
-    win
-}
-
-/// **只留一扇详情窗**（阶段 165：用户 2026-11-24「每次点鼠标右键就只出来
-///   一个窗口就行了」）。
-///
-/// ⚠️ **关掉日志窗会停掉日志流**（`connect_hide`）⇒ 这正是我们要的：
-///   同一时刻只有一扇窗 ⇒ 只有一条流。
-fn show_only(ui: &Rc<DockerUi>, keep: DetailWin) {
-    if keep != DetailWin::Overview {
-        if let Some(w) = ui.detail_window.borrow().as_ref() {
-            w.set_visible(false);
-        }
-    }
-    if keep != DetailWin::Logs {
-        if let Some(w) = ui.logs_window.borrow().as_ref() {
-            w.set_visible(false);
-        }
-    }
-    if keep != DetailWin::Files {
-        if let Some(w) = ui.files_window.borrow().as_ref() {
-            w.set_visible(false);
-        }
-    }
-}
-
-/// **关掉全部详情窗**（面板关掉时走的就是它）。
-fn close_detail_window(ui: &Rc<DockerUi>) {
-    // ⚠️ **三扇全关**（不是只关概览）⇒ 阶段 165 之后它们是**三扇独立的窗**。
-    for w in [
-        ui.detail_window.borrow().as_ref().cloned(),
-        ui.logs_window.borrow().as_ref().cloned(),
-        ui.files_window.borrow().as_ref().cloned(),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        w.set_visible(false);
-    }
-}
-
-/// **打开概览窗**（标题带上是谁）。
-fn open_detail_window(st: &Rc<PanelState>, ui: &Rc<DockerUi>, title: &str) {
-    let win = ensure_detail_window(st, ui);
-    win.set_title(Some(&format!("{} · {}", tr("容器详情"), title)));
-    show_only(ui, DetailWin::Overview);
-    win.present();
-}
-
-/// **打开日志窗**（并给这个容器起流）。
+/// **打开日志页**（并给这个容器起流）。
 ///
 /// ⚠️ **为什么显式起流**（阶段 165 修的坑）：以前靠「切到日志页」这个
 ///   **隐式事件**起流 ⇒ **已经开着日志页时再点另一个容器的「日志」**
 ///   ⇒ 页签没变 ⇒ **不起流** ⇒ 看到的还是上一个容器的日志（或一片空白）。
-///   ⇒ 现在**打开窗口就起流**，跟「页签有没有变」无关。
-fn open_logs_window(st: &Rc<PanelState>, ui: &Rc<DockerUi>, name: &str) {
+///   ⇒ 现在**打开就起流**，跟「页签有没有变」无关。
+fn goto_logs_page(st: &Rc<PanelState>, ui: &Rc<DockerUi>, name: &str) {
     *ui.selected.borrow_mut() = name.to_string();
     *ui.selected_project.borrow_mut() = String::new();
     ui.detail.proj_root.set_visible(false);
-    let win = ensure_logs_window(st, ui);
-    win.set_title(Some(&format!("{} · {}", tr("容器日志"), name)));
-    show_only(ui, DetailWin::Logs);
-    win.present();
+    ui.log.title.set_text(&trf!("容器日志 · {n}", n = name));
+    goto_work_page(ui, WORK_LOGS);
     start_logs(st, ui, name);
 }
 
-/// **打开文件窗**（并列出这个容器的目录）。
-fn open_files_window(st: &Rc<PanelState>, ui: &Rc<DockerUi>, name: &str) {
+/// **打开文件页**（并列出这个容器的目录）。
+fn goto_files_page(st: &Rc<PanelState>, ui: &Rc<DockerUi>, name: &str) {
     *ui.selected.borrow_mut() = name.to_string();
     *ui.selected_project.borrow_mut() = String::new();
     ui.detail.proj_root.set_visible(false);
-    let win = ensure_files_window(st, ui);
-    win.set_title(Some(&format!("{} · {}", tr("容器文件"), name)));
-    show_only(ui, DetailWin::Files);
-    win.present();
+    ui.files.title.set_text(&trf!("容器文件 · {n}", n = name));
+    goto_work_page(ui, WORK_FILES);
     files_ensure(st, ui, name);
 }
+
 
 /// 容器页的**宿主窗口**（弹窗的 transient parent）。
 ///
@@ -7071,38 +7115,77 @@ enum ShellChoice {
 fn open_container_terminal(st: &Rc<PanelState>, ui: &Rc<DockerUi>, name: &str) {
     // 已经在开着 ⇒ 别开第二个（远端会多一个孤儿 shell）。
     if ui.term_running.get() && ui.term_name.borrow().as_str() == name {
-        // ⚠️ **已经在看着它** ⇒ 只需把窗口拉到前面。
-        if let Some(w) = ui.term_window.borrow().as_ref() {
-            w.present();
-        }
+        // ⚠️ **已经在看着它** ⇒ 只需把**终端页**亮出来（阶段 208：没有窗了）。
+        goto_work_page(ui, WORK_TERM);
         return;
     }
     // ⚠️ **换容器了** ⇒ 旧的会话要收掉（不然容器里留着孤儿 shell）
-    //   ⇒ 但**窗口与终端控件留着**（`start_term_session` 自己会停旧通道）
-    //   ⇒ 用户看到的是同一个窗口里换了个容器。
+    //   ⇒ 但**终端控件留着**（`start_term_session` 自己会停旧通道）
+    //   ⇒ 用户看到的是同一页里换了个容器。
     if ui.term_running.get() {
         close_term_channel(ui);
     }
     *ui.term_name.borrow_mut() = name.to_string();
-    ensure_term_window(st, ui, name);
-    // ⚠️ **窗口标题跟着容器名走**（关掉窗口后重开也是对的）。
-    if let Some(w) = ui.term_window.borrow().as_ref() {
-        w.set_title(Some(&format!("{} · {}", tr("进入容器"), name)));
-        w.present();
-    }
-    start_term_session(st, ui, name, ShellChoice::Auto);
+    ensure_term_page(st, ui, name);
+    // ⚠️ **页头标题跟着容器名走**（重连后也是对的）。
+    ui.term_title.set_text(&trf!("容器终端 · {n}", n = name));
+    goto_work_page(ui, WORK_TERM);
+    // ⚠️ **阶段 208：起会话要等控件真的量到尺寸**（见 `start_term_when_ready`）。
+    start_term_when_ready(st, ui, name);
 }
 
-/// **建容器终端的窗口**（第一次打开时建；以后**复用**）。
+/// ⚠️ **阶段 208：等终端控件量到尺寸再起会话**。
+///
+/// ⚠️ **为什么**：终端现在是**工作区的一页**（不是一扇窗）⇒
+///   「显示这一页」**不等于**「这一页已经布局过」⇒ 控件可能**还没分配到
+///   尺寸** ⇒ VTE 报的是**默认值 80×24** ⇒ 远端 pty 就按 24×80 建起来
+///   ⇒ 容器里的 `stty size` 一开始就是错的（要等 300ms 后那次轮询才改回来）。
+///
+/// ⚠️ **以前为什么没这个毛病**：终端在一扇**窗**里 ⇒ `present()` 之后布局
+///   很快；而起会话要走网络（几百毫秒）⇒ 控件早就量好尺寸了。
+///   ⚠️ **现在会踩到**：连接是**复用**的（连接中枢！）⇒ 没有网络往返 ⇒
+///   会话起得**很快** ⇒ 偶尔赶在布局前面。
+///
+/// ⇒ 每 50ms 看一眼控件的宽高，**量到了才起**；3 秒还没量到（页面在后台
+///   标签里、根本没画出来）⇒ 照常起（后面那次轮询会补上尺寸）。
+fn start_term_when_ready(st: &Rc<PanelState>, ui: &Rc<DockerUi>, name: &str) {
+    let stw = Rc::downgrade(st);
+    let uw = Rc::downgrade(ui);
+    let name = name.to_string();
+    let mut waited: u32 = 0;
+    glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
+        let (Some(st), Some(u)) = (stw.upgrade(), uw.upgrade()) else {
+            return glib::ControlFlow::Break;
+        };
+        let sized = u
+            .term_view
+            .borrow()
+            .as_ref()
+            .map(|v| v.widget().width() > 0 && v.widget().height() > 0)
+            .unwrap_or(false);
+        waited += 1;
+        if sized || waited > 60 {
+            start_term_session(&st, &u, &name, ShellChoice::Auto);
+            return glib::ControlFlow::Break;
+        }
+        glib::ControlFlow::Continue
+    });
+}
+
+/// **建容器终端的页面**（第一次打开时建；以后**复用**）。
+///
+/// ⚠️ **阶段 208：终端也是工作区的一页**（不是一扇窗）⇒ 用户 2026-11-29：
+///   「Davish 是单页应用，按钮点进去不会弹出新的对话框，只是页面显示的
+///   内容变了」⇒ 容器内终端也走同一条路。
 ///
 /// ⚠️ **为什么复用**：重连 / 换 shell 时**不该**重建终端控件（用户以为
 ///   界面出问题了，而且滚动缓冲会丢）⇒ 工具条、搜索条、终端控件**都留着**。
-fn ensure_term_window(st: &Rc<PanelState>, ui: &Rc<DockerUi>, name: &str) {
+fn ensure_term_page(st: &Rc<PanelState>, ui: &Rc<DockerUi>, name: &str) {
     // 建过了 ⇒ 复用。
-    if ui.term_window_ready.get() {
+    if ui.term_page_ready.get() {
         return;
     }
-    ui.term_window_ready.set(true);
+    ui.term_page_ready.set(true);
     // ⚠️ **旧控件已经销毁了**（`stop_terminal` 清过）⇒ 句柄**全丢掉**，
     //    别攥着一个已销毁的控件（再用会炸）。
     ui.term_view.borrow_mut().take();
@@ -7236,37 +7319,41 @@ fn ensure_term_window(st: &Rc<PanelState>, ui: &Rc<DockerUi>, name: &str) {
         });
     }
 
+    // ⚠️ **阶段 208：页头**（「← 返回列表」＋ 标题）—— 跟详情/日志/文件
+    //   三页**同一套**（用户要的是「所有信息都在一个地方显示」⇒ 出口也要
+    //   一致，不能这一页有返回键、那一页没有）。
+    let term_back = gtk::Button::with_label(tr("← 返回列表"));
+    term_back.set_tooltip_text(Some(tr("回到容器列表")));
+    term_back.add_css_class("flat");
+    // ⚠️ **标题标签是 build() 里就造好的**（见 `DockerUi::term_title`）⇒
+    //   这里只**借用**一下（懒建终端页时把它摆进页头）。
+    let term_title = ui.term_title.clone();
+    let term_head = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    term_head.set_margin_start(8);
+    term_head.set_margin_end(8);
+    term_head.set_margin_top(4);
+    term_head.append(&term_back);
+    term_head.append(&term_title);
+
     let vbox = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    vbox.append(&term_head);
     vbox.append(&bar);
     vbox.append(&search_bar);
     vbox.append(&view);
-    // ⚠️ **装进独立窗口**（用户 2026-11-23：弹一个 term 窗口更合适）。
-    let win = gtk::Window::new();
-    win.set_title(Some(&format!("{} · {}", tr("进入容器"), name)));
-    win.set_default_size(900, 560);
-    // ⚠️ **必须挂到主窗口下面**（transient parent）：UI 审查 D19 提过的
-    //   老坑 —— 没有它，这个窗口**可能落在主窗后面** ⇒ 用户还以为
-    //   没弹出来 ⇒ 还要永远置顶（GTK 会把它钉在主窗之上）。
-    if let Some(parent) = crate::windows::parent_of(None) {
-        win.set_transient_for(Some(&parent));
-    }
-    win.set_child(Some(&vbox));
-    // ⚠️ **用户点 ✕ 关窗口 ⇒ 也要把远端那条 `docker exec` 收掉**
-    //   （不然容器里留着孤儿 shell）⇒ 走 `teardown_terminal`。
+    // ⚠️ **阶段 208：装进工作区的那一页**（不是一扇窗）。
+    ui.term_page_box.append(&vbox);
+    *ui.term_page_root.borrow_mut() = Some(vbox.clone());
+    // ⚠️ **「返回列表」⇒ 只换页，**不**收掉远端那条 `docker exec`
+    //   （用户可能只是切回列表看看容器还在不在 ⇒ 会话留着才合理）。
     {
         let u = Rc::downgrade(ui);
-        win.connect_close_request(move |_| {
-            if let Some(u) = u.upgrade() {
-                teardown_terminal(&u);
-            }
-            // `Proceed` = 继续关闭（`Stop` 才是拦住）。
-            glib::Propagation::Proceed
+        term_back.connect_clicked(move |_| {
+            let Some(u) = u.upgrade() else { return };
+            goto_work_page(&u, WORK_LIST);
         });
     }
-    win.present();
     // ⚠️ **焦点给终端**（不然键盘还落在别的控件上 ⇒ 打不进字）。
     view.grab_focus();
-    *ui.term_window.borrow_mut() = Some(win);
     *ui.term_bar.borrow_mut() = Some(bar);
     *ui.term_shell_combo.borrow_mut() = Some(shell_combo.clone());
     *ui.term_shell_items.borrow_mut() = shell_items;
@@ -7278,14 +7365,15 @@ fn ensure_term_window(st: &Rc<PanelState>, ui: &Rc<DockerUi>, name: &str) {
     *ui.term_search_btn.borrow_mut() = Some(search_btn.clone());
     *ui.term_view.borrow_mut() = Some(term);
 
-    // ⚠️ **「关闭终端」按钮** ⇒ 收掉远端那条 `docker exec` ＋ 回概览页。
+    // ⚠️ **「关闭终端」按钮** ⇒ 收掉远端那条 `docker exec` ＋ 回列表页。
     {
         let u = Rc::downgrade(ui);
         close_btn.connect_clicked(move |_| {
             let Some(u) = u.upgrade() else { return };
-            // ⚠️ **不再切页**：终端在**独立窗口**里（阶段 152）⇒ 详情区
-            //   停在哪一页跟它无关。
+            // ⚠️ **阶段 208：终端现在是**页面**⇒ 关掉它就回列表页**
+            //   （不然用户停在一个空白的终端页上）。
             stop_terminal(&u);
+            goto_work_page(&u, WORK_LIST);
         });
     }
 
@@ -7552,13 +7640,14 @@ fn teardown_terminal(ui: &Rc<DockerUi>) {
     // ⚠️ **控件句柄清掉**：会话已经断了 ⇒ 那个控件没有后端了 ⇒
     //    攥着它再用会炸。
     ui.term_view.borrow_mut().take();
-    // ⚠️ **窗口先从字段里摘掉，再关** ⇒ `close-request` 里再进一次
-    //   `teardown_terminal` 时不会重复关（也就不会递归下去）。
-    let win = ui.term_window.borrow_mut().take();
-    ui.term_window_ready.set(false);
-    if let Some(w) = win {
-        w.close();
+    // ⚠️ **阶段 208：整块页面从工作区里摘掉**（不是关窗）⇒
+    //    不然下一次建终端时**新旧两块叠在一起**（旧的那块里是**已经断了的**
+    //    终端控件 ⇒ 用户看到一片死界面）。
+    let root = ui.term_page_root.borrow_mut().take();
+    if let Some(r) = root {
+        ui.term_page_box.remove(&r);
     }
+    ui.term_page_ready.set(false);
     ui.term_running.set(false);
 }
 
@@ -7771,8 +7860,9 @@ pub fn mount(st: &Rc<PanelState>) {
                 stop_logs(&u);
                 // ⚠️ **容器内终端也得停**（否则容器里留着孤儿 shell）。
                 stop_terminal(&u);
-                // ⚠️ **详情弹窗也得关**（否则关掉页签后屏幕上还留着一扇窗）。
-                close_detail_window(&u);
+                // ⚠️ **阶段 208：工作区也得回到列表页**（页签都关了 ⇒ 别停在
+                //   某个容器的详情页上 ⇒ 下次打开这个页签是一片详情）。
+                goto_work_page(&u, WORK_LIST);
             }
         });
     }
@@ -8234,19 +8324,16 @@ pub fn set_detail_for_test(st: &Rc<PanelState>, d: ContainerDetail) {
 pub fn detail_visible_for_test(st: &Rc<PanelState>) -> bool {
     let slot = st.docker_ui.borrow();
     slot.as_ref()
-        .and_then(|u| u.detail_window.borrow().as_ref().cloned())
-        .map(|w| w.is_visible())
+        .map(|u| u.work_stack.visible_child_name().as_deref() == Some(WORK_DETAIL))
         .unwrap_or(false)
 }
 
-/// 测试钩子：**详情弹窗**的标题（阶段 155）。
+/// 测试钩子：**详情页**的标题（阶段 208：以前是窗口标题，现在是页头标题）。
 pub fn detail_window_title_for_test(st: &Rc<PanelState>) -> String {
     let slot = st.docker_ui.borrow();
     slot.as_ref()
-        .and_then(|u| u.detail_window.borrow().as_ref().cloned())
-        .and_then(|w| w.title())
+        .map(|u| u.detail.title.text().to_string())
         .unwrap_or_default()
-        .to_string()
 }
 
 /// 测试钩子：容器详情的**内容块**是不是显示着（项目行时应当是收起的）。
@@ -8313,56 +8400,69 @@ pub fn detail_close_button_count_for_test(st: &Rc<PanelState>) -> usize {
     slot.as_ref().map(|u| u.detail_close_btns.borrow().len()).unwrap_or(0)
 }
 
-/// 测试钩子：**概览窗**开着吗（阶段 165：三扇窗之一）。
+/// 测试钩子：**概览页**开着吗（阶段 208：现在是工作区的一页）。
 pub fn overview_window_open_for_test(st: &Rc<PanelState>) -> bool {
     let slot = st.docker_ui.borrow();
     slot.as_ref()
-        .and_then(|u| u.detail_window.borrow().as_ref().cloned())
-        .map(|w| w.is_visible())
+        .map(|u| u.work_stack.visible_child_name().as_deref() == Some(WORK_DETAIL))
         .unwrap_or(false)
 }
 
-/// 测试钩子：**日志窗**开着吗（阶段 165：三扇窗之一）。
+/// 测试钩子：**日志页**开着吗（阶段 208：现在是工作区的一页）。
 pub fn logs_window_open_for_test(st: &Rc<PanelState>) -> bool {
     let slot = st.docker_ui.borrow();
     slot.as_ref()
-        .and_then(|u| u.logs_window.borrow().as_ref().cloned())
-        .map(|w| w.is_visible())
+        .map(|u| u.work_stack.visible_child_name().as_deref() == Some(WORK_LOGS))
         .unwrap_or(false)
 }
 
-/// 测试钩子：**文件窗**开着吗（阶段 165：三扇窗之一）。
+/// 测试钩子：**文件页**开着吗（阶段 208：现在是工作区的一页）。
 pub fn files_window_open_for_test(st: &Rc<PanelState>) -> bool {
     let slot = st.docker_ui.borrow();
     slot.as_ref()
-        .and_then(|u| u.files_window.borrow().as_ref().cloned())
-        .map(|w| w.is_visible())
+        .map(|u| u.work_stack.visible_child_name().as_deref() == Some(WORK_FILES))
         .unwrap_or(false)
 }
 
-/// 测试钩子：详情弹窗**还活着**吗（没被销毁）（阶段 156）。
+/// 测试钩子：工作区**当前在哪一页**（阶段 208）。
 ///
-/// ⚠️ 验的是「句柄还在」⇒ 抓「关一次就把共享内容销毁了」那种回归。
-pub fn detail_window_alive_for_test(st: &Rc<PanelState>) -> bool {
-    st.docker_ui
-        .borrow()
-        .as_ref()
-        .map(|u| u.detail_window.borrow().is_some())
-        .unwrap_or(false)
+/// ⚠️ **这是这一轮最核心的判据**：以前判据是「那扇窗可见吗」⇒ 现在没有
+///   窗了 ⇒ 判据变成「**工作区 Stack 当前显示的是哪一页**」。
+///   ⇒ 页面名从**库里取**（`WORK_*`）⇒ 冒烟不抄一份。
+pub fn work_page_for_test(st: &Rc<PanelState>) -> String {
+    let slot = st.docker_ui.borrow();
+    slot.as_ref()
+        .and_then(|u| u.work_stack.visible_child_name())
+        .unwrap_or_default()
+        .to_string()
 }
 
-/// 测试钩子：详情**内容**还挂在弹窗里吗（阶段 156）。
+/// 测试钩子：详情**内容**还挂在工作区里吗（阶段 208）。
 ///
-/// ⚠️ **这是「内容有没有被销毁」最直接的判据**：GTK4 销毁窗口时会把子控件
-///   **解除父子关系**（`parent()` 变 `None`）⇒ 内容还挂在窗上 ⇒ 没被销毁。
+/// ⚠️ **这是「内容有没有被销毁」最直接的判据**：GTK4 销毁控件时会把子控件
+///   **解除父子关系**（`parent()` 变 `None`）⇒ 内容还挂在工作区上 ⇒ 没被销毁。
 pub fn detail_content_attached_for_test(st: &Rc<PanelState>) -> bool {
     let slot = st.docker_ui.borrow();
     let Some(u) = slot.as_ref() else { return false };
-    let win = u.detail_window.borrow();
-    match win.as_ref() {
-        Some(w) => u.detail_box.is_ancestor(w),
-        None => false,
-    }
+    u.detail_box.is_ancestor(&u.work_stack)
+}
+
+/// 测试钩子：**四块内容是不是都在工作区里**（阶段 208）。
+///
+/// ⚠️ **这是「不弹窗」最可靠的判据**：**结构**上的不变式 ——
+///   详情 / 日志 / 文件 / 终端这四块**都是工作区 Stack 的子控件**
+///   ⇒ 它们**不可能**是「浮在上面的独立窗口」。
+///   ⚠️ **为什么不用「数顶层窗口」**：那个数会**抖**（GTK 内部会造不可见的
+///   0×0 窗口；面板窗口的可见性也会随事件循环变）⇒ 实测「本地绿、CI 红」
+///   的老坑 ⇒ 改成**结构判据**，**确定**。
+pub fn all_pages_in_workspace_for_test(st: &Rc<PanelState>) -> bool {
+    let slot = st.docker_ui.borrow();
+    let Some(u) = slot.as_ref() else { return false };
+    u.detail_box.is_ancestor(&u.work_stack)
+        && u.logs_box.is_ancestor(&u.work_stack)
+        && u.files_box.is_ancestor(&u.work_stack)
+        && u.term_page_box.is_ancestor(&u.work_stack)
+        && u.file_view_page.is_ancestor(&u.work_stack)
 }
 
 /// 测试钩子：详情区（页签栈）**在屏幕上吗**（阶段 165）。
@@ -8395,13 +8495,11 @@ pub fn detail_box_mapped_for_test(st: &Rc<PanelState>) -> bool {
     slot.as_ref().map(|u| u.detail.root.is_mapped()).unwrap_or(false)
 }
 
-/// 测试钩子：**模拟点窗口的 X**（走 `close-request` 那条路）（阶段 156）。
+/// 测试钩子：**回到列表页**（阶段 208：以前是「点窗口的 X」，现在没窗了）。
 pub fn request_close_detail_for_test(st: &Rc<PanelState>) {
     let slot = st.docker_ui.borrow();
     let Some(ui) = slot.as_ref() else { return };
-    if let Some(w) = ui.detail_window.borrow().as_ref() {
-        w.close();
-    }
+    goto_work_page(ui, WORK_LIST);
 }
 
 /// 测试钩子：详情头的**状态药丸**（文字 + 档位类）。
@@ -8903,15 +9001,10 @@ pub fn stop_terminal_for_test(st: &Rc<PanelState>) {
 pub fn term_window_open_for_test(st: &Rc<PanelState>) -> bool {
     let slot = st.docker_ui.borrow();
     let Some(ui) = slot.as_ref() else { return false };
-    // ⚠️ **终端现在在独立窗口里**（阶段 152）⇒ 「开着」＝
-    //   会话还在跑 **且** 那个窗口还在屏幕上。
+    // ⚠️ **阶段 208：终端是工作区的一页**（不是独立窗口）⇒ 「开着」＝
+    //   会话还在跑 **且** 工作区当前显示的就是终端页。
     ui.term_running.get()
-        && ui
-            .term_window
-            .borrow()
-            .as_ref()
-            .map(|w| w.is_visible())
-            .unwrap_or(false)
+        && ui.work_stack.visible_child_name().as_deref() == Some(WORK_TERM)
 }
 
 /* ---------------- 阶段 119：容器终端工具条的测试钩子 ---------------- */
@@ -9197,30 +9290,27 @@ pub fn log_show_page_for_test(st: &Rc<PanelState>) -> bool {
     if name.is_empty() {
         return false;
     }
-    open_logs_window(st, ui, &name);
+    goto_logs_page(st, ui, &name);
     true
 }
 
-/// 测试钩子：**只开日志窗**（**不起流**）。
+/// 测试钩子：**只切到日志页**（**不起流**）。
 ///
 /// ⚠️ **为什么单独给一个**：纯界面行为（搜索 / 暂停 / 清空）要在**假面板**
-///   上测 ⇒ 不能真的去连服务器 ⇒ 不能走 `open_logs_window`（它会起流）。
-///   ⇒ 这里只把窗打开（界面行为照样是真的）⇒ 不碰网络。
+///   上测 ⇒ 不能真的去连服务器 ⇒ 不能走 `goto_logs_page`（它会起流）。
+///   ⇒ 这里只换页（界面行为照样是真的）⇒ 不碰网络。
 pub fn log_window_show_only_for_test(st: &Rc<PanelState>) -> bool {
     let slot = st.docker_ui.borrow();
     let Some(ui) = slot.as_ref() else { return false };
-    let win = ensure_logs_window(st, ui);
-    win.present();
+    goto_work_page(ui, WORK_LOGS);
     true
 }
 
-/// 测试钩子：**关掉日志窗**（⇒ 日志流停）。
+/// 测试钩子：**离开日志页**（⇒ 日志流停）。
 pub fn log_show_overview_for_test(st: &Rc<PanelState>) -> bool {
     let slot = st.docker_ui.borrow();
     let Some(ui) = slot.as_ref() else { return false };
-    if let Some(w) = ui.logs_window.borrow().as_ref() {
-        w.set_visible(false);
-    }
+    goto_work_page(ui, WORK_LIST);
     true
 }
 
@@ -10778,6 +10868,10 @@ fn nav_goto(u: &Rc<DockerUi>, st: &Rc<PanelState>, seg: &'static str) {
     let changed = u.seg_current.get() != seg;
     u.seg_current.set(seg);
     u.seg.set_visible_child_name(seg);
+    // ⚠️ **阶段 208：点左栏 ⇒ 回到列表页**。
+    //   左栏是「**去看哪一段**」（容器/镜像/卷/网络）⇒ 不该停在某个容器的
+    //   详情页上 ⇒ 点了左栏就先把工作区换回列表。
+    goto_work_page(u, WORK_LIST);
     // ⚠️ **左栏的选中态跟着换**（别的组整组关掉 ⇒ 「当前在哪个组」一眼可见）。
     u.sync_nav_active();
     // ⚠️ **底部那行跟着换**（UI 审查 D7）：否则切到「镜像」页底栏还挂着
@@ -11345,13 +11439,9 @@ fn files_remote_path(ui: &Rc<DockerUi>, name: &str) -> String {
     crate::util::path_join(&dir, name)
 }
 
-/// **文件页是不是正开着**。
+/// **文件页是不是正开着**（阶段 208：现在是工作区的一页）。
 fn files_page_visible(ui: &Rc<DockerUi>) -> bool {
-    ui.files_window
-        .borrow()
-        .as_ref()
-        .map(|w| w.is_visible())
-        .unwrap_or(false)
+    ui.work_stack.visible_child_name().as_deref() == Some(WORK_FILES)
 }
 
 /// 切到文件页时：**没列过 / 换了容器** ⇒ 列一次（**阶段 116**）。
@@ -11637,63 +11727,16 @@ fn files_view(st: &Rc<PanelState>, ui: &Rc<DockerUi>, container: &str, remote: &
 /// 弹一个**只读**的文本窗口（看文件内容用）。
 ///
 /// ⚠️ **阶段 167**：`ui` 用来**记住窗与正文控件**（冒烟要量正文高度）。
-fn show_file_window(
-    st: Option<&Rc<PanelState>>,
-    path: &str,
-    content: &str,
-    ui: Option<&Rc<DockerUi>>,
-) {
-    let win = gtk::Window::builder()
-        .title(tr("查看文件"))
-        .default_width(760)
-        .default_height(520)
-        .build();
-    if let Some(st) = st {
-        if let Some(top) = st.topwin().as_ref() {
-            win.set_transient_for(Some(top));
-        }
-    }
-    let title = gtk::Label::new(Some(path));
-    title.set_xalign(0.0);
-    title.set_margin_start(8);
-    title.set_margin_end(8);
-    title.set_margin_top(6);
-    title.add_css_class("heading");
-    let view = gtk::TextView::new();
-    view.set_editable(false);
-    view.set_cursor_visible(false);
-    view.set_monospace(true);
-    view.set_wrap_mode(gtk::WrapMode::Word);
-    view.set_left_margin(6);
-    view.set_right_margin(6);
-    view.set_top_margin(4);
-    view.set_bottom_margin(4);
-    view.buffer().set_text(content);
-    let scroll = gtk::ScrolledWindow::new();
-    scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
-    // ⚠️ **阶段 167：必须 `vexpand` ＋ `hexpand`**（用户 2026-11-25：
-    //   「查看容器里面的文件，现在只能显示1行」）。
-    //
-    //   **根因**：`ScrolledWindow` 放在**竖直 Box** 里却**没有设
-    //   `vexpand`** ⇒ GTK4 的 Box 只把**富余高度**分给**扩展型**子控件
-    //   ⇒ 它只拿到 `TextView` 的**最小高度**（= 1 行）⇒ 正文只显示 1 行，
-    //   下面全是空白（用户截图里滚动条正好压在第 1 行下面）。
-    //   ⇒ `vexpand` 才是「占满剩余空间」的开关。
-    scroll.set_vexpand(true);
-    scroll.set_hexpand(true);
-    scroll.set_child(Some(&view));
-    let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    root.set_margin_bottom(6);
-    root.append(&title);
-    root.append(&scroll);
-    win.set_child(Some(&root));
-    // ⚠️ **阶段 167：记住句柄**（冒烟量正文高度用）。
-    if let Some(u) = ui {
-        *u.file_view_window.borrow_mut() = Some(win.clone());
-        *u.file_view_text.borrow_mut() = Some(view.clone());
-    }
-    win.present();
+/// ⚠️ **阶段 208：现在是「填内容 ＋ 换页」**（不是弹窗）。
+///
+/// ⚠️ **为什么**：用户 2026-11-29 选定「**彻底单页**」⇒ 连「双击文件看
+///   内容」这个预览窗都不该**浮在主窗上面** ⇒ 收进工作区的一页。
+fn show_file_window(ui: &Rc<DockerUi>, path: &str, content: &str) {
+    ui.file_view_text.buffer().set_text(content);
+    ui.file_view_title.set_text(path);
+    goto_work_page(ui, WORK_FILEVIEW);
 }
+
 
 /* ---------------- 阶段 116：测试钩子 ---------------- */
 
@@ -11707,7 +11750,7 @@ pub fn files_show_for_test(st: &Rc<PanelState>) {
     if name.is_empty() {
         return;
     }
-    open_files_window(st, ui, &name);
+    goto_files_page(st, ui, &name);
 }
 
 /// 测试钩子：去**某个目录**（阶段 116；冒烟要传到容器的 /tmp 里）。
@@ -12606,14 +12649,38 @@ pub fn networks_actions_for_test(st: &Rc<PanelState>) -> (String, bool, String, 
     )
 }
 
-/// 测试钩子：**关掉全部详情窗**（概览 / 日志 / 文件）。
+/// 测试钩子：**点某页的「← 返回列表」按钮**（阶段 208）。
 ///
-/// ⚠️ **给冒烟用**：详情窗是**独立窗口** ⇒ 不关的话它会**盖在**容器页上面
+/// ⚠️ **走真的 `connect_clicked`**（不是直接调 `goto_work_page`）⇒
+///   抓的是「用户点得到返回键」这件事本身。
+pub fn click_back_for_test(st: &Rc<PanelState>, which: &str) -> bool {
+    let slot = st.docker_ui.borrow();
+    let Some(ui) = slot.as_ref() else { return false };
+    let btn = ui.back_btns.borrow().get(which).cloned();
+    match btn {
+        Some(b) => {
+            b.emit_clicked();
+            true
+        }
+        None => false,
+    }
+}
+
+/// 测试钩子：**有几颗「← 返回列表」按钮**（阶段 208）。
+pub fn back_button_count_for_test(st: &Rc<PanelState>) -> usize {
+    let slot = st.docker_ui.borrow();
+    slot.as_ref().map(|u| u.back_btns.borrow().len()).unwrap_or(0)
+}
+
+/// 测试钩子：**回到列表页**（阶段 208：概览 / 日志 / 文件 现在是**页**了）。
+///
+/// ⚠️ **给冒烟用**：以前详情是**独立窗口** ⇒ 不关的话它会**盖在**容器页上面
 ///   ⇒ 截图拍到的是它 ⇒ 看不清容器页长什么样。
-pub fn close_detail_windows_for_test(st: &Rc<PanelState>) {
+///   ⇒ 阶段 208 之后没有窗了 ⇒ 换页就行。
+pub fn goto_list_page_for_test(st: &Rc<PanelState>) {
     let slot = st.docker_ui.borrow();
     let Some(ui) = slot.as_ref() else { return };
-    close_detail_window(ui);
+    goto_work_page(ui, WORK_LIST);
 }
 
 /// 测试钩子：**选中**某个卷行（走真实的 `set_cursor` ⇒ 触发真实的
@@ -12847,14 +12914,13 @@ pub fn log_toolbar_for_test(st: &Rc<PanelState>) -> (Vec<String>, bool) {
 pub fn file_view_window_size_for_test(st: &Rc<PanelState>) -> Option<(i32, i32)> {
     let slot = st.docker_ui.borrow();
     let ui = slot.as_ref()?;
-    let w = ui.file_view_window.borrow().clone()?;
-    let view = ui.file_view_text.borrow().clone()?;
-    Some((view.height(), w.height()))
+    // ⚠️ **阶段 208：没有窗了** ⇒ 「窗口高」= **工作区那一页的高**。
+    Some((ui.file_view_text.height(), ui.work_stack.height()))
 }
 
 /// 测试钩子：**打开「查看文件」窗**（阶段 167；给冒烟用）。
 pub fn file_view_show_for_test(st: &Rc<PanelState>, path: &str, content: &str) {
     let slot = st.docker_ui.borrow();
     let Some(ui) = slot.as_ref() else { return };
-    show_file_window(Some(st), path, content, Some(ui));
+    show_file_window(ui, path, content);
 }
