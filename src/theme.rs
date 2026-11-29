@@ -235,6 +235,42 @@ pub fn dim_for(fg: &str, bgs: &[&str]) -> String {
     best
 }
 
+/// 把一个颜色**调到**对若干个底色都有 ≥4.5:1 的对比度（不够就往黑/白那边混）。
+///
+/// ⚠️ **为什么需要**：阶段 204 的「端口蓝」是**一组固定的蓝**（Davish 那个
+///   味道）⇒ 但「跟随系统」时底色深浅不可知 ⇒ 固定的那组蓝在某个底色上
+///   可能不够读 ⇒ 按底色调一档（**保色相**，只动明暗）。
+///
+/// ⚠️ **为什么按「最差的那个底色」判**：文字可能落在窗口底色（bg）也可能落在
+///   输入框底色（base）上 ⇒ 两个都要够（与 [`dim_for`] 同一个口径）。
+fn ensure_aa_against(color: &str, bgs: &[&str]) -> String {
+    let worst = |c: &str| -> f64 {
+        bgs.iter()
+            .map(|b| contrast_ratio(c, b))
+            .fold(f64::INFINITY, f64::min)
+    };
+    if bgs.is_empty() || worst(color) >= CONTRAST_AA {
+        return color.to_string();
+    }
+    // 底色暗 ⇒ 往白里混；底色亮 ⇒ 往黑里混。
+    let dark_bg = rel_luminance(parse_hex_rgb(bgs[0]).unwrap_or((0.0, 0.0, 0.0))) <= 0.179;
+    let target = if dark_bg { "#ffffff" } else { "#000000" };
+    // 二分找**最小**的混合比例（混得越少越保真）。
+    let (mut lo, mut hi) = (0.0f64, 1.0f64);
+    let mut best = target.to_string();
+    for _ in 0..24 {
+        let mid = (lo + hi) / 2.0;
+        let cand = mix_hex(color, target, mid);
+        if worst(&cand) >= CONTRAST_AA {
+            best = cand;
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    best
+}
+
 fn solid_color_pair(bg: &str, preferred_fg: &str) -> (String, String) {
     if contrast_ratio(bg, preferred_fg) >= CONTRAST_AA {
         return (bg.to_string(), preferred_fg.to_string());
@@ -312,6 +348,31 @@ pub fn bg_hex() -> String {
 /// 「跟随系统」时按 [`dim_for`] 现算一个**读得清**的（不是系统的禁用色）。
 pub fn muted_hex() -> String {
     dim_hex()
+}
+
+/// 当前主题下**端口映射**的颜色（阶段 204：CSS 里的 `pp_port`）。
+///
+/// ⚠️ **为什么单列一个令牌**：`accent` 是**选中/强调**色 ⇒ 端口再用它 ⇒
+///   端口看着像「可点的链接」，跟选中态混 ⇒ 单开一个 `pp_port`。
+pub fn port_hex() -> String {
+    match current_theme() {
+        // ⚠️ **「跟随系统」**：用一组固定的蓝，再按系统底色调到 ≥4.5:1。
+        Theme::System => {
+            let Some((_fg, bg, base)) = system_fg_bg() else {
+                return "#2b6cb0".into();
+            };
+            let base_blue = if system_base_is_dark() {
+                "#7fb3f0"
+            } else {
+                "#2b6cb0"
+            };
+            ensure_aa_against(&base_blue, &[&bg, &base])
+        }
+        // ⚠️ **固定主题从 [`Tokens`] 取**（阶段 200 的规矩：同一张表）。
+        t => tokens_for(t)
+            .map(|k| k.port.to_string())
+            .unwrap_or_else(|| "#2b6cb0".into()),
+    }
 }
 
 /// 当前主题的正文色（CSS 里的 `pp_fg`）。
@@ -866,6 +927,16 @@ fn system_tokens() -> Option<String> {
     let ok = hex("success_color").unwrap_or_else(|| "#2e9e63".into());
     let warn = hex("warning_color").unwrap_or_else(|| "#b07d1a".into());
     let err = hex("error_color").unwrap_or_else(|| "#c0392b".into());
+    // ⚠️ **阶段 204：端口映射的蓝**（「跟随系统」时用一组固定的蓝，
+    //   再按系统底色调到 ≥4.5:1 ⇒ 底色深浅都能读）。
+    let port = {
+        let base_blue = if system_base_is_dark() {
+            "#7fb3f0"
+        } else {
+            "#2b6cb0"
+        };
+        ensure_aa_against(&base_blue, &[&bg, &base])
+    };
     let (accent, on_accent) = solid_color_pair(&accent, &on_accent);
     let (err, on_err) = solid_color_pair(&err, &on_accent);
     let accent_hover = solid_state_bg(&accent, &on_accent, 0.08);
@@ -873,32 +944,52 @@ fn system_tokens() -> Option<String> {
     let err_hover = solid_state_bg(&err, &on_err, 0.08);
     let err_active = solid_state_bg(&err, &on_err, 0.16);
 
-    Some(format!(
-        "@define-color pp_bg {bg};\n\
-         @define-color pp_panel {base};\n\
-         @define-color pp_card {base};\n\
-         @define-color pp_fg {fg};\n\
-         @define-color pp_dim {dim};\n\
-         @define-color pp_border {border};\n\
-         @define-color pp_accent {accent};\n\
-         @define-color pp_accent_hover {accent_hover};\n\
-         @define-color pp_accent_active {accent_active};\n\
-         @define-color pp_on_accent {on_accent};\n\
-         @define-color pp_on_err {on_err};\n\
-         @define-color pp_ok {ok};\n\
-         @define-color pp_warn {warn};\n\
-         @define-color pp_err {err};\n\
-         @define-color pp_err_hover {err_hover};\n\
-         @define-color pp_err_active {err_active};\n\
-         @define-color pp_hover mix(@pp_fg, @pp_bg, 0.92);\n\
-         @define-color pp_accent_soft mix(@pp_accent, @pp_bg, 0.86);\n\
-         @define-color pp_scroll mix(@pp_fg, @pp_bg, 0.72);\n\
-         @define-color pp_chip mix(@pp_fg, @pp_bg, 0.86);\n\
-         @define-color pp_dim_sel @pp_fg;\n\
-         @define-color pp_input mix(@pp_fg, @pp_bg, 0.94);\n\
-         @define-color pp_block mix(@pp_fg, @pp_bg, 0.94);\n\
-         @define-color pp_selected @pp_accent_soft;\n"
+    Some(system_define_colors(
+        &[
+            ("pp_bg", &bg),
+            ("pp_panel", &base),
+            ("pp_card", &base),
+            ("pp_fg", &fg),
+            ("pp_dim", &dim),
+            ("pp_border", &border),
+            ("pp_port", &port),
+            ("pp_accent", &accent),
+            ("pp_accent_hover", &accent_hover),
+            ("pp_accent_active", &accent_active),
+            ("pp_on_accent", &on_accent),
+            ("pp_on_err", &on_err),
+            ("pp_ok", &ok),
+            ("pp_warn", &warn),
+            ("pp_err", &err),
+            ("pp_err_hover", &err_hover),
+            ("pp_err_active", &err_active),
+        ],
+        &[
+            ("pp_hover", "mix(@pp_fg, @pp_bg, 0.92)"),
+            ("pp_accent_soft", "mix(@pp_accent, @pp_bg, 0.86)"),
+            ("pp_scroll", "mix(@pp_fg, @pp_bg, 0.72)"),
+            ("pp_chip", "mix(@pp_fg, @pp_bg, 0.86)"),
+            ("pp_dim_sel", "@pp_fg"),
+            ("pp_input", "mix(@pp_fg, @pp_bg, 0.94)"),
+            ("pp_block", "mix(@pp_fg, @pp_bg, 0.94)"),
+            ("pp_selected", "@pp_accent_soft"),
+        ],
     ))
+}
+
+/// 「跟随系统」的**颜色定义块**（一串 `@define-color`）。
+///
+/// ⚠️ **为什么抽成纯函数**：这段原来是一长串 `\` 续行拼出来的 ⇒ 手一抖就
+///   能多打一个 `\`（2026-11-29 实测：写成 `;\n\\` ⇒ GTK 报
+///   **「Theme parser error: Expected a valid selector」** ⇒ **整块颜色
+///   都没了** ⇒ 界面直接花掉，而且**没有任何单测会发现**）⇒ 现在一行一行
+///   拼 ⇒ 单测能查「每行都是 `@define-color 名 值;`、没有多余反斜杠」。
+fn system_define_colors(solid: &[(&str, &str)], exprs: &[(&str, &str)]) -> String {
+    let mut out = String::new();
+    for (name, value) in solid.iter().chain(exprs.iter()) {
+        out.push_str(&format!("@define-color {name} {value};\n"));
+    }
+    out
 }
 
 /// 「跟随系统」用的**修复规则**：只改对比度真正有问题的几处，不动按钮/输入框
@@ -2057,6 +2148,12 @@ pub struct Tokens {
     pub border: &'static str,
     /// 悬停底色。
     pub hover: &'static str,
+    /// **端口映射的蓝**（阶段 204：Davish 把「主机:容器」的映射染成蓝色）。
+    ///
+    /// ⚠️ **为什么不用 `accent`**：`accent` 是**选中/强调**色（选中行底色
+    ///   就是它）⇒ 端口再用它 ⇒ 端口看着像「可点的链接」，跟选中态混。
+    /// ⇒ 单开一个令牌。
+    pub port: &'static str,
     /// 强调色。
     pub accent: &'static str,
     pub accent_hover: &'static str,
@@ -2101,6 +2198,7 @@ impl Tokens {
             ("pp_dim_sel", self.dim_sel),
             ("pp_border", self.border),
             ("pp_hover", self.hover),
+            ("pp_port", self.port),
             ("pp_accent", self.accent),
             ("pp_accent_hover", self.accent_hover),
             ("pp_accent_active", self.accent_active),
@@ -2136,6 +2234,7 @@ const TOKENS_DARK: Tokens = Tokens {
     dim_sel: "#aab2bb",
     border: "#3a3f47",
     hover: "#2f3339",
+    port: "#7fb3f0",
     accent: "#3774c4",
     accent_hover: "#326db4",
     accent_active: "#2d64a5",
@@ -2169,6 +2268,7 @@ const TOKENS_LIGHT: Tokens = Tokens {
     /// 分割线：比旧版（`#d3d7dd`）**淡一截** ⇒ Davish 的"弱分割线"。
     border: "#e4e6ea",
     hover: "#eceef1",
+    port: "#2b6cb0",
     accent: "#2f6fd0",
     accent_hover: "#2b66bf",
     accent_active: "#275cad",
@@ -2198,6 +2298,10 @@ const TOKENS_CONTRAST: Tokens = Tokens {
     dim_sel: "#ffffff",
     border: "#ffffff",
     hover: "#333333",
+    /// ⚠️ **不能沿用 `accent` 的 `#0000ff`**：这个主题底色是**纯黑**
+    ///   ⇒ `#0000ff` 在上面只有 2.44:1 ⇒ 端口看不清 ⇒ 换成**亮一档的蓝**
+    ///   （7.42:1，仍是纯正的蓝）。
+    port: "#409cff",
     accent: "#0000ff",
     accent_hover: "#0000e6",
     accent_active: "#0000cc",
@@ -2643,8 +2747,59 @@ mod tests {
         }
     }
 
-    fn css_color_for_test(css: &str, name: &str) -> String {
-        let prefix = format!("@define-color {name}");
+    /// **阶段 204：跟随系统的那块 CSS 必须是「一行一个 `@define-color`」**。
+    ///
+    /// ⚠️ **为什么要有这条**：2026-11-29 实测——这段原来是一长串 `\` 续行
+    ///   拼的 ⇒ 多打一个 `\` ⇒ GTK 报「Theme parser error」⇒ **整块颜色
+    ///   都没了**（界面直接花掉）⇒ 只能靠 `contrast_smoke` 撞出来。
+    ///   ⇒ 现在改成纯函数一行一行拼 ⇒ 这条断言直接盯住它。
+    #[test]
+    fn 跟随系统的颜色块每行都合法() {
+        let css = system_define_colors(
+            &[("pp_bg", "#ffffff"), ("pp_port", "#2b6cb0")],
+            &[("pp_hover", "mix(@pp_fg, @pp_bg, 0.92)")],
+        );
+        for line in css.lines() {
+            assert!(!line.contains('\\'), "颜色块里不该有反斜杠：{line:?}");
+            assert!(
+                line.starts_with("@define-color ") && line.ends_with(';'),
+                "不是一行一个 @define-color：{line:?}"
+            );
+            // ⚠️ **名字与值之间只隔一个空格**（GTK 的解析器挑这个）⇒
+            //   值里可以有空格（`mix(@pp_fg, @pp_bg, 0.92)`），名字里不行。
+            let body = line
+                .trim_start_matches("@define-color ")
+                .trim_end_matches(';');
+            let (name, value) = body.split_once(' ').expect("名字和值之间要有空格");
+            assert!(!name.contains(' '), "名字里不该有空格：{line:?}");
+            assert!(!value.is_empty(), "值不该是空的：{line:?}");
+        }
+        assert!(css.contains("@define-color pp_port #2b6cb0;"), "{css}");
+    }
+
+    /// **阶段 204：端口的蓝必须读得清**（达 AA）。
+    ///
+    /// ⚠️ **为什么要有这条**：Davish 那个蓝（`#5996E4`）在白底只有 3.05:1
+    ///   ⇒ 本项目换成更深的 `#2b6cb0`（5.36:1）⇒ 这条断言守住「别哪天
+    ///   又把端口换回那个淡蓝 / 在黑底主题上用深蓝」。
+    #[test]
+    fn 端口蓝达_aa() {
+        for t in [Theme::Dark, Theme::Light, Theme::HighContrast] {
+            let css = css_text(t).expect("固定主题有 CSS");
+            let color = |name| css_color_for_test(&css, name);
+            let port = color("pp_port");
+            for bg in ["pp_bg", "pp_panel", "pp_card"] {
+                let c = contrast_ratio(&port, &color(bg));
+                assert!(
+                    c >= CONTRAST_AA,
+                    "{t:?}：端口蓝 {port} 在 {bg}（{}）上只有 {c:.2}:1",
+                    color(bg)
+                );
+            }
+        }
+    }
+
+    fn css_color_for_test(css: &str, name: &str) -> String {        let prefix = format!("@define-color {name}");
         css.lines()
             .find_map(|line| {
                 let value = line
@@ -3010,6 +3165,11 @@ mod tests {
                 fg_hex(),
                 color("pp_fg"),
                 "{t:?}：fg_hex 与 CSS 的 pp_fg 不一致"
+            );
+            assert_eq!(
+                port_hex(),
+                color("pp_port"),
+                "{t:?}：port_hex 与 CSS 的 pp_port 不一致"
             );
             assert_eq!(
                 state_hex(State::Ok),

@@ -135,7 +135,15 @@ const COL_NAME_MK: usize = 8;
 ///   考虑把 cpu 占用、内存占用加回来，**只用 1 列**，cpu 写百分比，内存只写
 ///   占了多少内存，不用百分比」）⇒ **一列两样**，不拆成两列。
 const COL_RES: usize = 9;
-const N_COLS: usize = 10;
+/// **端口列的 markup**（阶段 204：把「主机:容器」的**映射**染成蓝色）。
+///
+/// ⚠️ **为什么单独一列**：`COL_PORTS` 存的是**纯文字**（排序、复制都靠它）
+///   ⇒ 颜色塞不进去 ⇒ 另开一列放**要画的那一份**（带 `<span>` 的）。
+/// ⚠️ **为什么存在模型里而不是渲染时现算**：切主题时颜色会变 ⇒ 现算的话
+///   每次重画都要重取一次主题色；放模型里则**切主题时统一重算一遍**
+///   （`refresh_ports_markup`）⇒ 跟阶段 202「键值表的样式类」一个路子。
+const COL_PORTS_MK: usize = 10;
+const N_COLS: usize = 11;
 
 /// 行类型：**容器**（`COL_KIND` 的值）。
 const KIND_CONTAINER: &str = "container";
@@ -1840,6 +1848,38 @@ fn ports_pretty(raw: &str) -> String {
     out.join("\n")
 }
 
+/// 端口列的 **markup**（阶段 204：把「主机:容器」的**映射**染成蓝色）。
+///
+/// ⚠️ **判据是「有没有冒号」**：`5432:5432/tcp` 是**映射**（主机端口:容器
+///   端口）⇒ 染蓝；`6379/tcp` 只是**声明**了端口、没发布到主机 ⇒ 没有映射
+///   关系 ⇒ **保持正文色**（别让一堆没用的端口占满蓝色）。
+///
+/// ⚠️ **为什么照 Davish 那个观感**：Davish 把「主机:容器」染成蓝 ⇒ 一眼看出
+///   「这个端口是**通的**」；本项目沿用这个思路，但颜色换成**达 AA 的深蓝**
+///   （Davish 的 `#5996E4` 在白底只有 3.05:1 ⇒ 读不清 ⇒ 阶段 204 换
+///   `#2b6cb0`，5.36:1）。
+///
+/// ⚠️ **为什么用 markup 而不是「整格上色」**：整格上色 ⇒ 只 EXPOSE 的端口
+///   也变蓝 ⇒ 蓝色就不再代表「映射」了 ⇒ 这个信号就废了。
+fn ports_markup(raw: &str, color: &str) -> String {
+    let pretty = ports_pretty(raw);
+    if pretty.is_empty() {
+        return String::new();
+    }
+    pretty
+        .split('\n')
+        .map(|line| {
+            let txt = glib::markup_escape_text(line).to_string();
+            if line.contains(':') {
+                format!("<span foreground=\"{c}\">{t}</span>", c = color, t = txt)
+            } else {
+                txt
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /* ---------------- 阶段 164：资源列（CPU / 内存） ---------------- */
 
 /// **内存：只写「占了多少」**（用户 2026-11-24：「内存只写占了多少内存，
@@ -2415,6 +2455,47 @@ impl DockerUi {
         self.restoring.set(false);
     }
 
+    /// **切主题后重算端口列的 markup**（阶段 204）。
+    ///
+    /// ⚠️ **为什么必须重算**：端口的蓝色**是主题令牌**（`pp_port`）⇒ 换主题
+    ///   ⇒ 蓝色变了 ⇒ 模型里存的那份 markup 会**过期** ⇒ 界面上还是旧颜色。
+    /// ⇒ 跟阶段 202「键值表的样式类」一个路子（样式是跟着主题的，不是常量）。
+    ///
+    /// ⚠️ **子行也要重算**：compose 项目的容器是**子行** ⇒ 只遍历顶层行的话
+    ///   ⇒ **项目里的容器换主题后颜色不变**（顶层是项目行、本身没端口 ⇒
+    ///   看起来「顶层变了就够了」⇒ 实际漏了一大片）。
+    fn refresh_ports_markup(&self) {
+        let color = crate::theme::port_hex();
+        let Some(mut it) = self.model.iter_first() else {
+            return;
+        };
+        loop {
+            self.refresh_ports_markup_row(&it, &color);
+            // ⚠️ **子行**（compose 项目的容器）。
+            let mut sub = self.model.iter_children(Some(&it));
+            while let Some(s) = sub {
+                self.refresh_ports_markup_row(&s, &color);
+                let mut next = s;
+                if !self.model.iter_next(&mut next) {
+                    break;
+                }
+                sub = Some(next);
+            }
+            let mut next = it;
+            if !self.model.iter_next(&mut next) {
+                break;
+            }
+            it = next;
+        }
+    }
+
+    /// 重算**一行**的端口 markup（`refresh_ports_markup` 的单行部分）。
+    fn refresh_ports_markup_row(&self, it: &gtk::TreeIter, color: &str) {
+        let raw: String = self.model.get(it, COL_PORTS as i32);
+        let mk = ports_markup(&raw, color);
+        self.model.set(it, &[(COL_PORTS_MK as u32, &mk)]);
+    }
+
     /// 写一个容器行。
     fn set_container_row(&self, it: &gtk::TreeIter, c: &ContainerInfo) {
         // ⚠️ **阶段 158：状态列的文案带上了时长**（「运行 2 小时」）。
@@ -2423,6 +2504,8 @@ impl DockerUi {
         // ⚠️ **端口一个一行**（用户 2026-11-23）：docker 的端口串是逗号
         //   分隔的长串 ⇒ 单行会被省略号截掉 ⇒ 换成换行符。
         let ports = ports_multiline(&c.ports);
+        // ⚠️ **阶段 204：端口映射要染蓝** ⇒ 另存一份 markup（`COL_PORTS_MK`）。
+        let ports_mk = ports_markup(&c.ports, &crate::theme::port_hex());
         // ⚠️ **阶段 164：资源列**（CPU 百分比 ＋ 内存占用；一列两样）。
         let res = res_text(&c.cpu, &c.mem);
         self.model.set(
@@ -2432,6 +2515,7 @@ impl DockerUi {
                 (COL_ID as u32, &c.id),
                 (COL_IMAGE as u32, &c.image),
                 (COL_PORTS as u32, &ports),
+                (COL_PORTS_MK as u32, &ports_mk),
                 (COL_STATE as u32, &state),
                 (COL_KIND as u32, &KIND_CONTAINER),
                 // ⚠️ **阶段 162：容器行**没有特别标记 ⇒ 空（画纯名字）。
@@ -2493,6 +2577,7 @@ impl DockerUi {
                 (COL_ID as u32, &String::new()),
                 (COL_IMAGE as u32, &img_text),
                 (COL_PORTS as u32, &String::new()),
+                (COL_PORTS_MK as u32, &String::new()),
                 (COL_STATE as u32, &cnt),
                 (COL_KIND as u32, &KIND_PROJECT),
                 // ⚠️ **原始状态**（阶段 155）：项目行没有自己的状态 ⇒ 用
@@ -3797,11 +3882,19 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
                     }
                     COL_PORTS => {
                         col.set_cell_data_func(&r, move |_col, cell, model, iter| {
-                            let raw: String = model.get(iter, COL_PORTS as i32);
+                            // ⚠️ **阶段 204：端口映射染蓝** ⇒ 这一列画的是
+                            //   **markup**（`COL_PORTS_MK`），不是纯文字。
+                            let mk: String = model.get(iter, COL_PORTS_MK as i32);
                             let r = cell
                                 .downcast_ref::<gtk::CellRendererText>()
                                 .expect("端口列的渲染器必须是 CellRendererText");
-                            r.set_property("text", &ports_pretty(&raw));
+                            if mk.is_empty() {
+                                // ⚠️ **没端口的行**：走 `text`（GTK4 自己转义
+                                //   ⇒ 不会有「空 markup」这种怪东西）。
+                                r.set_text(Some(""));
+                            } else {
+                                r.set_markup(Some(&mk));
+                            }
                         });
                     }
                     _ => {
@@ -8574,6 +8667,9 @@ pub fn refresh_theme_colors(st: &Rc<PanelState>) {
     let slot = st.docker_ui.borrow();
     let Some(ui) = slot.as_ref() else { return };
     ui.log.ts_tag.set_foreground(Some(&crate::theme::dim_hex()));
+    // ⚠️ **阶段 204：端口映射的蓝是主题令牌** ⇒ 切主题要重算模型里那份
+    //   markup（不然界面上还是旧颜色）。
+    ui.refresh_ports_markup();
 }
 
 /// 测试钩子：日志正文**在屏幕上吗**（阶段 165）。
@@ -10402,6 +10498,34 @@ mod tests {
         assert!(mk2.contains("&amp;"), "名字里的 & 得转义：{mk2}");
     }
 
+    /// **阶段 204：端口的「映射」染蓝，「只 EXPOSE 的」不染**。
+    #[test]
+    fn 端口映射染蓝_只暴露的不染() {
+        let c = "#2b6cb0";
+        // ⚠️ **映射**（主机:容器）⇒ 染蓝。
+        assert_eq!(
+            ports_markup("0.0.0.0:5432->5432/tcp", c),
+            "<span foreground=\"#2b6cb0\">5432:5432/tcp</span>"
+        );
+        // ⚠️ **只 EXPOSE、没发布** ⇒ 没有映射关系 ⇒ 保持正文色。
+        assert_eq!(ports_markup("6379/tcp", c), "6379/tcp");
+        // ⚠️ **两个混在一起** ⇒ 只有映射那个带颜色。
+        let mix = ports_markup("0.0.0.0:5432->5432/tcp, 6379/tcp", c);
+        assert!(mix.contains("<span foreground=\"#2b6cb0\">5432:5432/tcp</span>"), "{mix}");
+        assert!(mix.ends_with("6379/tcp"), "{mix}");
+        assert_eq!(mix.matches("<span").count(), 1, "只该染一个：{mix}");
+        // 没端口 ⇒ 空。
+        assert_eq!(ports_markup("", c), "");
+    }
+
+    /// **阶段 204：markup 里的特殊字符要转义**（端口串来自 docker，但别赌）。
+    #[test]
+    fn 端口_markup_特殊字符要转义() {
+        let mk = ports_markup("a&b", "#2b6cb0");
+        assert!(mk.contains("&amp;"), "& 得转义：{mk}");
+        assert!(!mk.contains("a&b"), "不能有裸的 &：{mk}");
+    }
+
     /// **阶段 162：端口列是「主机端口 : 容器端口」**（用户 2026-11-24：
     /// 「端口应该显示为 主机端口：容器端口，但现在只有一个端口，不知道
     /// 是什么」）。
@@ -11930,6 +12054,27 @@ pub fn row_name_markup_for_test(st: &Rc<PanelState>, name: &str) -> String {
     let Some(ui) = slot.as_ref() else { return String::new() };
     let Some(it) = ui.find_iter(name) else { return String::new() };
     ui.model.get(&it, COL_NAME_MK as i32)
+}
+
+/// 测试钩子：**重算主题相关的颜色**（阶段 204）。
+///
+/// ⚠️ **为什么需要**：生产路径是 `tabs::refresh_theme_colors()` ⇒ 它遍历
+///   **应用里的标签页** ⇒ 冒烟里那个面板**不在任何 Tabs 里** ⇒ 全局刷新
+///   够不着它 ⇒ 冒烟得能**直接调同一个钩子**。
+pub fn refresh_theme_colors_for_test(st: &Rc<PanelState>) {
+    refresh_theme_colors(st);
+}
+
+/// 测试钩子：**某一行端口列的 markup**（阶段 204）。
+///
+/// 干什么用：冒烟要验「**映射**染蓝、**只 EXPOSE** 的不染」——
+///   读的是**模型里那一份**（也就是渲染器真正拿去画的那份）⇒ 不是把
+///   `ports_markup` 再算一遍来糊弄断言。
+pub fn row_ports_markup_for_test(st: &Rc<PanelState>, name: &str) -> String {
+    let slot = st.docker_ui.borrow();
+    let Some(ui) = slot.as_ref() else { return String::new() };
+    let Some(it) = ui.find_iter(name) else { return String::new() };
+    ui.model.get(&it, COL_PORTS_MK as i32)
 }
 
 /// 测试钩子：**双击文件表里的某一行**（阶段 162：验「..」能回到上一级）。

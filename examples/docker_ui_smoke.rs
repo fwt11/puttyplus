@@ -1743,6 +1743,84 @@ fn main() {
                 format!("带标签的字符数是 {tagged2}（应当是 0）")
             );
         }
+
+        // ---- 阶段 204：**端口映射染蓝**（Davish 那个观感）----
+        //
+        // ⚠️ **为什么**：端口是「这个容器**对外开着**的东西」⇒ 该一眼看得出
+        //   哪些是**映射**（主机:容器，能从外面连）、哪些只是**声明**
+        //   （只 EXPOSE、没发布）。
+        // ⚠️ **判据是模型里那一份 markup**（渲染器真正拿去画的那份）⇒
+        //   不是把 `ports_markup` 再算一遍来糊弄断言。
+        {
+            // ⚠️ **灌两行确定的**（不靠远端真有什么容器 ⇒ CI 上也稳）：
+            //   一行是**映射**（要蓝），一行是**只 EXPOSE**（不蓝）。
+            let row = |name: &str, ports: &str| puttyplus::backend::docker::ContainerInfo {
+                id: format!("{name}-id"),
+                name: name.to_string(),
+                image: "img:1".to_string(),
+                status: "Up 2 hours".into(),
+                state: "running".into(),
+                ports: ports.to_string(),
+                compose: String::new(),
+                compose_files: String::new(),
+                compose_dir: String::new(),
+                cpu: "1.0%".into(),
+                mem: "10MiB / 512MiB".into(),
+                duration: Some(puttyplus::backend::docker::DockerDuration::Num(
+                    2,
+                    puttyplus::backend::docker::DurUnit::Hour,
+                )),
+            };
+            dockerui::set_rows_for_test(
+                &panel.st,
+                vec![
+                    row("映射行", "0.0.0.0:1883->1883/tcp"),
+                    row("只暴露行", "6379/tcp"),
+                ],
+            );
+            // ⚠️ **别 pump**：自动刷新定时器会在这段时间里把模型换回**远端真
+            //   的容器** ⇒ 读到的就不是刚灌的行了 ⇒ 读模型是**同步**的，不用
+            //   等界面刷新。
+            let color = puttyplus::theme::port_hex();
+            // ⚠️ **映射**（1883）⇒ 染蓝。
+            let mk = dockerui::row_ports_markup_for_test(&panel.st, "映射行");
+            check!(
+                "㉟ 端口的**映射染成蓝色**",
+                mk.contains(&format!("foreground=\"{color}\"")) && mk.contains("1883:1883/tcp"),
+                format!("{color} 的标记是：{mk:?}")
+            );
+            // ⚠️ **只 EXPOSE 的**（6379）⇒ **不染**（蓝色只代表「映射」
+            //   ⇒ 染了信号就废了）。
+            let mk2 = dockerui::row_ports_markup_for_test(&panel.st, "只暴露行");
+            check!(
+                "㉟ 只 EXPOSE 的端口**不染色**",
+                mk2 == "6379/tcp",
+                format!("标记是：{mk2:?}")
+            );
+            // ⚠️ **切主题 ⇒ 蓝要跟着换**（阶段 204：颜色是**主题令牌**，
+            //   不是写死的常量）⇒ 不换就是「界面还是旧颜色」。
+            let before = mk.clone();
+            let theme_before = puttyplus::theme::current_theme();
+            puttyplus::theme::set_theme(puttyplus::theme::Theme::Dark);
+            // ⚠️ **冒烟里的面板不在应用的 Tabs 里** ⇒ 全局刷新够不着它 ⇒
+            //   直接调**同一个**刷新钩子（生产路径走的就是它）。
+            dockerui::refresh_theme_colors_for_test(&panel.st);
+            let after = dockerui::row_ports_markup_for_test(&panel.st, "映射行");
+            check!(
+                "㉟ 切主题后端口的蓝**跟着换**",
+                after != before && after.contains("#7fb3f0"),
+                format!("切之前：{before:?}\n切之后：{after:?}")
+            );
+            // ⚠️ **还原**（后面的步骤还在这个进程里跑）。
+            puttyplus::theme::set_theme(theme_before);
+            dockerui::refresh_theme_colors_for_test(&panel.st);
+            let back = dockerui::row_ports_markup_for_test(&panel.st, "映射行");
+            check!(
+                "㉟ 换回原主题 ⇒ 蓝**换回去**",
+                back == before,
+                format!("换回之后是：{back:?}（应当是 {before:?}）")
+            );
+        }
     }
 
     // ⚠️ **F / G 两组都要用**（真连真容器的那个面板）⇒ 提到外层。

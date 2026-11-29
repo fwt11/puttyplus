@@ -2639,6 +2639,10 @@ impl Tabs {
             panel::fileedit::refresh_theme_colors(&st);
             // 数据库窗口的 SQL 编辑器同理
             panel::dbui::refresh_theme_colors(&st);
+            // ⚠️ **容器工作台**：日志**时间戳的淡色**（阶段 203）＋ 端口**映射
+            //   的蓝**（阶段 204）都是**写死在 tag / markup 里的字面色** ⇒
+            //   切主题要重设（不然界面上还是旧颜色）。
+            panel::dockerui::refresh_theme_colors(&st);
         }
     }
 
