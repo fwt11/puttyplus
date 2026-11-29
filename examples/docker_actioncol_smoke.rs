@@ -204,42 +204,83 @@ fn main() {
     dockerui::set_rows_for_test(&panel.st, fake_containers());
     pump(200);
 
-    // ---- ⓪ 真实分配宽度：默认窗口与窄窗口都必须完整显示操作列 ----
+    // ---- ⓪ 真实分配宽度：窄窗与宽窗都必须完整显示操作列 ----
     //
-    // ⚠️ **期望值来自真实几何**，不是拍脑袋：
-    //   ⚠️ **阶段 201：容器页多了一根 180px 的左侧导航栏**（Davish 那根）
-    //     ⇒ **同样的窗口宽度，表格变窄了一档** ⇒ 期望值跟着变：
-    //     1200×780 ⇒ 侧栏 240 ⇒ 页面 958 ⇒ **减去导航栏 180**
-    //                ⇒ 表格 776px ⇒ 「窄」档（端口与资源收起来）；
-    //     1440×780 ⇒ 表格 968px ⇒ 「中」档（只有 ID 让位）；
-    //     1024×700 ⇒ 表格 645px ⇒ 「窄」档。
-    //   （三个宽度都是**实测**出来的，不是算的。）
-    //   ⇒ **三个宽度都留着**（窄 / 中两档都要有覆盖）⇒ 别只留一个。
+    // ⚠️ **判据是「按表格的实际分配宽度」的**，不是写死一组列名：
+    //   ① 表格 ≥「中」档阈值 ⇒ **端口列与资源列必须都在**；
+    //   ② 表格 <「中」档阈值 ⇒ **端口列与资源列必须都不在**；
+    //   ③ **操作列永远在、且完整可见**（这才是本冒烟的真正目的）。
+    //   ⇒ **阈值从库里取**（`dockerui::COL_DENSITY_MEDIUM_MIN`）⇒ 不用在
+    //     测试里抄一份数字（阶段 200 的教训：抄岔 ⇒ 假绿）。
+    //
+    // ⚠️⚠️ **窗口宽度必须按「显示器实际宽度」取**（2026-11-29 CI 实测）：
+    //   CI 的 Xvfb 屏幕只有 **1280** 宽 ⇒ 请求 **1440** 宽的窗口会被**屏幕
+    //   夹住**（实测：`窗口=1280px`）⇒ 表格只剩 840px ⇒ 掉回「窄」档
+    //   ⇒ 写死「宽窗 ⇒ 5 列」的断言**在 CI 上恒红**（本地 1600 宽却是绿的
+    //   ⇒ **典型的「本地绿、CI 红」**）。
+    //   ⇒ 与 `welcome_semantics_smoke` 同一套路：宽度取显示器的值。
+    //
+    // ⚠️ **阶段 201：容器页多了一根 180px 的左侧导航栏**（Davish 那根）
+    //   ⇒ 同样窗口宽度下表格窄了 ⇒ 1200 宽时表格 776px ⇒「窄」档。
     //
     // ⚠️ **阶段 196：没有「镜像」列了** —— 镜像名进了**名称格第二行**
-    //   （小字 tag，仿 Davish）⇒ 省出一整列宽度 ⇒ 下面的期望值跟着变。
-    for (width, height, expected) in [
-        (1200, 780, vec!["名称", "状态", "操作"]),
-        (
-            1440,
-            780,
-            vec!["名称", "端口（主机:容器）", "状态", "资源（CPU / 内存）", "操作"],
-        ),
-        (1024, 700, vec!["名称", "状态", "操作"]),
+    //   （小字 tag，仿 Davish）⇒ 省出一整列宽度。
+    let screen_w = gtk::gdk::Display::default()
+        .and_then(|d| {
+            let mons = d.monitors();
+            let first = mons.item(0)?;
+            first.downcast::<gtk::gdk::Monitor>().ok()
+        })
+        .map(|m| m.geometry().width())
+        .unwrap_or(1280) as i32;
+    println!("[信息] 显示器宽度 = {screen_w}px（窗口宽度按它取，免得被屏幕夹住）");
+
+    // 宽窗那一档：**另起一个面板**（同一个页面**不能有两个父级** ⇒ 不能把
+    // 上面那个页面搬过来）⇒ **不带侧栏** ⇒ 表格能拿到整屏宽度 ⇒ 连 1280
+    // 宽的 CI 屏幕也能进「中」档（表格 ≈ 1090px）⇒ **CI 也覆盖到端口/资源列**。
+    let panel2 = SftpPanel::new(&ConnOptions::default());
+    dockerui::ensure(&panel2.st);
+    let wide_page = dockerui::page_for_test(&panel2.st).expect("应当有容器页");
+    dockerui::set_rows_for_test(&panel2.st, fake_containers());
+    let wide_win = gtk::Window::new();
+    wide_win.set_title(Some("容器操作列冒烟（宽窗）"));
+    wide_win.set_default_size(screen_w, 780);
+    wide_win.set_child(Some(&wide_page));
+    wide_win.present();
+    pump(300);
+
+    for (label, width, height, wide) in [
+        ("窄窗（侧栏 240）", 1200.min(screen_w), 780, false),
+        ("窄窗（1024）", 1024.min(screen_w), 700, false),
+        ("宽窗（整屏，无侧栏）", screen_w, 780, true),
     ] {
+        let win = if wide { &wide_win } else { &win };
+        let st = if wide { &panel2.st } else { &panel.st };
         win.set_default_size(width, height);
         pump(300);
-        let view = dockerui::view_for_test(&panel.st).expect("应当有表格");
-        let titles = dockerui::column_titles_for_test(&panel.st);
+        let view = dockerui::view_for_test(st).expect("应当有表格");
+        let titles = dockerui::column_titles_for_test(st);
+        let has_port = titles.iter().any(|t| t.starts_with("端口"));
+        let has_res = titles.iter().any(|t| t.starts_with("资源"));
+        let medium = view.width() >= dockerui::COL_DENSITY_MEDIUM_MIN;
         println!(
-            "[信息] {width}×{height}：窗口={}px，TreeView={}px，档位={:?}，列={titles:?}",
+            "[信息] {label} {width}×{height}：窗口={}px，TreeView={}px，档位={:?}，列={titles:?}",
             win.width(),
             view.width(),
-            dockerui::column_layout_for_test(&panel.st).0
+            dockerui::column_layout_for_test(st).0
         );
         assert_eq!(
-            titles, expected,
-            "{width}×{height} 的容器表格应按实际分配宽度退让次要列"
+            (has_port, has_res),
+            (medium, medium),
+            "{label} {width}×{height}：表格 {}px，{}「中」档阈值 {} ⇒ 端口/资源列应当在={medium}，实际列={titles:?}",
+            view.width(),
+            if medium { "≥" } else { "<" },
+            dockerui::COL_DENSITY_MEDIUM_MIN
+        );
+        // ⚠️ **操作列永远在**（这才是本冒烟的真正目的）。
+        assert!(
+            titles.iter().any(|t| t == "操作"),
+            "{label} {width}×{height}：操作列没了：{titles:?}"
         );
         let col = view
             .column((view.n_columns() - 1) as i32)
@@ -247,19 +288,19 @@ fn main() {
         let path = row_path(&view, "proj").expect("模型里应当有 proj 行");
         let area = view.cell_area(Some(&path), Some(&col));
         let (x0, _) = view.convert_bin_window_to_widget_coords(area.x(), area.y());
-        let n = dockerui::row_action_icons_for_test(&panel.st, "proj").len();
+        let n = dockerui::row_action_icons_for_test(st, "proj").len();
         let group_w = (puttyplus::panel::actioncell::SLOT_W * n as i32
             - puttyplus::panel::actioncell::ICON_GAP)
             .max(puttyplus::panel::actioncell::ICON_SIZE);
         assert!(
             x0 >= 0 && x0 + area.width() <= view.width(),
-            "{width}×{height} 操作列跑出视口：x={x0}, w={}, view={}",
+            "{label} {width}×{height} 操作列跑出视口：x={x0}, w={}, view={}",
             area.width(),
             view.width()
         );
         assert!(
             area.width() >= group_w + 16,
-            "{width}×{height} 操作列裁掉图标：列宽 {}，图标组 {group_w}",
+            "{label} {width}×{height} 操作列裁掉图标：列宽 {}，图标组 {group_w}",
             area.width()
         );
         // ⚠️ **不许要横向滚动**（P0-1 验收：「任意宽度下不需要横向滚动才能
@@ -271,11 +312,11 @@ fn main() {
             .sum();
         assert!(
             min_total <= view.width(),
-            "{width}×{height} 可见列最小宽合计 {min_total} 超过表格宽 {} ⇒ 会出横向滚动条",
+            "{label} {width}×{height} 可见列最小宽合计 {min_total} 超过表格宽 {} ⇒ 会出横向滚动条",
             view.width()
         );
         println!(
-            "[信息] {width}×{height}：TreeView={}px，最小宽合计={min_total}，操作列={}px，列={titles:?}",
+            "[信息] {label} {width}×{height}：TreeView={}px，最小宽合计={min_total}，操作列={}px，列={titles:?}",
             view.width(),
             area.width()
         );

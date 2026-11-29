@@ -1012,16 +1012,28 @@ enum ColumnDensity {
     Compact,
 }
 
+/// **列分档的进入阈值**（表格的**实际分配宽度**，像素）。
+///
+/// ⚠️ **公开出来是为了「只有一份」**：冒烟（`docker_actioncol_smoke`）要按
+///   同样的数字判断「这一档该有哪些列」⇒ 如果测试里另抄一份 940，改了库
+///   忘了改测试 ⇒ **测试还在验旧数字** ⇒ 假绿。
+///   （阶段 200 的教训：CSS 与 Rust 侧抄岔 ⇒ 现在只有一张表。）
+pub const COL_DENSITY_WIDE_MIN: i32 = 1170;
+/// 「中」档进入阈值：≥ 它就**保留端口列与资源列**。
+pub const COL_DENSITY_MEDIUM_MIN: i32 = 940;
+/// 「窄」档进入阈值：≥ 它就**保留状态列与操作列**。
+pub const COL_DENSITY_NARROW_MIN: i32 = 530;
+
 impl ColumnDensity {
     /// 这一档的**稳定区间**：宽度落在区间里就**不换档**（滞回，防抖）。
     ///
     /// ⚠️ **四段必须无缝拼满**：否则会出现「落在缝里 ⇒ 反复横跳」。
     fn stable_band(self) -> (i32, i32) {
         match self {
-            Self::Wide => (1170, i32::MAX),
-            Self::Medium => (940, 1169),
-            Self::Narrow => (530, 939),
-            Self::Compact => (0, 529),
+            Self::Wide => (COL_DENSITY_WIDE_MIN, i32::MAX),
+            Self::Medium => (COL_DENSITY_MEDIUM_MIN, COL_DENSITY_WIDE_MIN - 1),
+            Self::Narrow => (COL_DENSITY_NARROW_MIN, COL_DENSITY_MEDIUM_MIN - 1),
+            Self::Compact => (0, COL_DENSITY_NARROW_MIN - 1),
         }
     }
 
@@ -1030,11 +1042,11 @@ impl ColumnDensity {
     /// ⚠️ **阈值必须比这一档的最小宽度总和高**：否则表格会被 min_width
     ///   撑住、永远量不到那个宽度（见 struct 注释）。
     fn for_width(width: i32) -> Self {
-        if width >= 1170 {
+        if width >= COL_DENSITY_WIDE_MIN {
             Self::Wide
-        } else if width >= 940 {
+        } else if width >= COL_DENSITY_MEDIUM_MIN {
             Self::Medium
-        } else if width >= 530 {
+        } else if width >= COL_DENSITY_NARROW_MIN {
             Self::Narrow
         } else {
             Self::Compact
