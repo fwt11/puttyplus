@@ -252,6 +252,101 @@ pub fn count_button(text: &str) -> gtk::Button {
     b
 }
 
+/* ---------------- 左侧分组导航（阶段 201，对标 Davish 的侧栏） ---------------- */
+
+/// **导航项**：图标 ＋ 文字 ＋ **右对齐的计数**。
+///
+/// ⚠️ **为什么计数单独一列**：Davish 那种侧栏里，计数是**右对齐**的一列
+///   ⇒ 扫一眼就知道哪一类多；而且文字长短**不影响**计数的位置
+///   （计数塞在文字后面的话，「运行中 3」和「所有数据卷 21」两行会错开）。
+///
+/// ⚠️ **用 ToggleButton 而非 Button**：导航是**单选**语义（当前在哪个组）
+///   ⇒ GTK 的按钮组天生单选（点已选中的那颗不会把它关掉）。
+#[derive(Clone)]
+pub struct NavItem {
+    /// 整颗按钮（挂进导航栏）。
+    pub root: gtk::ToggleButton,
+    /// 计数标签（刷新时改它的文字）。
+    pub count: gtk::Label,
+    /// 项的文字（**留着** ⇒ 冒烟能读「这一项叫什么」；按钮自己的
+    /// `label()` 拿不到 —— 我们是自己摆内容的，没用 `with_label`）。
+    pub label: String,
+}
+
+/// 建一个**导航项**。
+///
+/// ⚠️ **图标可以没有**（`icon` 传 `None`）⇒ 因为**图标主题不一定有那个
+///   名字**（本机 Adwaita 目录是空的 ⇒ 实际用的是 bloom / Papirus）
+///   ⇒ 调用方应当用 [`first_existing_icon`] 挑一个**确实存在**的。
+pub fn nav_item(icon: Option<&str>, label: &str, count: usize) -> NavItem {
+    let b = gtk::ToggleButton::new();
+    b.add_css_class("pp-nav-item");
+    // ⚠️ **不要用 `with_label`**：那会给按钮塞一个自己的 label 节点 ⇒
+    //   再 `set_child` 就冲突了 ⇒ 这里自己摆内容。
+    b.set_has_frame(false);
+
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    if let Some(name) = icon {
+        let img = gtk::Image::from_icon_name(name);
+        img.set_pixel_size(16);
+        img.add_css_class("pp-nav-icon");
+        row.append(&img);
+    }
+    let lbl = gtk::Label::new(Some(label));
+    lbl.set_xalign(0.0);
+    lbl.set_hexpand(true);
+    // ⚠️ **长名字截断**（左栏只有 168px ⇒ 「所有数据卷」这类长词要能截）
+    lbl.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    row.append(&lbl);
+
+    let cnt = gtk::Label::new(Some(&count.to_string()));
+    cnt.add_css_class("pp-nav-count");
+    cnt.set_xalign(1.0);
+    row.append(&cnt);
+
+    b.set_child(Some(&row));
+    NavItem {
+        root: b,
+        count: cnt,
+        label: label.to_string(),
+    }
+}
+
+/// 改**导航项**的计数。
+pub fn set_nav_count(item: &NavItem, count: usize) {
+    item.count.set_text(&count.to_string());
+}
+
+/// 从一组候选里挑**第一个主题里确实存在**的图标名。
+///
+/// ⚠️ **为什么需要**：图标名是**主题相关**的 —— 本机 `/usr/share/icons/Adwaita`
+///   是**空的**（实际用 bloom / Papirus）⇒ 写死一个名字可能画成「缺图占位符」
+///   （用户 2026-11-28 就报过「页签图标在系统主题里存在」那条断言）。
+///   ⇒ 挑不到就返回 `None` ⇒ 那一项**只显示文字**（总比缺图强）。
+pub fn first_existing_icon(candidates: &[&'static str]) -> Option<&'static str> {
+    let Some(display) = gtk::gdk::Display::default() else {
+        return None;
+    };
+    let theme = gtk::IconTheme::for_display(&display);
+    candidates
+        .iter()
+        .find(|name| theme.has_icon(*name))
+        .copied()
+}
+
+/// **导航分组标题**（Davish 侧栏里那个「容器」「镜像」的小灰字）。
+pub fn nav_section(title: &str) -> gtk::Label {
+    let l = gtk::Label::new(Some(title));
+    // ⚠️ **复用 `.pp-section`**（小一号、半调、加粗）⇒ 与页面里的分组标题
+    //   是同一套观感 ⇒ 不用再发明一个类。
+    l.add_css_class("pp-section");
+    l.set_xalign(0.0);
+    l.set_margin_top(10);
+    l.set_margin_bottom(2);
+    l.set_margin_start(8);
+    l
+}
+
 /// 建一组**互斥**的分类按钮（**单选**语义）。
 ///
 /// ⚠️ **为什么收进构件层**：容器页（阶段 195）、镜像页 / 网络页（阶段 198）

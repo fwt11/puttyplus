@@ -1061,6 +1061,53 @@ const COMPONENTS: &str = r#"
 }
 /* 等宽文字：ID、端口、路径这类"技术值"——比例字体让人数错位。 */
 .pp-mono { font-family: monospace; }
+
+/* ---- 左侧分组导航（阶段 201，对标 Davish 的侧栏） ----
+   ⚠️ **选中底色用中性灰（`@pp_hover`）而不是强调蓝**：Davish 侧栏里选中项是
+     一块**浅灰**（不是蓝底白字）⇒ 蓝色太抢眼、而且跟页签栏的强调色打架。
+   ⚠️ **必须比通用规则更具体**：BASE 里有 `button:checked { background-color:
+     @pp_accent; }`（0,1,1）⇒ 这里写 `.pp-nav-item:checked`（0,2,0）才赢得过
+     它；同理 `button:checked label { color: @pp_on_accent; }`（0,1,2）要靠
+     `.pp-nav-item:checked label`（0,2,1）压住（淡底 ⇒ 字要回正常色）。 */
+.pp-nav-rail {
+  background-color: @pp_bg;
+  border-right: 1px solid @pp_border;
+  min-width: 168px;
+  padding: 6px 4px 10px 4px;
+}
+.pp-nav-item {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  border-radius: 6px;
+  padding: 3px 8px;
+  min-height: 26px;
+}
+.pp-nav-item:hover { background-color: @pp_hover; }
+/* ⚠️ **必须带 `button.` 前缀**：Adwaita 给 `GtkToggleButton` 的默认样式类里
+     就带 `flat` ⇒ BASE 里那条 `button.flat:checked { background-color:
+     @pp_accent_soft; }`（特异度 0,2,1）**比** `.pp-nav-item:checked`
+     （0,2,0）更具体 ⇒ 我们的规则**赢不了** ⇒ 选中项是**淡蓝底**而不是
+     想要的灰底（实测像素 (232,240,252) = accent_soft）。
+   ⇒ 写成 `button.pp-nav-item:checked`（0,2,1）⇒ 同特异度、写在后面 ⇒ 赢。 */
+button.pp-nav-item:checked {
+  /* ⚠️ **比 `@pp_hover` 再深一档**：`@pp_hover`（#eceef1）跟侧栏底
+     （#f2f3f5）只差 6 级 ⇒ 肉眼看不出「选中的是哪一项」（实测像素）。
+     Davish 的选中项是**明显的浅灰块** ⇒ 这里用「正文色往底色混 0.92」
+     （= #e1e2e5）⇒ 差 17 级 ⇒ 一眼可见、但仍是中性灰（不是蓝）。 */
+  background-color: mix(@pp_fg, @pp_bg, 0.92);
+  color: @pp_fg;
+}
+button.pp-nav-item:checked label { color: @pp_fg; }
+.pp-nav-item image.pp-nav-icon { color: @pp_dim; }
+.pp-nav-item:checked image.pp-nav-icon { color: @pp_accent; }
+/* 计数：右对齐的一列 ⇒ 扫一眼就知道哪一类多（文字长短不影响它的位置） */
+.pp-nav-count {
+  color: @pp_dim;
+  font-size: 0.85em;
+  font-family: monospace;
+}
 /* 「传输队列」按钮上的**角标**（阶段 102 + 2026-11-11 重做）。
    形状：**一个蓝圆（圆里写数字），外面套一圈在转的弧**。
 
@@ -3116,6 +3163,30 @@ mod tests {
                          （GTK 4 里 TextView 带 `view` 类）⇒ 编辑器正文被刷成面板色、块面失效"
                     );
                 }
+            }
+        }
+    }
+
+    /// **左侧分组导航**（阶段 201）的样式类必须都在。
+    ///
+    /// ⚠️ **为什么要钉**：这些类名是 Rust 侧 `add_css_class` 的**唯一契约**
+    ///   ⇒ 被人删了 CSS 不会编译报错，只会「左栏长得像一摞默认按钮」。
+    /// ⚠️ **`.pp-nav-item:checked` 要带 `button.` 前缀**：Adwaita 给
+    ///   `GtkToggleButton` 的默认样式类里就带 `flat` ⇒ BASE 里那条
+    ///   `button.flat:checked`（特异度 0,2,1）比 `.pp-nav-item:checked`
+    ///   （0,2,0）更具体 ⇒ 不带前缀就**赢不了** ⇒ 选中项是淡蓝底而不是
+    ///   灰底（实测像素 (232,240,252) = accent_soft）。
+    #[test]
+    fn 导航栏的样式类都在() {
+        for t in [Theme::Dark, Theme::Light, Theme::HighContrast] {
+            let css = css_text(t).expect("固定主题有 CSS");
+            for frag in [
+                ".pp-nav-rail {",
+                ".pp-nav-item {",
+                "button.pp-nav-item:checked {",
+                ".pp-nav-count {",
+            ] {
+                assert!(css.contains(frag), "{t:?}：导航栏缺 {frag}");
             }
         }
     }

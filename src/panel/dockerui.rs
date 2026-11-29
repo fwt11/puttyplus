@@ -57,6 +57,17 @@ pub const SEG_IMAGES: &str = "images";
 pub const SEG_VOLUMES: &str = "volumes";
 pub const SEG_NETWORKS: &str = "networks";
 
+/// **左侧分组导航栏的宽度**（像素，阶段 201）。
+///
+/// ⚠️ **为什么是固定值**：左栏的内容很短（分组标题 + 几行「图标 + 文字 +
+///   计数」）⇒ 168px 装得下 ⇒ 再宽就是浪费表格的宽度。
+///
+/// ⚠️ **为什么这个数是「下限」**：左栏 CSS 里有 `min-width: 168px`，加上
+///   `padding: 4px` × 2 ＋ `border-right: 1px` ⇒ 它的**最小**宽度是
+///   **177px** ⇒ 分割线位置必须 ≥ 177，否则 `Paned` 会把左栏**缩到最小**
+///   （内容被裁）⇒ 这里给 **180**。
+pub const NAV_RAIL_W: i32 = 180;
+
 /// 表格的列（**顺序 = `TreeStore` 的列顺序**）。
 ///
 /// ⚠️ **阶段 155**：用户说「去掉**详情**列，没啥用」＋「去掉 **CPU 和内存**列」
@@ -1162,10 +1173,41 @@ pub struct DockerUi {
     overview_cpu: crate::uikit::StatCard,
     overview_mem: crate::uikit::StatCard,
     overview_run: crate::uikit::StatCard,
-    /// **筛选按钮**（带计数 ⇒ 每次刷新改文字）。
+    /// **左侧分组导航**（阶段 201，对标 Davish 的侧栏）：容器组
+    /// （全部 / 运行中 / 已停止）。
     ///
-    /// ⚠️ **为什么留句柄**：计数得跟着数据变 ⇒ 得能拿到按钮才能改文字。
-    filter_btns: [gtk::ToggleButton; 3],
+    /// ⚠️ **为什么从「页面里的筛选按钮」搬进「左侧导航」**：Davish 那种侧栏
+    ///   里，**分组既是筛选也是导航**（点「所有镜像」直接跳到镜像列表）
+    ///   ⇒ 页面里再留一排分类按钮就成了**两套导航** ⇒ 看着乱。
+    ///
+    /// ⚠️ **为什么留句柄**：计数得跟着数据变 ⇒ 得能拿到项才能改数字。
+    nav_container_items: [crate::uikit::NavItem; 3],
+    /// 镜像组（全部镜像 / 悬空）。
+    nav_image_items: [crate::uikit::NavItem; 2],
+    /// 卷组（所有数据卷 —— 卷页没有分类）。
+    nav_volume_items: [crate::uikit::NavItem; 1],
+    /// 网络组（全部 / 自定义 / 默认）。
+    nav_network_items: [crate::uikit::NavItem; 3],
+    /// ⚠️ **四段的数据都取过了没有**（阶段 201）。
+    ///
+    /// ⚠️ **为什么需要**：左侧导航**四个组的计数同时可见** ⇒ 只取当前段
+    ///   的话，另外三组全是 0 ⇒ 用户会以为「我没有镜像 / 没有卷」
+    ///   （Davish 的侧栏计数是**实时**的）⇒ 第一次打开时**四段都取一次**。
+    all_loaded: Cell<bool>,
+    /// ⚠️ **正在同步导航的选中态**（阶段 201）：`set_active` 会发 `toggled`
+    ///   ⇒ 同步选中态时会被自己的回调听见 ⇒ 用这个标志挡一下（否则递归）。
+    nav_syncing: Cell<bool>,
+    /// **左侧导航的四个分组标题**（「容器」「镜像」「卷」「网络」）。
+    ///
+    /// ⚠️ **留着句柄**：冒烟要验「分组标题对不对」⇒ 得能读到文字。
+    nav_sections: RefCell<Vec<gtk::Label>>,
+    /// **左侧导航栏本体**（阶段 201）。
+    ///
+    /// ⚠️ **留着句柄是为了量宽度**：横向 Box 里若**谁都不 expand**，
+    ///   GTK 会把剩余宽度分给左栏 ⇒ 左栏涨到 435px（实测）⇒ 表格被挤成
+    ///   一条缝 ⇒ 光看截图会以为「设计就是这样」⇒ 必须有个**能钉住宽度**
+    ///   的判据（见 `nav_widths_for_test`）。
+    nav_rail: gtk::Box,
     /// 搜索词（空 = 不过滤）。
     search: RefCell<String>,
     /// 正在刷新（防重入：慢命令不能叠加）。
@@ -1369,7 +1411,9 @@ pub struct DockerUi {
     /// **顶层分段**（阶段 115）：容器 / 镜像 / 卷 / 网络 四页。
     seg: gtk::Stack,
     /// 四个**分段按钮**（点谁切谁）。
-    seg_buttons: RefCell<Vec<(gtk::ToggleButton, &'static str)>>,
+    ///
+    /// ⚠️ **阶段 201：顶部那排分段页签撤了** ⇒ 分段切换改由**左侧导航**
+    ///   承担 ⇒ 这里不再留句柄。
     /// **当前分段**（阶段 115）。
     seg_current: Cell<&'static str>,
     /// **镜像表**（阶段 115）。
@@ -1418,10 +1462,8 @@ pub struct DockerUi {
     images_filter: Cell<ImageFilter>,
     /// 阶段 198：**网络页的分类**（全部 / 自定义 / 默认）。
     networks_filter: Cell<NetFilter>,
-    /// 阶段 198：镜像页的**分类按钮**（带计数 ⇒ 刷新时改文字）。
-    images_filter_btns: Vec<gtk::ToggleButton>,
-    /// 阶段 198：网络页的**分类按钮**（带计数 ⇒ 刷新时改文字）。
-    networks_filter_btns: Vec<gtk::ToggleButton>,
+    // ⚠️ **阶段 201**：镜像页 / 网络页的**页内分类按钮**撤了 ⇒
+    //   分类改由**左侧导航**承担 ⇒ 不再留按钮句柄。
     /// ⚠️ **为什么留着**：操作做完会**重新列一遍镜像** ⇒ 刷新那条消息
     ///   （「共 45 个镜像」）会把操作结果**冲掉** ⇒ 用户看不到「打标签
     ///   成功」⇒ 结果得**刷新之后再贴回去**。
@@ -2407,6 +2449,48 @@ impl DockerUi {
     ///
     /// ⚠️ **口径必须跟筛选一致**：按钮上写「运行中 6」⇒ 点下去就得是 6 行
     ///   ⇒ 两者都走 [`overview_of`]（`state != "running"` 算「已停止」）。
+    /// **左侧导航的「当前在哪儿」**（阶段 201）。
+    ///
+    /// ⚠️ **四组各有各的互斥按钮组**（组内单选、组间独立）⇒ 切段时要
+    ///   **手动**把别的组整组关掉（GTK 的按钮组只管自己那一组）。
+    /// ⇒ 当前段的那一组按**各自的筛选**点亮（上次选过「运行中」⇒ 切回来
+    ///   还是「运行中」亮着）。
+    ///
+    /// ⚠️ **必须用 `nav_syncing` 挡一下**：`set_active` 会发 `toggled`
+    ///   ⇒ 同步选中态时会被**自己的**回调听见 ⇒ 不挡就会递归
+    ///   （切段 → 同步 → 回调 → 切段 …）。
+    fn sync_nav_active(&self) {
+        let cur = self.seg_current.get();
+        let c = match self.filter.get() {
+            Filter::All => 0,
+            Filter::Running => 1,
+            Filter::Stopped => 2,
+        };
+        let im = match self.images_filter.get() {
+            ImageFilter::All => 0,
+            ImageFilter::Dangling => 1,
+        };
+        let ne = match self.networks_filter.get() {
+            NetFilter::All => 0,
+            NetFilter::Custom => 1,
+            NetFilter::Default => 2,
+        };
+        self.nav_syncing.set(true);
+        for (i, it) in self.nav_container_items.iter().enumerate() {
+            it.root.set_active(cur == SEG_CONTAINERS && i == c);
+        }
+        for (i, it) in self.nav_image_items.iter().enumerate() {
+            it.root.set_active(cur == SEG_IMAGES && i == im);
+        }
+        for (i, it) in self.nav_volume_items.iter().enumerate() {
+            it.root.set_active(cur == SEG_VOLUMES && i == 0);
+        }
+        for (i, it) in self.nav_network_items.iter().enumerate() {
+            it.root.set_active(cur == SEG_NETWORKS && i == ne);
+        }
+        self.nav_syncing.set(false);
+    }
+
     fn sync_overview(&self, rows: &[ContainerInfo]) {
         let ov = overview_of(rows);
         // CPU：docker stats 的 `CPUPerc` 是「**占一个核**的百分比」⇒ 分母 100
@@ -2433,9 +2517,10 @@ impl DockerUi {
             .set_sub(&trf!("{p} 个 compose 项目", p = ov.projects));
         self.overview_run.set_gauge(ov.running, ov.total);
         // 筛选按钮的计数。
-        crate::uikit::set_count(&self.filter_btns[0], tr("全部"), ov.total);
-        crate::uikit::set_count(&self.filter_btns[1], tr("运行中"), ov.running);
-        crate::uikit::set_count(&self.filter_btns[2], tr("已停止"), ov.stopped);
+        // ⚠️ **阶段 201**：计数写到**左侧导航**的项上（页内分类按钮已撤）。
+        crate::uikit::set_nav_count(&self.nav_container_items[0], ov.total);
+        crate::uikit::set_nav_count(&self.nav_container_items[1], ov.running);
+        crate::uikit::set_nav_count(&self.nav_container_items[2], ov.stopped);
     }
 
     /// 阶段 198：把**镜像页的概览卡**刷成最新数字。
@@ -2460,8 +2545,8 @@ impl DockerUi {
         ));
         self.images_cards.dangling.set_gauge(ov.dangling, ov.total);
         // 分类按钮的计数（「全部」＝总数，「悬空」＝白占磁盘的那些）。
-        crate::uikit::set_count(&self.images_filter_btns[0], tr("全部"), ov.total);
-        crate::uikit::set_count(&self.images_filter_btns[1], tr("悬空"), ov.dangling);
+        crate::uikit::set_nav_count(&self.nav_image_items[0], ov.total);
+        crate::uikit::set_nav_count(&self.nav_image_items[1], ov.dangling);
     }
 
     /// 阶段 198：把**卷页的概览卡**刷成最新数字。
@@ -2513,9 +2598,9 @@ impl DockerUi {
         ));
         self.networks_cards.default.set_gauge(ov.default, ov.total);
         // 分类按钮的计数。
-        crate::uikit::set_count(&self.networks_filter_btns[0], tr("全部"), ov.total);
-        crate::uikit::set_count(&self.networks_filter_btns[1], tr("自定义"), ov.custom);
-        crate::uikit::set_count(&self.networks_filter_btns[2], tr("默认"), ov.default);
+        crate::uikit::set_nav_count(&self.nav_network_items[0], ov.total);
+        crate::uikit::set_nav_count(&self.nav_network_items[1], ov.custom);
+        crate::uikit::set_nav_count(&self.nav_network_items[2], ov.default);
     }
 
     /// 失败：清空表格 + 说清楚为什么（**中文 + 怎么办**）。
@@ -3308,48 +3393,11 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     search.set_width_chars(18);
     search.set_max_width_chars(28);
 
-    // 过滤：三个切换按钮（互斥）
-    //
-    // ⚠️ **阶段 195：按钮文字**带**计数**（「全部 6」）⇒ 一眼看出每一类
-    //   有几个 ⇒ 不用点进去数。
-    // ⚠️ **占位文字复用已有译文**（"全部" / "运行中" / "已停止" 本来就有）
-    //   ⇒ 真正的文字由 `uikit::set_count` 拼（`"{label} {count}"`）
-    //   ⇒ 这里只放个 0 ⇒ **不必新增 i18n 条目**。
-    let f_all = gtk::ToggleButton::with_label(&format!("{} 0", tr("全部")));
-    let f_run = gtk::ToggleButton::with_label(&format!("{} 0", tr("运行中")));
-    let f_stop = gtk::ToggleButton::with_label(&format!("{} 0", tr("已停止")));
-    f_all.set_active(true);
-    // 互斥：点谁谁上，另外两个关掉（**像单选**⇒ 再点已选中的那个不会全灭）。
-    //
-    // ⚠️ 关掉别人会**又触发别人的 toggled** ⇒ 用一把锁挡一下（否则递归）。
-    {
-        let lock = Rc::new(Cell::new(false));
-        let pairs = [
-            (f_all.clone(), f_run.clone(), f_stop.clone()),
-            (f_run.clone(), f_all.clone(), f_stop.clone()),
-            (f_stop.clone(), f_all.clone(), f_run.clone()),
-        ];
-        for (btn, o1, o2) in pairs {
-            let l = lock.clone();
-            btn.connect_toggled(move |b| {
-                if l.get() {
-                    return;
-                }
-                if b.is_active() {
-                    l.set(true);
-                    o1.set_active(false);
-                    o2.set_active(false);
-                    l.set(false);
-                } else {
-                    // 点已选中的那个 ⇒ GTK 会把它关掉 ⇒ 恢复选中（单选语义）。
-                    let any = [&o1, &o2].iter().any(|o| o.is_active());
-                    if !any {
-                        b.set_active(true);
-                    }
-                }
-            });
-        }
-    }
+    // ⚠️ **阶段 201：容器页的三个分类按钮撤了**（「全部 / 运行中 / 已停止」）
+    //   ⇒ 分类改由**左侧分组导航**承担（Davish 那种侧栏：分组既是筛选也是
+    //   导航）⇒ 页面里再留一排就成了**两套导航**。
+    //   ⇒ 互斥也交给 GTK 的**按钮组**（`set_group`）—— 每组各一个，
+    //   组间独立（可以各自记着上次选的筛选）。
 
     let last = gtk::Label::new(Some(tr("还没刷新")));
     last.add_css_class("dim-label");
@@ -3384,17 +3432,7 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     //   ⇒ 富余改由**后面的弹性空隙**吸收（见下面 `spacer`）。
     filter_group.set_hexpand(false);
     filter_group.append(&search);
-    // 筛选组收进**分段控件**（美化·二批 7）：三颗互斥 ToggleButton 本来就
-    //   是"分段"的语义 ⇒ 套上 `.pp-segmented`（圆角胶囊容器 + 段内 dim、
-    //   选中 accent_soft）⇒ 跟表设计器、顶层分段条一个样式，不再是三颗
-    //   散着的默认按钮。
-    let f_seg = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    f_seg.add_css_class("pp-segmented");
-    f_seg.set_valign(gtk::Align::Center);
-    f_seg.append(&f_all);
-    f_seg.append(&f_run);
-    f_seg.append(&f_stop);
-    filter_group.append(&f_seg);
+    // ⚠️ **阶段 201**：工具条里的筛选分段撤了（分类在左侧导航里）。
 
     let action_group = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     action_group.append(&auto_lbl);
@@ -3850,23 +3888,8 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     images_bar.set_margin_end(6);
     images_bar.set_margin_top(4);
     images_bar.append(&images_search);
-    // ⚠️ **阶段 198：分类按钮（带计数）** ——「全部 / 悬空」。
-    //   「悬空」（`<none>`）= **白占磁盘**的镜像 ⇒ 一键筛出来比在几十个镜像
-    //   里翻快得多。
-    let images_filter_labels = [
-        format!("{} 0", tr("全部")),
-        format!("{} 0", tr("悬空")),
-    ];
-    let images_filter_btns = crate::uikit::exclusive_toggles(
-        &images_filter_labels.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
-    );
-    let images_filter_seg = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    images_filter_seg.add_css_class("pp-segmented");
-    images_filter_seg.set_valign(gtk::Align::Center);
-    for b in &images_filter_btns {
-        images_filter_seg.append(b);
-    }
-    images_bar.append(&images_filter_seg);
+    // ⚠️ **阶段 201：镜像页的页内分类按钮撤了**（「全部 / 悬空」）⇒
+    //   分类改由**左侧导航**的「镜像」组承担。
     images_bar.append(&images_push_btn);
     images_bar.append(&images_export_btn);
     images_bar.append(&images_tag_btn);
@@ -3907,24 +3930,10 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     networks_bar.set_margin_end(6);
     networks_bar.set_margin_top(4);
     networks_bar.append(&networks_search);
-    // ⚠️ **阶段 198：分类按钮（带计数）** ——「全部 / 自定义 / 默认」。
-    //   docker 自带的 `bridge` / `host` / `none` **删不掉**（冒烟里就有这条）
-    //   ⇒ 分出来才看得清「哪些是我自己建的、哪些是能删的」。
-    let networks_filter_labels = [
-        format!("{} 0", tr("全部")),
-        format!("{} 0", tr("自定义")),
-        format!("{} 0", tr("默认")),
-    ];
-    let networks_filter_btns = crate::uikit::exclusive_toggles(
-        &networks_filter_labels.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
-    );
-    let networks_filter_seg = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    networks_filter_seg.add_css_class("pp-segmented");
-    networks_filter_seg.set_valign(gtk::Align::Center);
-    for b in &networks_filter_btns {
-        networks_filter_seg.append(b);
-    }
-    networks_bar.append(&networks_filter_seg);
+    // ⚠️ **阶段 201：网络页的页内分类按钮撤了**（「全部 / 自定义 / 默认」）
+    //   ⇒ 分类改由**左侧导航**的「网络」组承担。
+    //   （docker 自带的 `bridge` / `host` / `none` **删不掉** ⇒ 还是分出来
+    //   才看得清「哪些是我自己建的、哪些是能删的」。）
     networks_bar.append(&networks_remove_btn);
     networks_bar.append(&networks_hint);
 
@@ -3991,42 +4000,110 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     //   「分段按钮」而不是「四个复选框」。
     // 美化·二批 7：整条收进 `.pp-segmented` 胶囊 ⇒ 跟容器页筛选组、
     //   表设计器的分段一个样式；刷新图标按钮作为**尾段**留在胶囊里。
-    let seg_bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    seg_bar.add_css_class("pp-segmented");
-    // ⚠️ 胶囊**贴内容**（不 expand）⇒ 不然整幅白条里只有四个小段，
-    //    看着像一条空工具栏。
-    seg_bar.set_halign(gtk::Align::Start);
-    seg_bar.set_margin_start(6);
-    seg_bar.set_margin_end(6);
-    seg_bar.set_margin_top(4);
-    let mut seg_buttons: Vec<(gtk::ToggleButton, &'static str)> = Vec::new();
-    {
-        let mut group: Option<gtk::ToggleButton> = None;
-        for (label, key) in [
-            (tr("容器"), SEG_CONTAINERS),
-            (tr("镜像"), SEG_IMAGES),
-            (tr("卷"), SEG_VOLUMES),
-            (tr("网络"), SEG_NETWORKS),
-        ] {
-            let b = gtk::ToggleButton::new();
-            b.set_label(label);
-            b.add_css_class("flat");
-            match &group {
-                Some(g) => b.set_group(Some(g)),
-                None => group = Some(b.clone()),
-            }
-            b.set_active(key == SEG_CONTAINERS);
-            seg_bar.append(&b);
-            seg_buttons.push((b, key));
-        }
-    }
-    // ⚠️ **全局刷新按钮**：分段切换后，容器页工具条里的那个刷新按钮就
-    //   看不见了 ⇒ 每个分段都要能刷新（图标按钮**统一走 a11y::icon_button**）。
+    // ---- 阶段 201：**左侧分组导航**（对标 Davish 的侧栏）----
+    //
+    // ⚠️ **顶部那排分段页签撤了**（容器 / 镜像 / 卷 / 网络）⇒ 改由左栏承担
+    //   切换 ⇒ 页面上**只有一套导航**（Davish 就只有左栏一套）。
+    //
+    // ⚠️ **左栏既是「分组」也是「导航」**：点「所有镜像」直接跳到镜像列表
+    //   ⇒ 不用先切页再点筛选（Davish 的行为）。
+    //
+    // ⚠️ **每组各一个互斥按钮组**：组内单选（一个筛选），组间独立
+    //   （可以各自记着上次选的筛选）⇒ 用 GTK 原生的 `set_group`，
+    //   不自己写锁。
+    let nav_rail = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    nav_rail.add_css_class("pp-nav-rail");
+    nav_rail.set_vexpand(false);
+
+    // ⚠️ **图标按「语义」选，且**运行时探测**：图标名是**主题相关**的
+    //   （本机 `/usr/share/icons/Adwaita` 是空的 ⇒ 实际用 bloom / Papirus）
+    //   ⇒ 写死一个名字可能画成「缺图占位符」⇒ 用
+    //   `uikit::first_existing_icon` 挑一个**确实存在**的，挑不到就不画。
+    let icon_list = crate::uikit::first_existing_icon(&["view-list-symbolic"]);
+    let icon_play = crate::uikit::first_existing_icon(&[
+        "media-playback-start-symbolic",
+        "media-playlist-start-symbolic",
+    ]);
+    let icon_stop = crate::uikit::first_existing_icon(&["media-playback-stop-symbolic"]);
+    let icon_image = crate::uikit::first_existing_icon(&[
+        "image-x-generic-symbolic",
+        "view-grid-symbolic",
+    ]);
+    let icon_dangling = crate::uikit::first_existing_icon(&[
+        "dialog-warning-symbolic",
+        "media-playlist-repeat-symbolic",
+    ]);
+    let icon_disk = crate::uikit::first_existing_icon(&[
+        "drive-harddisk-symbolic",
+        "media-optical-symbolic",
+        "folder-symbolic",
+    ]);
+    let icon_net = crate::uikit::first_existing_icon(&[
+        "network-wired-symbolic",
+        "network-server-symbolic",
+    ]);
+    let icon_custom = crate::uikit::first_existing_icon(&[
+        "network-server-symbolic",
+        "folder-symbolic",
+    ]);
+    let icon_default = crate::uikit::first_existing_icon(&[
+        "emblem-default-symbolic",
+        "dialog-information-symbolic",
+    ]);
+
+    // ⚠️ **全局刷新按钮**（图标按钮**统一走 a11y::icon_button**）：
+    //   切段后容器页工具条里那颗刷新按钮看不见了 ⇒ 左栏顶部放一颗，
+    //   刷**当前段**。
     let seg_refresh = crate::a11y::icon_button("view-refresh-symbolic");
     seg_refresh.set_tooltip_text(Some(tr("刷新")));
     seg_refresh.add_css_class("flat");
-    seg_refresh.set_valign(gtk::Align::Center);
-    seg_bar.append(&seg_refresh);
+    seg_refresh.set_halign(gtk::Align::Start);
+    seg_refresh.set_margin_start(4);
+    seg_refresh.set_margin_bottom(4);
+    nav_rail.append(&seg_refresh);
+
+    // ---- 容器组（全部 / 运行中 / 已停止）----
+    let nav_sec_containers = crate::uikit::nav_section(tr("容器"));
+    nav_rail.append(&nav_sec_containers);
+    let nav_c_all = crate::uikit::nav_item(icon_list, tr("全部"), 0);
+    let nav_c_run = crate::uikit::nav_item(icon_play, tr("运行中"), 0);
+    let nav_c_stop = crate::uikit::nav_item(icon_stop, tr("已停止"), 0);
+    for it in [&nav_c_all, &nav_c_run, &nav_c_stop] {
+        nav_rail.append(&it.root);
+    }
+    nav_c_all.root.set_active(true);
+
+    // ---- 镜像组（全部 / 悬空）----
+    let nav_sec_images = crate::uikit::nav_section(tr("镜像"));
+    nav_rail.append(&nav_sec_images);
+    let nav_i_all = crate::uikit::nav_item(icon_image, tr("全部"), 0);
+    let nav_i_dangling = crate::uikit::nav_item(icon_dangling, tr("悬空"), 0);
+    for it in [&nav_i_all, &nav_i_dangling] {
+        nav_rail.append(&it.root);
+    }
+
+    // ---- 卷组（卷页没有分类 ⇒ 只有「全部」）----
+    let nav_sec_volumes = crate::uikit::nav_section(tr("卷"));
+    nav_rail.append(&nav_sec_volumes);
+    let nav_v_all = crate::uikit::nav_item(icon_disk, tr("全部"), 0);
+    nav_rail.append(&nav_v_all.root);
+
+    // ---- 网络组（全部 / 自定义 / 默认）----
+    let nav_sec_networks = crate::uikit::nav_section(tr("网络"));
+    nav_rail.append(&nav_sec_networks);
+    let nav_n_all = crate::uikit::nav_item(icon_net, tr("全部"), 0);
+    let nav_n_custom = crate::uikit::nav_item(icon_custom, tr("自定义"), 0);
+    let nav_n_default = crate::uikit::nav_item(icon_default, tr("默认"), 0);
+    for it in [&nav_n_all, &nav_n_custom, &nav_n_default] {
+        nav_rail.append(&it.root);
+    }
+
+    // ⚠️ **每组一个互斥按钮组**（组内单选、组间独立）。
+    nav_c_run.root.set_group(Some(&nav_c_all.root));
+    nav_c_stop.root.set_group(Some(&nav_c_all.root));
+    nav_i_dangling.root.set_group(Some(&nav_i_all.root));
+    nav_n_custom.root.set_group(Some(&nav_n_all.root));
+    nav_n_default.root.set_group(Some(&nav_n_all.root));
 
     // ---- loading 动画（用户 2026-11-16）----
     //
@@ -4435,10 +4512,42 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     let _ = seg_stack.add_named(&volumes_root, Some(SEG_VOLUMES));
     let _ = seg_stack.add_named(&networks_root, Some(SEG_NETWORKS));
 
+    // ⚠️ **阶段 201：页面根布局 = 左栏 + 右内容**（Davish 那个结构）。
+    //   左边是**分组导航**（窄栏），右边是**当前段的内容**。
+    let right = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    right.set_vexpand(true);
+    right.set_hexpand(true);
+    right.append(&seg_stack);
+    right.append(&status_bar);
+
+    // ⚠️ **为什么用 `Paned`、不是横向 `Box`**（2026-11-29 实测踩出来的）：
+    //
+    //   横向 Box 的宽度分配规则是「**先把孩子补到自然尺寸，剩下的给
+    //   「可扩展」的孩子**」⇒ 问题是**谁算「可扩展」**：
+    //   GTK 4.18 的 `gtk_widget_compute_expand()` **不是只看 `hexpand`
+    //   属性** —— 它会**顺着控件树往下问**：
+    //
+    //     导航项里的文字标签设了 `hexpand(true)`（为了让计数右对齐）
+    //       ⇒ 那一行 Box「可扩展」
+    //       ⇒ ToggleButton「可扩展」（它不是 Orientable ⇒ 问孩子）
+    //       ⇒ 装着它的**竖 Box（左栏）也「可扩展」**
+    //
+    //   ⇒ 左栏在 GTK 眼里是「可扩展的孩子」⇒ 横向 Box 把**剩余宽度的一半
+    //      分给它** ⇒ 实测左栏涨到 **427px**（自然宽只有 177px）⇒ 表格
+    //      被挤成一条缝。**光看截图会以为「设计本来就是这么挤」**。
+    //
+    //   ⇒ `Paned` 不看「可扩展」：**分割线左边固定 180px，右边吃剩下的**
+    //      ⇒ 宽度确定 ⇒ 而且用户还能**拖分割线**改宽（跟主窗口左栏一致）。
+    let body = gtk::Paned::new(gtk::Orientation::Horizontal);
+    body.set_start_child(Some(&nav_rail));
+    body.set_end_child(Some(&right));
+    body.set_position(NAV_RAIL_W);
+    // ⚠️ **窗口变宽 ⇒ 变的是右边**（左栏保持窄，跟主窗口左栏一个脾气）；
+    //   **窗口变窄 ⇒ 左栏可以缩**（缩到它的最小宽度为止，不至于把表格挤没）。
+    body.set_resize_start_child(false);
+    body.set_shrink_start_child(true);
     let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    page.append(&seg_bar);
-    page.append(&seg_stack);
-    page.append(&status_bar);
+    page.append(&body);
 
     // ---- 外层：给**编辑区**留一个落点（阶段 113 之后）----
     //
@@ -4489,7 +4598,20 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
         overview_cpu,
         overview_mem,
         overview_run,
-        filter_btns: [f_all.clone(), f_run.clone(), f_stop.clone()],
+        // ⚠️ **阶段 201**：分类按钮没了 ⇒ 左边是**导航项**（带计数的那一列）。
+        nav_container_items: [nav_c_all.clone(), nav_c_run.clone(), nav_c_stop.clone()],
+        nav_image_items: [nav_i_all.clone(), nav_i_dangling.clone()],
+        nav_volume_items: [nav_v_all.clone()],
+        nav_network_items: [nav_n_all.clone(), nav_n_custom.clone(), nav_n_default.clone()],
+        nav_syncing: Cell::new(false),
+        all_loaded: Cell::new(false),
+        nav_sections: RefCell::new(vec![
+            nav_sec_containers,
+            nav_sec_images,
+            nav_sec_volumes,
+            nav_sec_networks,
+        ]),
+        nav_rail: nav_rail.clone(),
         search: RefCell::new(String::new()),
         busy: Cell::new(false),
         spin,
@@ -4551,7 +4673,6 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
         log_stop: RefCell::new(None),
         log_running: Cell::new(false),
         seg: seg_stack.clone(),
-        seg_buttons: RefCell::new(seg_buttons.clone()),
         seg_current: Cell::new(SEG_CONTAINERS),
         images_store: images_store.clone(),
         images_view: images_view.clone(),
@@ -4590,8 +4711,6 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
         },
         images_filter: Cell::new(ImageFilter::All),
         networks_filter: Cell::new(NetFilter::All),
-        images_filter_btns: images_filter_btns.clone(),
-        networks_filter_btns: networks_filter_btns.clone(),
         volumes_store: volumes_store.clone(),
         volumes_view: volumes_view.clone(),
         networks_store: networks_store.clone(),
@@ -4816,26 +4935,28 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
         });
     }
 
-    // ---- 阶段 198：镜像页 / 网络页的**分类按钮**（带计数）----
+    // ---- 阶段 201：镜像页的**左侧导航项**（全部 / 悬空）----
     //
     // ⚠️ **只认「被点亮的那颗」**：GTK 的按钮组在切换时会把**别的**也
     //   `toggled` 一下（它们变成未选中）⇒ 不看 `is_active()` 就会把分类
     //   改成「未选中那颗」。
     {
+        let stw = Rc::downgrade(st);
         let u = Rc::downgrade(&ui);
-        for (btn, f) in images_filter_btns
-            .iter()
-            .cloned()
-            .zip([ImageFilter::All, ImageFilter::Dangling])
-        {
+        for (item, f) in [
+            (&nav_i_all, ImageFilter::All),
+            (&nav_i_dangling, ImageFilter::Dangling),
+        ] {
             let u = u.clone();
-            btn.connect_toggled(move |b| {
-                let Some(u) = u.upgrade() else { return };
-                if !b.is_active() {
+            let stw = stw.clone();
+            item.root.connect_toggled(move |b| {
+                let (Some(u), Some(st)) = (u.upgrade(), stw.upgrade()) else { return };
+                if !b.is_active() || u.nav_syncing.get() {
                     return;
                 }
                 u.images_filter.set(f);
                 refilter_images(&u);
+                nav_goto(&u, &st, SEG_IMAGES);
             });
         }
     }
@@ -4857,20 +4978,23 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     }
 
     {
+        let stw = Rc::downgrade(st);
         let u = Rc::downgrade(&ui);
-        for (btn, f) in networks_filter_btns
-            .iter()
-            .cloned()
-            .zip([NetFilter::All, NetFilter::Custom, NetFilter::Default])
-        {
+        for (item, f) in [
+            (&nav_n_all, NetFilter::All),
+            (&nav_n_custom, NetFilter::Custom),
+            (&nav_n_default, NetFilter::Default),
+        ] {
             let u = u.clone();
-            btn.connect_toggled(move |b| {
-                let Some(u) = u.upgrade() else { return };
-                if !b.is_active() {
+            let stw = stw.clone();
+            item.root.connect_toggled(move |b| {
+                let (Some(u), Some(st)) = (u.upgrade(), stw.upgrade()) else { return };
+                if !b.is_active() || u.nav_syncing.get() {
                     return;
                 }
                 u.networks_filter.set(f);
                 refilter_networks(&u);
+                nav_goto(&u, &st, SEG_NETWORKS);
             });
         }
     }
@@ -5657,21 +5781,42 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
             u.refilter();
         });
     }
-    // 三个过滤按钮
+    // ---- 阶段 201：容器页的**左侧导航项**（全部 / 运行中 / 已停止）----
+    //
+    // ⚠️ **两个动作合成一个回调**：点「运行中」⇒ 既按「运行中」筛选、
+    //   又切到容器页（Davish 的行为：点哪一项，右侧就是那一项的内容）。
     {
+        let stw = Rc::downgrade(st);
         let u = Rc::downgrade(&ui);
-        for (btn, f) in [
-            (f_all, Filter::All),
-            (f_run, Filter::Running),
-            (f_stop, Filter::Stopped),
+        for (item, f) in [
+            (&nav_c_all, Filter::All),
+            (&nav_c_run, Filter::Running),
+            (&nav_c_stop, Filter::Stopped),
         ] {
             let u = u.clone();
-            btn.connect_toggled(move |_| {
-                let Some(u) = u.upgrade() else { return };
+            let stw = stw.clone();
+            item.root.connect_toggled(move |b| {
+                let (Some(u), Some(st)) = (u.upgrade(), stw.upgrade()) else { return };
+                if !b.is_active() || u.nav_syncing.get() {
+                    return;
+                }
                 u.filter.set(f);
                 u.refilter();
+                nav_goto(&u, &st, SEG_CONTAINERS);
             });
         }
+    }
+    // ---- 卷组（卷页没有分类 ⇒ 只切段）----
+    {
+        let stw = Rc::downgrade(st);
+        let u = Rc::downgrade(&ui);
+        nav_v_all.root.connect_toggled(move |b| {
+            let (Some(u), Some(st)) = (u.upgrade(), stw.upgrade()) else { return };
+            if !b.is_active() || u.nav_syncing.get() {
+                return;
+            }
+            nav_goto(&u, &st, SEG_VOLUMES);
+        });
     }
     // 自动刷新开关
     {
@@ -5699,29 +5844,9 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     // ⚠️ **group 里切换会发两次 `toggled`**（旧的变 false、新的变 true）
     //   ⇒ 只在 `is_active()` 时才动手。
     {
-        for (btn, key) in seg_buttons.clone() {
-            // ⚠️ **每个按钮各自一份弱引用**：弱引用不是 Copy ⇒ 在循环里
-            //   clone 一份（循环外的那份 move 进第一个闭包就废了）。
-            let stw = Rc::downgrade(st);
-            let u = Rc::downgrade(&ui);
-            // ⚠️ **闭包捕获一份克隆**：按钮本身还要留着去 `connect_toggled`
-            //   ⇒ 直接 move 进闭包就把它借走了（编译不过）。
-            let btn_c = btn.clone();
-            btn.connect_toggled(move |_| {
-                let (Some(u), Some(st)) = (u.upgrade(), stw.upgrade()) else {
-                    return;
-                };
-                if !btn_c.is_active() {
-                    return;
-                }
-                u.seg_current.set(key);
-                u.seg.set_visible_child_name(key);
-                // ⚠️ **底部那行跟着换**（UI 审查 D7）：否则切到「镜像」页
-                //   底栏还挂着「正在读取远程容器…」（上一段污染下一段）。
-                u.sync_status_line();
-                refresh_segment(&st, &u);
-            });
-        }
+        // ⚠️ **阶段 201：顶部页签撤了 ⇒ 分段切换由左侧导航承担**
+        //   （各导航项的回调见上面）⇒ 这里只留**刷新按钮**。
+        //
         // ⚠️ **刷新按钮**：刷**当前分段**（不是永远刷容器）。
         let stw = Rc::downgrade(st);
         let u = Rc::downgrade(&ui);
@@ -7549,6 +7674,16 @@ fn refresh(st: &Rc<PanelState>, ui: &Rc<DockerUi>) {
     }
     ui.busy_pending.set(false);
     ui.busy.set(true);
+    // ⚠️ **阶段 201：第一次打开时把四段都取一次** ⇒ 左侧导航四组的计数
+    //   才不是一片 0（Davish 的侧栏计数是**实时**的）。
+    //   ⚠️ **各段各有各的 busy**（`images_busy` / `volumes_busy` /
+    //   `networks_busy`）⇒ 并发发起**不会互相挡**。
+    if !ui.all_loaded.get() {
+        ui.all_loaded.set(true);
+        refresh_images(st, ui);
+        refresh_volumes(st, ui);
+        refresh_networks(st, ui);
+    }
     // ⚠️ **loading 动画**（用户 2026-11-16）：开始取了 ⇒ 转起来。
     ui.set_loading(true);
     ui.set_segment_status(SEG_CONTAINERS, tr("正在读取远程容器…"));
@@ -7729,16 +7864,83 @@ pub fn overview_for_test(st: &Rc<PanelState>) -> Option<(String, String, String)
     ))
 }
 
-/// 测试钩子：**筛选按钮**上的文字（带计数 ⇒ 「全部 6」这种）。
+/// 测试钩子：**容器组导航项**的文字（带计数 ⇒ 「全部 6」这种）。
+///
+/// ⚠️ **阶段 201**：原来读的是页面里的三个筛选按钮 ⇒ 现在读**左侧导航**
+///   的对应项 ⇒ 拼法不变（「项文字 计数」）⇒ 冒烟的期望值不用改。
 pub fn filter_labels_for_test(st: &Rc<PanelState>) -> Vec<String> {
     let slot = st.docker_ui.borrow();
     let Some(ui) = slot.as_ref() else {
         return Vec::new();
     };
-    ui.filter_btns
+    nav_items_text(&ui.nav_container_items)
+}
+
+/// 导航项的一行文字（`"{项文字} {计数}"`）。
+fn nav_items_text(items: &[crate::uikit::NavItem]) -> Vec<String> {
+    items
         .iter()
-        .map(|b| b.label().unwrap_or_default().to_string())
+        .map(|it| format!("{} {}", it.label, it.count.text()))
         .collect()
+}
+
+/// 测试钩子：**左侧导航的四个分组**（阶段 201，对标 Davish 的侧栏）。
+///
+/// ⚠️ 返回 `[(分组标题, [项文字…]), …]` ⇒ 冒烟能验「有哪几个分组、
+///   每组里有哪几项、每项带不带计数」。
+pub fn nav_groups_for_test(st: &Rc<PanelState>) -> Vec<(String, Vec<String>)> {
+    let slot = st.docker_ui.borrow();
+    let Some(ui) = slot.as_ref() else {
+        return Vec::new();
+    };
+    let secs = ui.nav_sections.borrow();
+    let get = |i: usize| -> String {
+        secs.get(i)
+            .map(|l| l.text().to_string())
+            .unwrap_or_default()
+    };
+    vec![
+        (get(0), nav_items_text(&ui.nav_container_items)),
+        (get(1), nav_items_text(&ui.nav_image_items)),
+        (get(2), nav_items_text(&ui.nav_volume_items)),
+        (get(3), nav_items_text(&ui.nav_network_items)),
+    ]
+}
+
+/// 测试钩子：**左侧导航当前选中的是哪一项**（阶段 201）。
+///
+/// ⚠️ 返回 `(分组标题, 项文字)` ⇒ 冒烟能验「点左栏的高亮跟着走」。
+pub fn nav_active_for_test(st: &Rc<PanelState>) -> Option<(String, String)> {
+    let slot = st.docker_ui.borrow();
+    let ui = slot.as_ref()?;
+    let secs = ui.nav_sections.borrow();
+    let groups: [(&[crate::uikit::NavItem], usize); 4] = [
+        (&ui.nav_container_items, 0),
+        (&ui.nav_image_items, 1),
+        (&ui.nav_volume_items, 2),
+        (&ui.nav_network_items, 3),
+    ];
+    for (items, si) in groups {
+        for it in items {
+            if it.root.is_active() {
+                let title = secs.get(si).map(|l| l.text().to_string()).unwrap_or_default();
+                return Some((title, it.label.clone()));
+            }
+        }
+    }
+    None
+}
+
+/// 测试钩子：**左侧导航栏的实际宽度**（像素）。
+///
+/// ⚠️ **为什么要有这个判据**：横向 Box 里如果**谁都不 expand**，GTK 会把
+///   剩余宽度分给左栏 ⇒ 左栏被撑到 435px（阶段 201 实测）⇒ 表格只剩
+///   一条缝 ⇒ 肉眼看截图会以为「本来就该这么挤」⇒ 靠**读像素**才看得见。
+///   ⇒ 冒烟钉一个上限（220px）⇒ 布局再被改坏就会红。
+pub fn nav_rail_width_for_test(st: &Rc<PanelState>) -> i32 {
+    let slot = st.docker_ui.borrow();
+    let Some(ui) = slot.as_ref() else { return 0 };
+    ui.nav_rail.width()
 }
 
 /// 测试钩子：**镜像页概览卡**上的三个大数字（镜像数 / 占用空间 / 悬空）。
@@ -7772,28 +7974,85 @@ pub fn networks_cards_for_test(st: &Rc<PanelState>) -> Option<(String, String)> 
     ))
 }
 
-/// 测试钩子：**镜像页分类按钮**上的文字（带计数 ⇒ 「全部 6」这种）。
+/// 测试钩子：**镜像组导航项**的文字（带计数 ⇒ 「全部 6」这种）。
 pub fn images_filter_labels_for_test(st: &Rc<PanelState>) -> Vec<String> {
     let slot = st.docker_ui.borrow();
     let Some(ui) = slot.as_ref() else {
         return Vec::new();
     };
-    ui.images_filter_btns
-        .iter()
-        .map(|b| b.label().unwrap_or_default().to_string())
-        .collect()
+    nav_items_text(&ui.nav_image_items)
 }
 
-/// 测试钩子：**网络页分类按钮**上的文字（带计数 ⇒ 「全部 6」这种）。
+/// 测试钩子：**网络组导航项**的文字（带计数 ⇒ 「全部 6」这种）。
 pub fn networks_filter_labels_for_test(st: &Rc<PanelState>) -> Vec<String> {
     let slot = st.docker_ui.borrow();
     let Some(ui) = slot.as_ref() else {
         return Vec::new();
     };
-    ui.networks_filter_btns
-        .iter()
-        .map(|b| b.label().unwrap_or_default().to_string())
-        .collect()
+    nav_items_text(&ui.nav_network_items)
+}
+
+/// 测试钩子：**点一下**容器组导航的第 n 项（返回点完之后的行数）。
+///
+/// ⚠️ **阶段 201**：点导航项 = 既切段又筛选（Davish 的行为）⇒ 这个钩子
+///   顺带把「切段」也验了。
+pub fn container_filter_click_for_test(st: &Rc<PanelState>, idx: usize) -> usize {
+    {
+        let slot = st.docker_ui.borrow();
+        let Some(ui) = slot.as_ref() else { return 0 };
+        let Some(item) = ui.nav_container_items.get(idx) else {
+            return 0;
+        };
+        // ⚠️ `toggled` 是**同步**发的 ⇒ 处理器当场就把表重建好了。
+        item.root.set_active(true);
+    }
+    model_rows_for_test(st).len()
+}
+
+/// 测试钩子：容器组当前的**筛选**（阶段 201）。
+///
+/// ⚠️ **为什么不查「行数」**：真实容器数据是**异步**回来的 ⇒ 会覆盖冒烟
+///   灌进去的测试数据 ⇒ 拿行数当判据**会时红时绿**（实测：点完「运行中」
+///   剩 4 行 / 点回「全部」剩 5 行 —— 那是**真实数据**，不是筛选失效）。
+///   ⇒ 查**筛选状态**这种不依赖数据的判据。
+pub fn container_filter_for_test(st: &Rc<PanelState>) -> String {
+    let slot = st.docker_ui.borrow();
+    let Some(ui) = slot.as_ref() else {
+        return String::new();
+    };
+    match ui.filter.get() {
+        Filter::All => tr("全部").to_string(),
+        Filter::Running => tr("运行中").to_string(),
+        Filter::Stopped => tr("已停止").to_string(),
+    }
+}
+
+/// 测试钩子：容器工作台里**还剩几颗「分段页签」按钮**（阶段 201）。
+///
+/// ⚠️ **阶段 201 撤掉了顶部那排页签**（容器 / 镜像 / 卷 / 网络）⇒ 这个数
+///   必须是 0 ⇒ 页面上**只有左栏一套导航**（两套并存 ⇒ 看着乱）。
+///
+/// ⚠️ **左栏的导航项不算**：它们是自绘内容的 ToggleButton ⇒
+///   `label()` 返回 `None` ⇒ 匹配不上下面那几个词。
+pub fn seg_tab_buttons_for_test(st: &Rc<PanelState>) -> usize {
+    let slot = st.docker_ui.borrow();
+    let Some(ui) = slot.as_ref() else { return 0 };
+    let mut n = 0;
+    let mut stack = vec![ui.page.clone()];
+    while let Some(w) = stack.pop() {
+        if let Some(b) = w.downcast_ref::<gtk::ToggleButton>() {
+            let lbl = b.label().unwrap_or_default().to_string();
+            if matches!(lbl.as_str(), "容器" | "镜像" | "卷" | "网络") {
+                n += 1;
+            }
+        }
+        let mut c = w.first_child();
+        while let Some(ch) = c {
+            stack.push(ch.clone());
+            c = ch.next_sibling();
+        }
+    }
+    n
 }
 
 /// 测试钩子：**点一下**镜像页的第 n 颗分类按钮（返回点完之后的行数）。
@@ -7803,9 +8062,10 @@ pub fn images_filter_click_for_test(st: &Rc<PanelState>, idx: usize) -> usize {
     {
         let slot = st.docker_ui.borrow();
         let Some(ui) = slot.as_ref() else { return 0 };
-        let Some(btn) = ui.images_filter_btns.get(idx).cloned() else {
+        let Some(item) = ui.nav_image_items.get(idx) else {
             return 0;
         };
+        let btn = item.root.clone();
         // ⚠️ `toggled` 是**同步**发的 ⇒ 处理器当场就把表重建好了。
         btn.set_active(true);
     }
@@ -7817,9 +8077,10 @@ pub fn networks_filter_click_for_test(st: &Rc<PanelState>, idx: usize) -> usize 
     {
         let slot = st.docker_ui.borrow();
         let Some(ui) = slot.as_ref() else { return 0 };
-        let Some(btn) = ui.networks_filter_btns.get(idx).cloned() else {
+        let Some(item) = ui.nav_network_items.get(idx) else {
             return 0;
         };
+        let btn = item.root.clone();
         btn.set_active(true);
     }
     networks_rows_for_test(st).len()
@@ -10408,6 +10669,27 @@ fn flat_page_with_bar(
     (root, empty)
 }
 
+/// **左侧导航：切到某一段**（阶段 201，对标 Davish 的侧栏）。
+///
+/// ⚠️ **点左栏的哪一项，右侧就显示那一项的内容** ⇒ 「切段」与「筛选」
+///   是同一个动作（Davish 的行为）。
+///
+/// ⚠️ **只有真的换了段才取数**：在同一段里换筛选（全部 ⇄ 运行中）⇒
+///   数据已经在手里 ⇒ 重新过滤就行 ⇒ 不必再跑一条远程命令。
+fn nav_goto(u: &Rc<DockerUi>, st: &Rc<PanelState>, seg: &'static str) {
+    let changed = u.seg_current.get() != seg;
+    u.seg_current.set(seg);
+    u.seg.set_visible_child_name(seg);
+    // ⚠️ **左栏的选中态跟着换**（别的组整组关掉 ⇒ 「当前在哪个组」一眼可见）。
+    u.sync_nav_active();
+    // ⚠️ **底部那行跟着换**（UI 审查 D7）：否则切到「镜像」页底栏还挂着
+    //   「正在读取远程容器…」（上一段污染下一段）。
+    u.sync_status_line();
+    if changed {
+        refresh_segment(st, u);
+    }
+}
+
 /// 刷新**当前分段**（阶段 115）。
 ///
 /// ⚠️ **自动刷新也走这里** ⇒ 在镜像页就别去刷容器（少一条远端命令）。
@@ -12308,10 +12590,8 @@ pub fn seg_show_for_test(st: &Rc<PanelState>, seg: &'static str) {
     let Some(ui) = slot.as_ref() else { return };
     ui.seg_current.set(seg);
     ui.seg.set_visible_child_name(seg);
-    // ⚠️ **同时把按钮状态对上**（不然界面上高亮的还是「容器」）。
-    for (btn, key) in ui.seg_buttons.borrow().iter() {
-        btn.set_active(*key == seg);
-    }
+    // ⚠️ **同时把左侧导航的选中态对上**（不然界面上高亮的还是「容器」）。
+    ui.sync_nav_active();
     refresh_segment(st, ui);
 }
 

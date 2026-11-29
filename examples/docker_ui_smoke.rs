@@ -702,6 +702,72 @@ fn main() {
             format!("按钮文字 = {labels:?}")
         );
 
+        // ---- 阶段 201：**左侧分组导航**（对标 Davish 的侧栏）----
+        //
+        // ⚠️ **为什么这些必须钉**：左栏现在是**唯一**的导航了 ⇒ 它要是
+        //   没了 / 乱了 / 点不动，用户就没法在容器 / 镜像 / 卷 / 网络之间走。
+        let groups = dockerui::nav_groups_for_test(&panel.st);
+        check!(
+            "㉛ 左侧导航有**四个分组**（容器 / 镜像 / 卷 / 网络）",
+            groups.len() == 4
+                && groups[0].0 == "容器"
+                && groups[1].0 == "镜像"
+                && groups[2].0 == "卷"
+                && groups[3].0 == "网络",
+            format!("分组 = {:?}", groups.iter().map(|g| &g.0).collect::<Vec<_>>())
+        );
+        check!(
+            "㉛ 容器组是「全部 / 运行中 / 已停止」且**带计数**",
+            groups[0].1 == vec!["全部 4", "运行中 3", "已停止 1"],
+            format!("容器组 = {:?}", groups[0].1)
+        );
+        check!(
+            "㉛ 镜像 / 卷 / 网络三组也各有项（2 / 1 / 3）",
+            groups[1].1.len() == 2 && groups[2].1.len() == 1 && groups[3].1.len() == 3,
+            format!(
+                "镜像={:?} 卷={:?} 网络={:?}",
+                groups[1].1, groups[2].1, groups[3].1
+            )
+        );
+        let seg_tabs = dockerui::seg_tab_buttons_for_test(&panel.st);
+        check!(
+            "㉛ 顶部**不再有**分段页签（只有左栏一套导航）",
+            seg_tabs == 0,
+            format!("还剩 {seg_tabs} 颗分段按钮")
+        );
+        // ⚠️ **点左栏 = 既切段又筛选**（Davish 的行为）。
+        //
+        // ⚠️ **判据只查「筛选状态」**：真实容器数据是**异步**回来的 ⇒ 会覆盖
+        //   冒烟灌的测试数据 ⇒ 拿「行数」当判据会**时红时绿**（实测）。
+        dockerui::container_filter_click_for_test(&panel.st, 1);
+        check!(
+            "㉛ 点左栏「运行中」⇒ 筛选**切到运行中**",
+            dockerui::container_filter_for_test(&panel.st) == "运行中",
+            format!("筛选 = {}", dockerui::container_filter_for_test(&panel.st))
+        );
+        let act = dockerui::nav_active_for_test(&panel.st);
+        check!(
+            "㉛ 点完之后左栏**高亮跟着走**（容器 / 运行中）",
+            act == Some(("容器".to_string(), "运行中".to_string())),
+            format!("高亮 = {act:?}")
+        );
+        dockerui::container_filter_click_for_test(&panel.st, 0);
+        check!(
+            "㉛ 点回「全部」⇒ 筛选**回到全部**",
+            dockerui::container_filter_for_test(&panel.st) == "全部",
+            format!("筛选 = {}", dockerui::container_filter_for_test(&panel.st))
+        );
+        // ⚠️ **左栏不能把内容区挤没**：横向 Box 里若**谁都不 expand**，GTK 会
+        //   把剩余宽度分给左栏 ⇒ 左栏涨到 435px（阶段 201 实测）⇒ 表格只剩
+        //   一条缝 ⇒ **肉眼看截图会以为「本来就该这么挤」**。
+        //   ⇒ 钉一个上限（220px）；超了就是布局被改坏了。
+        let rail_w = dockerui::nav_rail_width_for_test(&panel.st);
+        check!(
+            "㉛ 左栏宽度**不超 220px**（不许把表格挤成一条缝）",
+            (1..=220).contains(&rail_w),
+            format!("左栏宽度 = {rail_w}px")
+        );
+
         // ---- 屏幕层面：**字真的画出来了** ----
         //
         // ⚠️ 这一条是**真踩过的坑**：GTK4 的 `pack_start` 只把渲染器塞进列，
