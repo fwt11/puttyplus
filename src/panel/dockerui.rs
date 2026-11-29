@@ -2215,6 +2215,12 @@ struct LogUi {
     save: gtk::Button,
     /// 状态行（「正在接收…」「已结束」「出错原因」）。
     status: gtk::Label,
+    /// **时间戳的样式标签**（阶段 203：染成淡色）。
+    ///
+    /// ⚠️ **为什么用 tag 不用 CSS**：GTK4 的 `GtkTextTag` **只认字面颜色**
+    ///   （`foreground` 属性收字符串），没有 CSS class ⇒ 切主题时得**重设**
+    ///   （见 `refresh_theme_colors`）。
+    ts_tag: gtk::TextTag,
 }
 
 /// 表格里的一个**顶层行**（重建时用的中间形状）。
@@ -2233,6 +2239,46 @@ enum Node {
     },
     /// 一个独立容器（顶层行）。
     Solo(ContainerInfo),
+}
+
+/// 一行日志**开头那个时间戳**有多长（字节数；没有 ⇒ `None`）。
+///
+/// ⚠️ **为什么要有这个函数**（阶段 203）：`docker logs --timestamps` 给的每行
+///   开头都是 **RFC3339Nano**（`2026-11-29T13:20:00.123456789Z`，也可能带
+///   `+08:00` 偏移）⇒ 界面把**这一段染成淡色** ⇒ 正文一眼就能看出来。
+///   ⇒ **纯函数**（不碰 GTK）⇒ 可以进**单测**。
+///
+/// ⚠️ **判据是「形状」不是「解析」**：只认
+///   `YYYY-MM-DDTHH:MM:SS` ＋ 后面可选的**小数秒 / `Z` / 偏移**
+///   ⇒ 别的一律**不认**（免得把普通的行首数字当成时间戳染了）。
+pub fn log_timestamp_prefix_len(line: &str) -> Option<usize> {
+let end = line.find(char::is_whitespace)?;
+let tok = &line[..end];
+let b = tok.as_bytes();
+// `YYYY-MM-DDTHH:MM:SS` 至少 19 个字节。
+if b.len() < 19 {
+    return None;
+}
+// 数字位：年(0..3) 月(5..6) 日(8..9) 时(11..12) 分(14..15) 秒(17..18)
+const DIGITS: [usize; 14] = [0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18];
+if !DIGITS.iter().all(|&i| b[i].is_ascii_digit()) {
+    return None;
+}
+if b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[13] != b':' || b[16] != b':' {
+    return None;
+}
+// 后面只允许：小数秒（`.123`）/ `Z` / `z` / 偏移（`+08:00` / `-07:00`）。
+let rest = &tok[19..];
+let ok = rest.is_empty()
+    || rest.starts_with('.')
+    || rest.starts_with('Z')
+    || rest.starts_with('z')
+    || rest.starts_with('+')
+    || rest.starts_with('-');
+if !ok {
+    return None;
+}
+Some(end)
 }
 
 impl DockerUi {
@@ -3159,13 +3205,24 @@ impl DockerUi {
         line.to_ascii_lowercase().contains(&q)
     }
 
-    /// **追加**一行到显示（**增量** ⇒ 不整表重画）。
+
+/// **追加**一行到显示（**增量** ⇒ 不整表重画）。
     ///
     // ⚠️ 项目踩过「整表重画把主线程拖死」的坑（AGENTS.md）⇒ 日志流
     //    是最容易被灌爆的地方 ⇒ 只追加新来的那一行。
     fn log_append(&self, line: &str) {
         let mut end = self.log.buffer.end_iter();
+        // ⚠️ **记住插入前的偏移**：插完之后 `TextIter` 会失效 ⇒ 要**重新取**
+        //   （别复用插之前那个 iter）。
+        let start_off = end.offset();
         self.log.buffer.insert(&mut end, &format!("{line}\n"));
+        // ⚠️ **阶段 203：时间戳染成淡色**（Davish 那个观感：时间一眼能扫到，
+        //   正文才是主角）。
+        if let Some(n) = log_timestamp_prefix_len(line) {
+            let s = self.log.buffer.iter_at_offset(start_off);
+            let e = self.log.buffer.iter_at_offset(start_off + n as i32);
+            self.log.buffer.apply_tag(&self.log.ts_tag, &s, &e);
+        }
     }
 
     /// **按当前搜索词重建**显示（从已收到的全部行里挑出该显示的）。
@@ -4286,6 +4343,12 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     //   观感）⇒ 圆角由这一类给（见 theme.rs 的 `.pp-log-block`）。
     log_view.add_css_class("pp-log-block");
     let log_buffer = log_view.buffer().clone();
+    // ⚠️ **阶段 203：时间戳的样式标签**（染成淡色 ⇒ 时间一眼能扫到）。
+    //   ⚠️ **GTK4 的 `GtkTextTag` 只认字面颜色**（没有 CSS class）⇒ 用主题的
+    //   **次要文字色**（`dim`）⇒ 切主题时要重设（`refresh_theme_colors`）。
+    let log_ts_tag = gtk::TextTag::new(Some("pp-log-ts"));
+    log_ts_tag.set_foreground(Some(&crate::theme::dim_hex()));
+    log_buffer.tag_table().add(&log_ts_tag);
 
     let log_search = gtk::SearchEntry::new();
     log_search.set_placeholder_text(Some(tr("搜索日志")));
@@ -4847,6 +4910,7 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
         log: LogUi {
             root: log_root,
             title: log_head_title.clone(),
+            ts_tag: log_ts_tag.clone(),
             view: log_view,
             buffer: log_buffer,
             scroll: log_scroll,
@@ -8477,6 +8541,41 @@ pub fn detail_stack_mapped_for_test(st: &Rc<PanelState>) -> bool {
     slot.as_ref().map(|u| u.detail_box.is_mapped()).unwrap_or(false)
 }
 
+/// 测试钩子：**清空**日志区（阶段 203 的断言要「从空缓冲开始量」）。
+pub fn log_clear_for_test(st: &Rc<PanelState>) {
+    let slot = st.docker_ui.borrow();
+    let Some(ui) = slot.as_ref() else { return };
+    ui.log_clear();
+}
+
+/// 测试钩子：日志缓冲**开头**有多少个字符是带「时间戳标签」的。
+///
+/// ⚠️ **怎么量**：从缓冲开头往后走，数**连续带 `pp-log-ts` 标签**的字符数
+///   ⇒ 时间戳染对了就是**时间戳的长度**（例如 30）⇒ 没染就是 **0**。
+pub fn log_ts_tagged_len_for_test(st: &Rc<PanelState>) -> usize {
+    let slot = st.docker_ui.borrow();
+    let Some(ui) = slot.as_ref() else { return 0 };
+    let mut it = ui.log.buffer.start_iter();
+    let mut n = 0usize;
+    while it.has_tag(&ui.log.ts_tag) {
+        n += 1;
+        if !it.forward_char() {
+            break;
+        }
+    }
+    n
+}
+
+/// **主题切换后重画日志时间戳的颜色**（阶段 203）。
+///
+/// ⚠️ **为什么**：GTK4 的 `GtkTextTag` **只认字面颜色**（没有 CSS class）
+///   ⇒ 切主题时那个「淡色」不会自己跟着变 ⇒ 得**重设一遍**。
+pub fn refresh_theme_colors(st: &Rc<PanelState>) {
+    let slot = st.docker_ui.borrow();
+    let Some(ui) = slot.as_ref() else { return };
+    ui.log.ts_tag.set_foreground(Some(&crate::theme::dim_hex()));
+}
+
 /// 测试钩子：日志正文**在屏幕上吗**（阶段 165）。
 pub fn log_view_mapped_for_test(st: &Rc<PanelState>) -> bool {
     let slot = st.docker_ui.borrow();
@@ -10621,6 +10720,42 @@ mod tests {
         let e = classify_files_error(raw);
         assert_eq!(e.kind, FilesErrKind::MissingCommand);
         assert_eq!(e.raw.as_str(), raw);
+    }
+
+    /* ---------------- 阶段 203：日志时间戳 ---------------- */
+
+    /// ⚠️ **RFC3339Nano 的形状**要认得出来（`docker logs --timestamps` 给的）。
+    #[test]
+    fn 时间戳前缀认得出来() {
+        // docker 给的典型形态（纳秒精度 ＋ Z）。
+        let l = "2026-11-29T13:20:00.123456789Z hello world";
+        assert_eq!(log_timestamp_prefix_len(l), Some(30));
+        // 没有小数秒。
+        assert_eq!(
+            log_timestamp_prefix_len("2026-11-29T13:20:00Z hi"),
+            Some(20)
+        );
+        // 带偏移（+08:00）⇒ 19（秒）＋ 3（`.12`）＋ 6（`+08:00`）＝ 28。
+        assert_eq!(
+            log_timestamp_prefix_len("2026-11-29T13:20:00.12+08:00 hi"),
+            Some(28)
+        );
+        // 只有时间戳、没有正文。
+        assert_eq!(log_timestamp_prefix_len("2026-11-29T13:20:00Z"), None);
+    }
+
+    /// ⚠️ **不像时间戳的一律不认**（免得把普通行首染了）。
+    #[test]
+    fn 不像时间戳的不认() {
+        assert_eq!(log_timestamp_prefix_len("hello world"), None);
+        assert_eq!(log_timestamp_prefix_len("2026/11/29 13:20 message"), None);
+        assert_eq!(log_timestamp_prefix_len("12345 something"), None);
+        // 少一位（18 字节）⇒ 不认。
+        assert_eq!(log_timestamp_prefix_len("2026-11-29T13:20:0 x"), None);
+        // 后面跟了个怪东西 ⇒ 不认。
+        assert_eq!(log_timestamp_prefix_len("2026-11-29T13:20:00!x hi"), None);
+        // 空行。
+        assert_eq!(log_timestamp_prefix_len(""), None);
     }
 
     /// 空目录是**成功**，不是错误（审核 P1-4：「空目录仍视为成功」）。

@@ -616,7 +616,7 @@ pub const LOG_TAIL: usize = 200;
 /// ⚠️ **容器名必须 `sh_quote`**（名字来自远端 ⇒ 远端可控 ⇒ 防注入）。
 pub fn logs_cmd(name: &str, tail: usize) -> String {
     watchdog_cmd(&format!(
-        "docker logs -f --tail {tail} {n} 2>&1",
+        "docker logs -f --timestamps --tail {tail} {n} 2>&1",
         n = crate::backend::checksum::sh_quote(name),
     ))
 }
@@ -664,8 +664,11 @@ pub const LOG_DUMP_TAIL: usize = 10000;
 /// ⚠️ **这里不能套看门狗**：不带 `-f` 的 `docker logs` **自己会退出**
 ///   ⇒ 用看门狗反而会**在它输出之前**就把它杀掉（就是上面那个坑）。
 pub fn logs_dump_cmd(name: &str, tail: usize) -> String {
+    // ⚠️ **阶段 203：也带 `--timestamps`** ⇒ 存下来的文件**跟界面上看到的一致**
+    //   （界面上那一行是**带时间戳**的 ⇒ 下载的也得带 ⇒ 否则「复制全部」和
+    //   「下载…」给用户的不是同一份东西）。
     format!(
-        "docker logs --tail {tail} {n} 2>&1",
+        "docker logs --timestamps --tail {tail} {n} 2>&1",
         n = crate::backend::checksum::sh_quote(name),
     )
 }

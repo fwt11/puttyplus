@@ -1706,6 +1706,43 @@ fn main() {
             dockerui::log_at_bottom_for_test(&panel.st),
             "没滚到底"
         );
+
+        // ---- 阶段 203：**日志时间戳染色**（Davish 那个观感）----
+        //
+        // ⚠️ **为什么**：一行日志里既有时间戳又有正文 ⇒ 两个都黑 ⇒ 眼睛
+        //   不知道从哪儿开始读 ⇒ 把**时间戳染淡** ⇒ 正文才是主角。
+        //   ⚠️ **前提**：`docker logs` 得带 `--timestamps`（阶段 203 加的）⇒
+        //   每行开头都有 RFC3339Nano 时间戳。
+        {
+            // ⚠️ **从空缓冲开始量**（前面的行没有时间戳 ⇒ 会干扰）。
+            dockerui::log_clear_for_test(&panel.st);
+            pump(100);
+            dockerui::log_push_for_test(
+                &panel.st,
+                "web",
+                "2026-11-29T13:20:00.123456789Z hello world
+",
+            );
+            pump(200);
+            let tagged = dockerui::log_ts_tagged_len_for_test(&panel.st);
+            check!(
+                "㉞ 日志的**时间戳染成淡色**（开头 30 个字符带标签）",
+                tagged == 30,
+                format!("带标签的字符数是 {tagged}（应当是 30）")
+            );
+            // ⚠️ **反向**：没有时间戳的行**不许**被染。
+            dockerui::log_clear_for_test(&panel.st);
+            pump(100);
+            dockerui::log_push_for_test(&panel.st, "web", "普通的一行日志
+");
+            pump(200);
+            let tagged2 = dockerui::log_ts_tagged_len_for_test(&panel.st);
+            check!(
+                "㉞ 没有时间戳的行**不染色**",
+                tagged2 == 0,
+                format!("带标签的字符数是 {tagged2}（应当是 0）")
+            );
+        }
     }
 
     // ⚠️ **F / G 两组都要用**（真连真容器的那个面板）⇒ 提到外层。
