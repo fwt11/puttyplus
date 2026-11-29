@@ -118,7 +118,7 @@ const COL_RAW_STATE: usize = 6;
 ///
 /// 历史包袱：UI 审查 D8 时代状态列靠 Pango markup 画「绿点 + 文字」，
 /// 文字（`COL_STATE`）与 markup（`COL_STATE_MK`）分成两列。美化·地基 2/5
-/// 之后状态列改用**药丸渲染器**（颜色由 `pill_state_of` 现取，跟主题走）
+/// 之后状态列改用**药丸渲染器**（颜色由 `status_of` 现取，跟主题走）
 /// ⇒ 这一列**没人读了**，但 TreeStore 的列结构是按位置取值的
 /// ⇒ 摘掉这一列要挪 N_COLS 后面所有列号，没那份必要 ⇒ 先留着，
 /// 注释说明它已退役。
@@ -1281,6 +1281,8 @@ pub struct DockerUi {
     /// ⚠️ **阶段 196**：从 `CellRendererText` 换成了自绘的
     ///   [`crate::panel::avatarcell::AvatarCellRenderer`]（彩色标识 + 双行）。
     name_renderer: Option<crate::panel::avatarcell::AvatarCellRenderer>,
+    /// **状态列的渲染器**（阶段 205）—— 冒烟要读「它真的画了什么颜色」。
+    status_renderer: Option<crate::panel::statuscell::StatusCellRenderer>,
     /// **详情区**（阶段 110：选中容器才显示）。
     detail: DetailUi,
     /// **上一次点「操作」列里的图标**是什么时刻（微秒，单调钟）。
@@ -1720,9 +1722,17 @@ struct DetailUi {
     root: gtk::Box,
     /// 标题（「详情：web」；**状态单独用药丸**，见下）。
     title: gtk::Label,
-    /// 状态药丸（美化·地基 2/5）：胶囊底 + 状态档位色，
-    /// 替代标题里的「（运行中）」——形状比括号里的字好扫。
-    pill: gtk::Label,
+    /// 状态**文字**（阶段 205）：**彩色字、不要底色**（Davish 那个观感）。
+    ///
+    /// ⚠️ **为什么不是药丸**：Davish 的详情页写的是「**运行中**: 已运行 …」
+    ///   ⇒ 「运行中」是绿字、底下什么都没有 ⇒ 一行里只有状态本身带颜色。
+    status: gtk::Label,
+    /// 状态文字的**颜色**（阶段 205，现算的 ⇒ 存一份好让冒烟读得到）。
+    ///
+    /// ⚠️ **为什么存**：颜色是 `status_text_hex()` **现算**的（要保证
+    ///   ≥4.5:1 ⇒ 暗色主题的错误色得调亮一档）⇒ CSS class 装不下 ⇒ 走
+    ///   markup ⇒ 冒烟读不到 ⇒ 这里留一份。
+    status_color: RefCell<String>,
     /// 四张卡片的正文（**键值表**：每张一个 `Grid`）。
     ///
     /// ⚠️ **为什么是 Grid 不是 Label**（UI 审查 D9）：一坨自动换行的文本
@@ -2180,13 +2190,13 @@ fn fill_kv(grid: &gtk::Grid, kv: &Kv) {
 ///
 /// ⚠️ `state_markup` 与状态药丸渲染器**共用这一个映射**——两处各写一份
 ///    迟早漂移（点的颜色跟药丸的底色对不上）。
-fn pill_state_of(state: &str) -> crate::panel::pillcell::PillState {
-    use crate::panel::pillcell::PillState;
+fn status_of(state: &str) -> crate::panel::statuscell::StatusState {
+    use crate::panel::statuscell::StatusState;
     match state {
-        "running" => PillState::Ok,
-        "paused" | "restarting" => PillState::Warn,
-        "dead" => PillState::Err,
-        _ => PillState::Dim,
+        "running" => StatusState::Ok,
+        "paused" | "restarting" => StatusState::Warn,
+        "dead" => StatusState::Err,
+        _ => StatusState::Dim,
     }
 }
 
@@ -2195,7 +2205,7 @@ fn pill_state_of(state: &str) -> crate::panel::pillcell::PillState {
 /// docker 的六种状态原文翻成中文（[`docker::state_label`]）；**翻不出的**
 /// （compose 父行的「1/3 运行中」摘要）**原样显示**——那本身就是中文，
 /// 比「状态未知」有信息量得多。
-fn pill_text_of(state: &str) -> String {
+fn status_text_of(state: &str) -> String {
     const RAW: [&str; 6] = ["running", "exited", "created", "paused", "restarting", "dead"];
     if RAW.contains(&state) {
         docker::state_label(state).to_string()
@@ -2213,11 +2223,11 @@ fn pill_text_of(state: &str) -> String {
 /// - 已停止 / 已创建 ⇒ **灰点**（不是错误，只是没在跑）。
 fn state_markup(state: &str) -> String {
     use crate::theme::{state_hex, State};
-    let color: String = match pill_state_of(state) {
-        crate::panel::pillcell::PillState::Ok => state_hex(State::Ok).to_string(),
-        crate::panel::pillcell::PillState::Warn => state_hex(State::Warn).to_string(),
-        crate::panel::pillcell::PillState::Err => state_hex(State::Err).to_string(),
-        crate::panel::pillcell::PillState::Dim => crate::theme::dim_hex(),
+    let color: String = match status_of(state) {
+        crate::panel::statuscell::StatusState::Ok => state_hex(State::Ok).to_string(),
+        crate::panel::statuscell::StatusState::Warn => state_hex(State::Warn).to_string(),
+        crate::panel::statuscell::StatusState::Err => state_hex(State::Err).to_string(),
+        crate::panel::statuscell::StatusState::Dim => crate::theme::dim_hex(),
     };
     let label = docker::state_label(state);
     format!("<span foreground=\"{c}\">●</span> {t}", c = color, t = label)
@@ -3130,21 +3140,23 @@ impl DockerUi {
         //    「这条结果是不是现在选的那个」⇒ 它必须**一直是对的**。
         *self.selected.borrow_mut() = d.name.clone();
         self.detail.title.set_text(&trf!("详情：{n}", n = d.name));
-        // 状态药丸：文字 + 档位类（同一个 label 反复用 ⇒ 先摘干净再挂）
-        let pill = &self.detail.pill;
-        pill.set_text(d.state_label());
-        pill.set_visible(true);
-        for c in ["pp-pill-ok", "pp-pill-warn", "pp-pill-err", "pp-pill-dim"] {
-            pill.remove_css_class(c);
-        }
-        pill.add_css_class(
-            match pill_state_of(&d.status) {
-                crate::panel::pillcell::PillState::Ok => "pp-pill-ok",
-                crate::panel::pillcell::PillState::Warn => "pp-pill-warn",
-                crate::panel::pillcell::PillState::Err => "pp-pill-err",
-                crate::panel::pillcell::PillState::Dim => "pp-pill-dim",
-            },
+        // 状态文字（阶段 205）：**彩色字、不要底色** ⇒ 颜色是**现算**的
+        // （`status_text_hex` 保证 ≥4.5:1）⇒ 只能走 markup。
+        let pill = &self.detail.status;
+        let st = status_of(&d.status);
+        let color = match st {
+            crate::panel::statuscell::StatusState::Dim => crate::theme::dim_hex(),
+            other => other.color(),
+        };
+        let mk = format!(
+            "<b><span foreground=\"{c}\">{t}</span></b>",
+            c = color,
+            t = glib::markup_escape_text(d.state_label())
         );
+        pill.set_markup(&mk);
+        pill.set_visible(true);
+        // ⚠️ **记下颜色**（阶段 205）：现算的色 ⇒ 冒烟读不到 markup ⇒ 存一份。
+        *self.detail.status_color.borrow_mut() = color;
         fill_kv(&self.detail.config, &detail_config_kv(d));
         fill_kv(&self.detail.net, &detail_net_kv(d));
         fill_kv(&self.detail.mount, &detail_mount_kv(d));
@@ -3164,7 +3176,7 @@ impl DockerUi {
         //   **标题保住容器名**，错误原因照旧**写进第一张卡**（下面那句）。
         self.set_segment_status(SEG_CONTAINERS, &trf!("取不到容器详情：{m}", m = msg));
         // 取不到详情 ⇒ 没有状态可说 ⇒ 药丸收起来（别挂着上一个容器的状态）
-        self.detail.pill.set_visible(false);
+        self.detail.status.set_visible(false);
         // ⚠️ **错态也放进键值表**（第一行是原因，其余留空）。
         fill_kv(&self.detail.config, &vec![(String::new(), msg.to_string())]);
         fill_kv(&self.detail.net, &Kv::new());
@@ -3735,6 +3747,9 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     // 名称列的渲染器（**冒烟用它验「字真的画出来了」**）。
     // ⚠️ **阶段 196**：名称列换成自绘渲染器（彩色标识 + 双行）。
     let mut name_renderer: Option<crate::panel::avatarcell::AvatarCellRenderer> = None;
+    // ⚠️ **状态列的渲染器也要留句柄**（阶段 205）：冒烟要读「它真的画了什么
+    //   颜色」⇒ 不能让冒烟自己重算一遍（那就是糊弄断言）。
+    let mut status_renderer: Option<crate::panel::statuscell::StatusCellRenderer> = None;
     // ⚠️ **阶段 155**：「操作」列的渲染器（每行一排图标按钮）。
     let action_renderer = crate::panel::actioncell::ActionCellRenderer::new();
     // ⚠️ **操作列的句柄要留在外面**（命中判定要认出「点的是不是这一列」）。
@@ -3796,7 +3811,7 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
                 });
                 name_renderer = Some(ar);
             } else if model_col == COL_STATE {
-                let pr = crate::panel::pillcell::PillCellRenderer::new();
+                let pr = crate::panel::statuscell::StatusCellRenderer::new();
                 col.pack_start(&pr, false);
                 col.set_cell_data_func(&pr, move |_col, cell, model, iter| {
                     // ⚠️ **文字用显示列**（阶段 158 起，这列已经是**成好的**
@@ -3806,22 +3821,23 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
                     let raw: String = model.get(iter, COL_RAW_STATE as i32);
                     let kind: String = model.get(iter, COL_KIND as i32);
                     let p = cell
-                        .downcast_ref::<crate::panel::pillcell::PillCellRenderer>()
-                        .expect("状态列的渲染器必须是 PillCellRenderer");
+                        .downcast_ref::<crate::panel::statuscell::StatusCellRenderer>()
+                        .expect("状态列的渲染器必须是 StatusCellRenderer");
                     p.set_text(text);
                     // ⚠️ **阶段 157（修 bug）**：以前这里拿**中文标签**
-                    //   （`COL_STATE` = "运行中"）去判档位 ⇒ `pill_state_of`
+                    //   （`COL_STATE` = "运行中"）去判档位 ⇒ `status_of`
                     //   认不出来 ⇒ **永远是「灰」** ⇒ 整个状态列一片死灰
                     //   （用户 2026-11-23：「很不美」）。
                     //   ⇒ 档位必须看 **原始状态**（`COL_RAW_STATE`）。
                     // ⚠️ **项目行仍然是灰的**：项目本身没有「运行 / 停止」，
                     //   灰点不假装它在跑（跟 `state_markup` 的口径一致）。
                     p.set_state(if kind == KIND_PROJECT {
-                        crate::panel::pillcell::PillState::Dim
+                        crate::panel::statuscell::StatusState::Dim
                     } else {
-                        pill_state_of(&raw)
+                        status_of(&raw)
                     });
                 });
+                status_renderer = Some(pr);
             } else {
                 let r = gtk::CellRendererText::new();
                 r.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -4388,10 +4404,12 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     d_row.set_margin_start(8);
     d_row.set_margin_end(8);
     d_row.set_margin_top(4);
-    // 状态药丸（美化·地基 2/5）：状态从标题的括号里搬出来，给个胶囊形状。
-    // 档位类（pp-pill-ok/-warn/-err/-dim）由 apply_detail 按状态现挂。
+    // 状态文字（阶段 205）：**彩色字、不要底色**（Davish 那个观感：
+    // 「运行中」是绿字，底下没有胶囊底）。
+    // ⚠️ **用 markup 而不是 CSS class**：颜色是**现算**的
+    // （`status_text_hex` 要保证 ≥4.5:1 ⇒ 暗色主题的错误色得调亮一档）
+    // ⇒ CSS class 只能给**固定令牌** ⇒ 算出来的色只能走 markup。
     let d_pill = gtk::Label::new(None);
-    d_pill.add_css_class("pp-pill");
     d_pill.set_valign(gtk::Align::Center);
     d_row.append(&d_back);
     d_row.append(&d_title);
@@ -4968,6 +4986,7 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
         containers: RefCell::new(Vec::new()),
         version: RefCell::new(String::new()),
         name_renderer,
+        status_renderer,
         last_action_click: Cell::new(None),
         action_col: action_col.clone(),
         data_cols,
@@ -4990,7 +5009,8 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
         detail: DetailUi {
             root: d_root,
             title: d_title,
-            pill: d_pill,
+            status: d_pill,
+            status_color: RefCell::new(String::new()),
             config: card_config,
             net: card_net,
             mount: card_mount,
@@ -8705,13 +8725,26 @@ pub fn detail_pill_for_test(st: &Rc<PanelState>) -> (String, Vec<String>) {
         .map(|u| {
             let classes: Vec<String> = u
                 .detail
-                .pill
+                .status
                 .css_classes()
                 .iter()
                 .map(|s| s.to_string())
                 .collect();
-            (u.detail.pill.text().to_string(), classes)
+            (u.detail.status.text().to_string(), classes)
         })
+        .unwrap_or_default()
+}
+
+/// 测试钩子：详情页状态文字的**颜色**（阶段 205）。
+///
+/// ⚠️ **为什么要有**：颜色是 `status_text_hex()` **现算**的（要保证
+///   ≥4.5:1 ⇒ 暗色主题的错误色得调亮一档）⇒ 走 markup ⇒ 冒烟读不到
+///   markup ⇒ 这里读界面**真的用了**的那个值。
+pub fn detail_status_color_for_test(st: &Rc<PanelState>) -> String {
+    st.docker_ui
+        .borrow()
+        .as_ref()
+        .map(|u| u.detail.status_color.borrow().clone())
         .unwrap_or_default()
 }
 
@@ -9980,26 +10013,26 @@ mod tests {
     ///    谁改了分支没同步另一处，这里先红。
     #[test]
     fn 状态映射到药丸档位() {
-        use crate::panel::pillcell::PillState;
-        assert_eq!(pill_state_of("running"), PillState::Ok);
-        assert_eq!(pill_state_of("paused"), PillState::Warn);
-        assert_eq!(pill_state_of("restarting"), PillState::Warn);
-        assert_eq!(pill_state_of("dead"), PillState::Err);
+        use crate::panel::statuscell::StatusState;
+        assert_eq!(status_of("running"), StatusState::Ok);
+        assert_eq!(status_of("paused"), StatusState::Warn);
+        assert_eq!(status_of("restarting"), StatusState::Warn);
+        assert_eq!(status_of("dead"), StatusState::Err);
         // 已停止/已创建不是错误 ⇒ 灰
-        assert_eq!(pill_state_of("exited"), PillState::Dim);
-        assert_eq!(pill_state_of("created"), PillState::Dim);
+        assert_eq!(status_of("exited"), StatusState::Dim);
+        assert_eq!(status_of("created"), StatusState::Dim);
         // compose 父行摘要 / 空串 ⇒ 灰（不假装有状态）
-        assert_eq!(pill_state_of("1/3 运行中"), PillState::Dim);
-        assert_eq!(pill_state_of(""), PillState::Dim);
+        assert_eq!(status_of("1/3 运行中"), StatusState::Dim);
+        assert_eq!(status_of(""), StatusState::Dim);
     }
 
     /// 药丸文字：六种状态原文翻中文；摘要原样显示（不是「状态未知」）。
     #[test]
     fn 药丸文字翻中文() {
-        assert_eq!(pill_text_of("running"), tr("运行中"));
-        assert_eq!(pill_text_of("exited"), tr("已停止"));
-        assert_eq!(pill_text_of("1/3 运行中"), "1/3 运行中");
-        assert_eq!(pill_text_of(""), "");
+        assert_eq!(status_text_of("running"), tr("运行中"));
+        assert_eq!(status_text_of("exited"), tr("已停止"));
+        assert_eq!(status_text_of("1/3 运行中"), "1/3 运行中");
+        assert_eq!(status_text_of(""), "");
     }
 
     /// **阶段 158：状态列的文案带上时长**（用户 2026-11-24 提的）。
@@ -12063,6 +12096,16 @@ pub fn row_name_markup_for_test(st: &Rc<PanelState>, name: &str) -> String {
 ///   够不着它 ⇒ 冒烟得能**直接调同一个钩子**。
 pub fn refresh_theme_colors_for_test(st: &Rc<PanelState>) {
     refresh_theme_colors(st);
+}
+
+/// 测试钩子：**状态列的渲染器**（阶段 205）—— 读「它真的画了什么颜色」。
+pub fn status_renderer_for_test(
+    st: &Rc<PanelState>,
+) -> Option<crate::panel::statuscell::StatusCellRenderer> {
+    st.docker_ui
+        .borrow()
+        .as_ref()
+        .and_then(|u| u.status_renderer.clone())
 }
 
 /// 测试钩子：**某一行端口列的 markup**（阶段 204）。

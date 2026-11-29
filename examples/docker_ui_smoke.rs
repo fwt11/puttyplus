@@ -1039,12 +1039,25 @@ fn main() {
             title.contains("web"),
             format!("标题是 {title:?}")
         );
-        // 状态搬进了药丸（美化·地基 2/5）：文字 + 档位类都要在
+        // 状态搬进了**状态文字**（阶段 205）：**彩色字、不要底色**
+        // （Davish 那个观感：「运行中」是绿字，底下什么都没有）。
         let (pill_text, pill_classes) = dockerui::detail_pill_for_test(&panel.st);
+        let status_color = dockerui::detail_status_color_for_test(&panel.st);
+        let want_status_color =
+            puttyplus::theme::status_text_hex(puttyplus::theme::State::Ok);
         check!(
-            "⑨ 状态药丸写着运行中且挂了绿档类",
-            pill_text.contains("运行中") && pill_classes.iter().any(|c| c == "pp-pill-ok"),
-            format!("药丸是 {pill_text:?}，类是 {pill_classes:?}")
+            "⑨ 状态文字写着运行中且**是绿的**",
+            pill_text.contains("运行中") && status_color == want_status_color,
+            format!(
+                "状态文字是 {pill_text:?}，颜色是 {status_color:?}（应当是 {want_status_color:?}）"
+            )
+        );
+        check!(
+            "⑨ 状态**没有药丸底**了（不要底色）",
+            !pill_classes
+                .iter()
+                .any(|c| c == "pp-pill" || c.starts_with("pp-pill-")),
+            format!("状态文字的样式类是：{pill_classes:?}")
         );
         let cfg = dockerui::detail_card_for_test(&panel.st, "config");
         check!(
@@ -1819,6 +1832,40 @@ fn main() {
                 "㉟ 换回原主题 ⇒ 蓝**换回去**",
                 back == before,
                 format!("换回之后是：{back:?}（应当是 {before:?}）")
+            );
+        }
+
+        // ---- 阶段 205：状态列是「**彩点 ＋ 彩色字**」（不要药丸底）----
+        //
+        // ⚠️ **为什么**：Davish 的详情页把「运行中」写成**绿字**（用户
+        //   2026-11-29 19:50 给的参考图）⇒ 状态就得**一眼认得出**
+        //   ⇒ 列表页的状态列也一样：**点** ＋ **字** 都是状态色，底下没底色。
+        //
+        // ⚠️ **读的是渲染器「真的画了什么」**（不是自己重算一遍）。
+        {
+            let r = dockerui::status_renderer_for_test(&panel.st);
+            let want = puttyplus::theme::status_text_hex(puttyplus::theme::State::Ok);
+            // ⚠️ **按档位问**（不是问「最后画的那格」）：一屏里各种状态都有
+            //   ⇒ 「最后那格」是哪一档取决于滚动位置。
+            let dot = r
+                .as_ref()
+                .map(|r| r.dot_color_of(puttyplus::panel::statuscell::StatusState::Ok))
+                .unwrap_or_default();
+            let plain = r
+                .as_ref()
+                .map(|r| {
+                    r.plain_text_color_of(puttyplus::panel::statuscell::StatusState::Ok)
+                })
+                .unwrap_or_default();
+            check!(
+                "㉚ 状态列的**点是状态色**（绿）",
+                dot == want,
+                format!("运行中那一档的点画的是 {dot:?}（应当是 {want:?}）")
+            );
+            check!(
+                "㉚ 状态列的**字也是状态色**（绿）",
+                plain == want,
+                format!("运行中那一档的字画的是 {plain:?}（应当是 {want:?}）")
             );
         }
     }

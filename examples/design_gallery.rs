@@ -17,7 +17,7 @@
 
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
-use puttyplus::panel::pillcell::{PillCellRenderer, PillState};
+use puttyplus::panel::statuscell::{StatusCellRenderer, StatusState};
 use puttyplus::theme::{self, Theme};
 
 fn pump(ms: u64) {
@@ -107,18 +107,18 @@ fn sample_table() -> gtk::Widget {
         col.set_title(t);
         if i == 3 {
             // 状态列：药丸渲染器（跟容器表同一条路：cell_data_func 现喂数据）
-            let pr = PillCellRenderer::new();
+            let pr = StatusCellRenderer::new();
             col.pack_start(&pr, false);
             col.set_cell_data_func(&pr, move |_col, cell, m, iter| {
                 let raw: String = m.get(iter, 3);
                 let p = cell
-                    .downcast_ref::<PillCellRenderer>()
-                    .expect("渲染器必须是 PillCellRenderer");
+                    .downcast_ref::<StatusCellRenderer>()
+                    .expect("渲染器必须是 StatusCellRenderer");
                 let st = match raw.as_str() {
-                    "running" => PillState::Ok,
-                    "paused" => PillState::Warn,
-                    "dead" => PillState::Err,
-                    _ => PillState::Dim,
+                    "running" => StatusState::Ok,
+                    "paused" => StatusState::Warn,
+                    "dead" => StatusState::Err,
+                    _ => StatusState::Dim,
                 };
                 p.set_text(raw);
                 p.set_state(st);

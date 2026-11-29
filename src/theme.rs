@@ -410,11 +410,36 @@ pub fn chip_bg_hex() -> String {
     }
 }
 
+/// 状态色当**文字色**用时的颜色（阶段 205）——**保证 ≥4.5:1**。
+///
+/// ⚠️ **为什么需要**：状态色本来是给**底色**用的（药丸/徽章都把它混淡了
+///   当底）⇒ 阶段 205 把它直接当**文字色**（Davish 那个「运行中」绿字）
+///   ⇒ **有的组合不够 AA**：实测**暗色主题**的 `pp_err`（`#c74743`）压窗底
+///   只有 **3.70:1** ⇒ 读不清 ⇒ 这里按底色调一档（**保色相**，只动明暗）。
+///
+/// ⚠️ **判据按「最差的那个底色」**：状态文字可能落在窗底（`pp_bg`）、
+///   面板底（`pp_panel`）或卡片底（`pp_card`）上 ⇒ 三个都要够
+///   （与 [`dim_for`] 同一个口径）。
+///
+/// ⚠️ **为什么不是新令牌**：新令牌要**手挑三套主题 × 三个状态 = 9 个值**
+///   ⇒ 迟早跟实际底色对不上 ⇒ 这里**现算**（一个公式 ⇒ 一处事实）。
+pub fn status_text_hex(s: State) -> String {
+    let bg = bg_hex();
+    let panel = panel_hex();
+    let card = card_hex();
+    let raw = state_hex(s);
+    ensure_aa_against(&raw, &[&bg, &panel, &card])
+}
+
 /// 状态药丸的**底色**（`#rrggbb`）＝状态色往**面板底色**混 0.84。
 ///
-/// 给 **cairo/Pango 自绘**的药丸单元格用（容器表的状态列，CSS 够不着；
-/// `pillcell.rs`）。CSS 那边的 `.pp-pill-ok/-warn/-err` 是同一配方
-/// （`mix(@pp_xx, @pp_panel, 0.84)`）⇒ widget 药丸与表格药丸一个口径。
+/// ⚠️ **谁在用**：**传输队列的计数徽章**（CSS `.pp-pill-ok/-warn/-err`，
+///   同一配方 `mix(@pp_xx, @pp_panel, 0.84)`）⇒ 这个函数是那份配方的
+///   **Rust 孪生**（单测靠它算对比度）。
+///
+/// ⚠️ **容器工作台的状态不再用药丸底**（阶段 205）：状态列改成
+///   「**彩点 ＋ 彩色文字**」、详情页改成「**彩色字**」（Davish 那个观感）
+///   ⇒ 状态色当**文字色**用 ⇒ 对比度由 [`status_of`] 那条单测钉着。
 ///
 /// ⚠️ **药丸上的字必须用正文色**（[`fg_hex()`]），不能用状态色/次要色：
 /// 与徽章（[`chip_bg_hex`]）同理——次要色压这种淡底只有 ~4.1:1，
@@ -423,7 +448,36 @@ pub fn pill_bg_hex(s: State) -> String {
     mix_hex(state_hex(s), &panel_hex(), 0.84)
 }
 
+thread_local! {
+    /// 「跟随系统」时从系统样式取到的三个色（fg / bg / base）——**缓存**。
+    ///
+    /// ⚠️ **为什么必须缓存**：取一次要**造一个探针 Label**（`gtk::Label::new`
+    ///   ⇒ GTK 对象只能在主线程建）⇒ 不缓存的话，**每画一行、每次刷新**
+    ///   都要造一个控件（阶段 204 的端口蓝就是这么踩到的：一行一次）。
+    /// ⇒ 改成「**切主题时取一次**」（[`refresh_system_colors`]）。
+    static SYSTEM_COLORS: RefCell<Option<(String, String, String)>> = const { RefCell::new(None) };
+}
+
+/// 「跟随系统」时清掉**缓存的系统色**（切主题时调）。
+///
+/// ⚠️ **什么时候要清**：换主题 ⇒ 底色可能变了（从浅色主题切回「跟随系统」
+///   ⇒ 系统底色跟缓存的不一样）⇒ 不清就会拿旧值算对比度。
+pub(crate) fn refresh_system_colors() {
+    SYSTEM_COLORS.with(|c| *c.borrow_mut() = None);
+}
+
+/// 「跟随系统」下的（正文色，窗底色，输入面底色）。
 fn system_fg_bg() -> Option<(String, String, String)> {
+    if let Some(v) = SYSTEM_COLORS.with(|c| c.borrow().clone()) {
+        return Some(v);
+    }
+    let v = system_fg_bg_raw()?;
+    SYSTEM_COLORS.with(|c| *c.borrow_mut() = Some(v.clone()));
+    Some(v)
+}
+
+/// 真去系统样式里取色（**每次都造探针** ⇒ 只在缓存 miss 时调）。
+fn system_fg_bg_raw() -> Option<(String, String, String)> {
     if !gtk::is_initialized_main_thread() || gdk::Display::default().is_none() {
         return None;
     }
@@ -606,6 +660,22 @@ pub fn panel_hex() -> String {
         //   与 CSS 画的药丸对得上。
         t => tokens_for(t)
             .map(|k| k.panel.to_string())
+            .unwrap_or_else(|| "#ffffff".into()),
+    }
+}
+
+/// 当前主题的**卡片面**（CSS 里的 `pp_card`）。
+///
+/// ⚠️ **为什么要有**（阶段 205）：状态文字可能落在**卡片**上 ⇒ 算对比度
+///   时**卡片底也要算进去** ⇒ 暗色主题里卡片比面板**亮一档** ⇒ 漏了它
+///   ⇒ 错误色压卡片底只有 4.08:1（实测，单测抓到的）。
+pub fn card_hex() -> String {
+    match current_theme() {
+        // 「跟随系统」没有卡片色 ⇒ 退回面板色（跟 CSS 的 `pp_card` 同源：
+        // 系统的 base 就是卡片面）。
+        Theme::System => system_base_hex().unwrap_or_else(|| "#ffffff".into()),
+        t => tokens_for(t)
+            .map(|k| k.card.to_string())
             .unwrap_or_else(|| "#ffffff".into()),
     }
 }
@@ -801,6 +871,8 @@ use std::cell::RefCell;
 /// 空 → 整份 CSS 被跳过。调用方据此做短退避重试。
 pub fn apply(t: Theme) -> bool {
     CURRENT.with(|c| c.set(t));
+    // ⚠️ **系统色缓存要清**：换主题 ⇒ 底色可能变了 ⇒ 不清就会拿旧值算对比度。
+    refresh_system_colors();
     let mut ok = false;
     // 无显示（不该发生）时静默跳过：总比 panic 好
     if let Some(display) = gdk::Display::default() {
@@ -1129,7 +1201,7 @@ const COMPONENTS: &str = r#"
 /* 状态药丸：底色 = 状态色往**面板色**混 0.84（与 Rust 侧 pill_bg_hex 同一
    口径——药丸多落在面板底上；徽章那族用的是窗底，不混着用）。
    文字用 @pp_fg ⇒ 对比度由 fg 守住，WCAG 单测钉着。圆点由渲染器自画
-   （pillcell.rs），CSS 这层只管"胶囊"的形状。 */
+   （statuscell.rs），CSS 这层只管"胶囊"的形状。 */
 .pp-pill {
   border-radius: 999px;
   padding: 1px 9px;
@@ -3090,6 +3162,66 @@ mod tests {
                 css.contains(".pp-hint { font-size: 11pt"),
                 "{t:?}：说明文字的字号还是 10pt（10pt 在小屏上偏小）"
             );
+        }
+    }
+
+    /// **阶段 205：状态色当「文字色」用 ⇒ 压面板底要达 AA**。
+    ///
+    /// ⚠️ **为什么**：以前状态是「**淡底 ＋ 正文色字**」（药丸）⇒ 颜色是
+    ///   底色 ⇒ 文字用正文色才够；阶段 205 改成「**彩点 ＋ 彩色字**」
+    ///   （Davish 那个观感）⇒ **状态色直接当文字色** ⇒ 它压**面板底**／
+    ///   **窗底**的对比度必须够。
+    /// ⚠️ **实测挖出来的真问题**：暗色主题的 `pp_err`（`#c74743`）压窗底
+    ///   只有 **3.70:1** ⇒ ⇒ `status_text_hex()` 会把它调亮一档。
+    #[test]
+    fn 状态色当文字色够_aa() {
+        for t in [Theme::Dark, Theme::Light, Theme::HighContrast] {
+            CURRENT.with(|c| c.set(t));
+            let css = css_text(t).expect("固定主题有 CSS");
+            let color = |name| css_color_for_test(&css, name);
+            for bg in ["pp_bg", "pp_panel", "pp_card"] {
+                for st in [State::Ok, State::Warn, State::Err] {
+                    let fg = status_text_hex(st);
+                    let c = contrast_ratio(&fg, &color(bg));
+                    assert!(
+                        c >= CONTRAST_AA,
+                        "{t:?}：状态文字色 {fg}（{st:?}）压 {bg} 只有 {c:.2}:1"
+                    );
+                }
+                // 灰档（Dim）压底也要够（它不走 status_text_hex：dim 本身就够）。
+                let dim = dim_hex();
+                let c = contrast_ratio(&dim, &color(bg));
+                assert!(
+                    c >= CONTRAST_AA,
+                    "{t:?}：灰状态色 {dim} 当文字色压 {bg} 只有 {c:.2}:1"
+                );
+            }
+        }
+    }
+
+    /// **阶段 205：状态文字色不能跟原色差太远**（调亮是为了达标，不是换色）。
+    ///
+    /// ⚠️ **为什么**：调色是「保色相、只动明暗」⇒ 不该变成另一种颜色
+    ///   ⇒ 判据：**红/绿/蓝三通道的相对大小不变**（还是同一个色系）。
+    #[test]
+    fn 状态文字色还是同一个色系() {
+        for t in [Theme::Dark, Theme::Light, Theme::HighContrast] {
+            CURRENT.with(|c| c.set(t));
+            for st in [State::Ok, State::Warn, State::Err] {
+                let raw = state_hex(st);
+                let tuned = status_text_hex(st);
+                if raw == tuned {
+                    continue; // 本来就够 ⇒ 没动
+                }
+                let (r0, g0, b0) = parse_hex_rgb(raw).expect("原色是 hex");
+                let (r1, g1, b1) = parse_hex_rgb(&tuned).expect("调过的色也是 hex");
+                // ⇒ 混向黑或白 ⇒ **相对大小不变**（同增同减）。
+                let same_order = (r0 >= g0) == (r1 >= g1) && (g0 >= b0) == (g1 >= b1);
+                assert!(
+                    same_order,
+                    "{t:?}：{st:?} 的 {raw} 调成了 {tuned} ⇒ 色相变了"
+                );
+            }
         }
     }
 
