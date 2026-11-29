@@ -48,6 +48,26 @@ fn buttons_in(b: &gtk::Box) -> Vec<gtk::Button> {
     out
 }
 
+/// 控件树里**图标是 `tab-new-symbolic`** 的按钮（阶段 199：页签栏右端那颗
+/// 「＋」**撤了** ⇒ 这条断言钉住「它别再冒出来」）。
+fn find_buttons_with_tab_new_icon(root: &gtk::Widget) -> Vec<gtk::Button> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.clone()];
+    while let Some(w) = stack.pop() {
+        if let Some(b) = w.downcast_ref::<gtk::Button>() {
+            if b.icon_name().as_deref() == Some("tab-new-symbolic") {
+                out.push(b.clone());
+            }
+        }
+        let mut c = w.first_child();
+        while let Some(ch) = c {
+            stack.push(ch.clone());
+            c = ch.next_sibling();
+        }
+    }
+    out
+}
+
 fn main() {
     gtk::init().expect("gtk init");
     puttyplus::theme::apply(puttyplus::theme::Theme::Light);
@@ -268,7 +288,11 @@ fn main() {
             "连接页开着却说有会话"
         );
 
-        // ---- 子标签的「＋」：走真按钮，看它弹出来的菜单 ----
+        // ---- 子标签的「新建页」菜单：走**右键那条路径** ----
+        //
+        // ⚠️ **阶段 199**：页签栏右端那颗「＋」按钮**撤了**（用户 2026-11-28
+        //   22:47 截图 ⇒ 「这按钮就不要了」）⇒ 菜单改从**右键**出来 ⇒
+        //   这里走的是**同一条路径**（`open_new_menu_for_test`）。
         //
         // ⚠️ 弹层要能 popup，控件必须在一个**真实窗口**里。
         let win = gtk::Window::new();
@@ -280,9 +304,14 @@ fn main() {
 
         let st = tabs.current_panel_state().expect("应当有会话状态");
         let sub = st.sub_tabs.borrow().clone().expect("连接页应当有子标签栏");
-        sub.new_button().emit_clicked();
+        let opened = sub.open_new_menu_for_test();
+        check!(
+            "页签栏**右键**能弹出「新建页」菜单（撤掉「＋」按钮后的入口）",
+            opened,
+            "菜单没弹出来（上层没挂钩？）"
+        );
         pump(300);
-        let pop = sub.new_popover().expect("点「＋」应当弹出菜单");
+        let pop = sub.new_popover().expect("右键应当弹出菜单");
         let body = pop.child().expect("弹层里应当有内容");
         let body = body
             .downcast_ref::<gtk::Box>()
@@ -334,12 +363,20 @@ fn main() {
             kinds.contains(&puttyplus::panel::subtabs::PageKind::Docker),
             format!("{kinds:?}")
         );
-        // 子标签的「＋」图标跟顶栏**不一样**（长得一样分不清）
+        // ⚠️ **阶段 199**：那颗「＋」按钮**撤了** ⇒ 「页签栏右端**没有**
+        //   浮动按钮」这条要钉住（否则它哪天又冒出来）。
+        let nb_widget: gtk::Widget = tabs.notebook.clone().upcast();
+        let floating = find_buttons_with_tab_new_icon(&nb_widget);
         check!(
-            "子标签 + 的图标与顶栏不同",
-            sub.new_button().icon_name().as_deref()
-                != Some(newmenu::entry_icon(NewEntry::TopBar)),
-            format!("{:?}", sub.new_button().icon_name())
+            "页签栏右端**没有**那颗「＋」按钮了（用户 2026-11-28 撤的）",
+            floating.is_empty(),
+            format!("又找到了 {} 颗", floating.len())
+        );
+        // 子标签菜单的图标跟顶栏**不一样**（长得一样分不清）
+        check!(
+            "子标签菜单的图标与顶栏不同",
+            newmenu::entry_icon(NewEntry::SubTab) != newmenu::entry_icon(NewEntry::TopBar),
+            format!("{:?}", newmenu::entry_icon(NewEntry::SubTab))
         );
     }
 

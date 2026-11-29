@@ -362,8 +362,6 @@ pub struct SubTabs {
     ///
     /// 回调拿到菜单容器与弹层本身：菜单项点完要自己把弹层收起。
     new_hook: RefCell<Option<Rc<dyn Fn(&gtk::Box, &gtk::Popover)>>>,
-    /// 尾部的「+」按钮（**测试钩子**：冒烟要点真按钮）。
-    add_btn: gtk::Button,
     /// 「+」的弹层（**测试钩子**）。
     ///
     /// ⚠️ 弹层是 `set_parent` 挂到按钮上的，**不进容器的 children 链**
@@ -416,40 +414,20 @@ impl SubTabs {
         nb.set_vexpand(true);
         nb.set_hexpand(true);
 
-        // 尾部的「+」按钮（新建终端 / 新建数据库连接）
+        // ---- 主栏（页签栏 + 拖放指示）----
         //
-        // ⚠️ **图标与 tooltip 都从「新建」动作表取**（阶段 68）：子标签的
-        // `+` 是「新建**页**」，顶栏的 `+` 是「新建连接」——长得一样、干的
-        // 活不一样，用户分不清（审计 P1-6）⇒ 这里换成 `tab-new-symbolic`，
-        // tooltip 也写清"只作用于当前会话"。
-        let add = crate::a11y::icon_button(crate::newmenu::entry_icon(
-            crate::topmenus::NewEntry::SubTab,
-        ));
-        add.add_css_class("flat");
-        add.set_focusable(false);
-        add.set_tooltip_text(Some(crate::newmenu::entry_tooltip(
-            crate::topmenus::NewEntry::SubTab,
-        )));
-
-        // 尾部的「+」按钮浮在页签栏右端（**不占布局宽度**）
-        let btn_box = gtk::Box::new(gtk::Orientation::Horizontal, 2);
-        btn_box.append(&add);
-
-        // ---- 浮在页签栏那一行的右端（**不占布局宽度**）----
+        // ⚠️ **阶段 199（用户 2026-11-28 22:47 截图）**：页签栏右端那颗
+        //   「＋」（`tab-new-symbolic`，带加号的笔记本）**撤掉了** ——
+        //   顶栏已经有「新建终端 / 新建数据库 / 容器」三颗直出按钮
+        //   （阶段 193/194）⇒ 子标签栏那颗**纯属重复**，还把页签栏挤得
+        //   很难看。
+        // ⇒ 「新建页」菜单改挂到**页签栏右键**（见 `open_new_menu`）⇒
+        //   功能一项没少，入口不再占地方。
         //
-        // ⚠️ **阶段 137**：这个 Overlay 现在是**主栏**（`main_group`），
-        //   「+」按钮要浮在**主栏页签栏**的右端 ⇒ 不能浮在整个工作区的
-        //   右端（那样有侧栏时按钮会跑到侧栏那半边去）。
+        // ⚠️ **这个 Overlay 还得留着**：拖放时的**蓝色插入符**与**落点高亮框**
+        //   都浮在它上面（阶段 145/146b）。
         let main_group = gtk::Overlay::new();
         main_group.set_child(Some(&nb));
-        main_group.add_overlay(&btn_box);
-        // halign/valign 不是 FILL 时，Overlay 会按**自然尺寸**把 overlay
-        // 子控件摆到对应的边上——所以按钮只占自己那一小块，不拦截别处的点击
-        //（GTK 4.10 的 overlay-pass-through  gtk4-rs 0.11 没绑，用不着）。
-        btn_box.set_halign(gtk::Align::End);
-        btn_box.set_valign(gtk::Align::Start);
-        btn_box.set_margin_end(4);
-        btn_box.set_margin_top(2);
 
         // ---- **蓝色插入符**（阶段 145）----
         //
@@ -515,6 +493,9 @@ impl SubTabs {
         // ⚠️ **为什么是另一个 notebook**：每个「栏」要有**自己的页签栏**
         //   （VS Code 的 editor group 就是这样）⇒ 侧栏里的文件各有各的页签，
         //   切侧栏不影响主栏当前页。
+        // ⚠️ **先留一份克隆**：`nb` 稍后会**移进**结构体 ⇒ 右键手势要挂在
+        //   同一个 notebook 上，只能用这份克隆。
+        let nb_gesture = nb.clone();
         let side_nb = gtk::Notebook::new();
         side_nb.set_scrollable(true);
         side_nb.set_vexpand(true);
@@ -560,7 +541,6 @@ impl SubTabs {
             editor_current: Cell::new(None),
             pages: RefCell::new(Vec::new()),
             new_hook: RefCell::new(None),
-            add_btn: add.clone(),
             new_pop: RefCell::new(None),
             close_hooks: RefCell::new(Vec::new()),
             move_hook: RefCell::new(None),
@@ -571,24 +551,18 @@ impl SubTabs {
             drop_arrow: drop_arrow.clone(),
         });
 
-        // 点击「+」→ 弹菜单（内容由上层给）
+        // ---- 页签栏**右键** → 弹「新建页」菜单（阶段 199）----
+        //
+        // ⚠️ **为什么是右键**：那颗「＋」按钮撤了（顶栏已有三颗直出按钮）
+        //   ⇒ 菜单改挂右键 ⇒ 功能一项不少，页签栏也不再被挤。
         {
             let s = Rc::clone(&sub);
-            add.connect_clicked(move |b| {
-                let pop = crate::menu::popover(b);
-                // 按钮在窗口最右端，默认（向下向右）展开会让菜单**探出窗口**。
-                // 往左展开正好落在内容区里。
-                pop.set_position(gtk::PositionType::Left);
-                let vb = crate::menu::body();
-                pop.set_child(Some(&vb));
-                let hook = s.new_hook.borrow().clone();
-                if let Some(f) = hook {
-                    f(&vb, &pop);
-                }
-                // 记一份（测试钩子）：弹层不进 children 链，外部拿不到
-                *s.new_pop.borrow_mut() = Some(pop.clone());
-                pop.popup();
+            let click = gtk::GestureClick::new();
+            click.set_button(3);
+            click.connect_pressed(move |_g, _n, x, y| {
+                s.open_new_menu_at(&s.nb, Some((x, y)));
             });
+            nb_gesture.add_controller(click);
         }
 
         // 阶段 145：格子级的拖放接收器（页签栏插入 ＋ 四边拆分）。
@@ -625,11 +599,48 @@ impl SubTabs {
         }
     }
 
-    /// 尾部的「+」按钮（**测试钩子**）。
+    /// 打开「新建页」菜单（内容由上层给 ⇒ 挂在 `new_hook` 上）。
     ///
-    /// 冒烟要点**真按钮**（跟用户点的是同一条路径）。
-    pub fn new_button(&self) -> &gtk::Button {
-        &self.add_btn
+    /// ⚠️ **为什么是方法、不是按钮的回调**（阶段 199）：那颗「＋」撤了 ⇒
+    ///   入口改成**页签栏右键** ⇒ 菜单的弹出逻辑要能被**右键**和**冒烟**
+    ///   共用（⇒ 逻辑只有一份 ⇒ 两边不会走偏）。
+    fn open_new_menu(&self, anchor: &impl IsA<gtk::Widget>) -> bool {
+        self.open_new_menu_at(anchor, None)
+    }
+
+    /// 同上，但**弹在鼠标位置**（右键用；`None` ⇒ 弹在锚点下方）。
+    fn open_new_menu_at(
+        &self,
+        anchor: &impl IsA<gtk::Widget>,
+        at: Option<(f64, f64)>,
+    ) -> bool {
+        let pop = crate::menu::popover(anchor);
+        pop.set_position(gtk::PositionType::Bottom);
+        if let Some((x, y)) = at {
+            // ⚠️ **坐标是相对锚点控件的**（GestureClick 给的就是）⇒ 直接用。
+            pop.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        }
+        let vb = crate::menu::body();
+        pop.set_child(Some(&vb));
+        let hook = self.new_hook.borrow().clone();
+        let Some(f) = hook else {
+            // ⚠️ **没有上层挂钩 ⇒ 不弹**（空菜单只会让人以为程序坏了）。
+            return false;
+        };
+        f(&vb, &pop);
+        // 记一份（测试钩子）：弹层不进 children 链，外部拿不到
+        *self.new_pop.borrow_mut() = Some(pop.clone());
+        pop.popup();
+        true
+    }
+
+    /// 打开「新建页」菜单（**测试钩子**：走**跟用户右键同一条路径**）。
+    ///
+    /// ⚠️ **为什么留这个钩子**：阶段 199 把页签栏右端那颗「＋」撤了 ⇒
+    ///   菜单改从**右键**出来 ⇒ 冒烟仍然要能验「菜单里有哪些项」「点
+    ///   「容器…」⇒ 容器页真的挂上」⇒ 留一个同路径的入口。
+    pub fn open_new_menu_for_test(&self) -> bool {
+        self.open_new_menu(&self.nb)
     }
 
     /// 「+」的弹层（**测试钩子**）：上一次点「+」弹出来的那个。
