@@ -2640,6 +2640,33 @@ Probe 阶段远端还没出提示符 ⇒ 补发进去会被**登录脚本吃掉*
 - ⚠️ **Esc 也算一个出口**（以前是「Esc 关窗」）⇒ 焦点在输入框里时**不抢**；
   终端页**不抢**（那儿是真 shell，Esc 可能有意义）。
 
+## 阶段 203 记：给文本染色（`GtkTextTag`）
+
+> 阶段 203「日志时间戳染色」里挖出来的**通用**教训。
+
+### ① **`GtkTextTag` 只认字面颜色，没有 CSS class**
+
+- CSS 里写 `.pp-log-ts { color: … }` **对 `GtkTextTag` 无效** ⇒ 颜色得
+  **写死在一个字符串里**（`set_foreground(Some(&"#rrggbb"))`）。
+- ⇒ **切主题时要重设** ⇒ 照 `fileedit::refresh_theme_colors` / `dbui::refresh_theme_colors`
+  的路子，加一个同名的 `refresh_theme_colors`，由 `tabs::refresh_theme_colors()` 调。
+
+### ② ⚠️ **往 `TextBuffer` 里插字之后，旧的 `TextIter` 失效**
+
+- ⇒ 要按**偏移**（`iter_at_offset`）**重新取** iter ⇒ 别复用插入前那个。
+- 染色范围用「**插入前的偏移** + **前缀长度**」算出来。
+
+### ③ **判据写「形状」不写「解析」**
+
+- 「这是不是时间戳」只要判**形状**（`YYYY-MM-DDTHH:MM:SS` ＋ 可选后缀）⇒
+  纯函数 ⇒ 能单测 ⇒ 不用起 GTK。
+- ⚠️ **宁可漏判不可错判**：错判 ⇒ 把普通内容染了（更难看）。
+
+### ④ **给容器命令加开关之前，先看下游有没有别的出口**
+
+- `docker logs` 加 `--timestamps` ⇒ **下载日志那条命令也得加** ⇒ 否则
+  「界面上看到的」和「存下来的」不是同一份东西。
+
 ## 架构边界
 
 Rust 分层（模块间通过消息 enum 往来，禁止手写打包传参）：
