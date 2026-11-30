@@ -1577,6 +1577,90 @@ impl Tabs {
         tp.terminal().grab_focus();
     }
 
+    /// **在某个会话里新开一个终端页，并预填一条命令**（阶段 210）。
+    ///
+    /// ⚠️ **给谁用**：容器工作台的镜像操作列「**在终端中运行**」——
+    ///   用户 2026-11-30：「在终端中给出一个运行容器的命令，可以编辑，
+    ///   然后回车就运行了容器」⇒ **命令写进去但**不**带回车**
+    ///   ⇒ 用户能改了再回车。
+    ///
+    /// ⚠️ **为什么不带回车**：带了回车 ⇒ 命令**立刻执行** ⇒ 用户
+    ///   「可以编辑」的需求就没了（而且 `docker run -it` 会**占住**这个
+    ///   终端 ⇒ 用户没机会改）。
+    ///
+    /// ⚠️ **为什么等「远端就绪」再写**：跟 `cwd_cmd` 一个坑 ⇒ 写早了
+    ///   会被**本地回显**并缓冲，或被**登录流程**吃掉 ⇒ 终端里看着像
+    ///   多了一行命令，实际啥也没发生。
+    pub fn new_term_page_cmd(&self, session_key: &str, cmd: &str) -> bool {
+        let (page, sub) = {
+            let tabs = self.tabs.borrow();
+            let Some(t) = tabs
+                .iter()
+                .find(|t| t.panel_st.opts.session_key() == session_key)
+            else {
+                return false;
+            };
+            let Some(sub) = t.panel_st.sub_tabs() else {
+                return false;
+            };
+            (t.page.clone(), sub)
+        };
+        // ⚠️ **命令**（不带换行 ⇒ 用户改了再回车）。
+        let cmd = cmd.to_string();
+        let (opts, active, panel_st) = {
+            let tabs = self.tabs.borrow();
+            let Some(t) = tabs.iter().find(|t| t.page == page) else {
+                return false;
+            };
+            (
+                t.panel_st.opts.clone(),
+                Rc::clone(&t.active),
+                Rc::clone(&t.panel_st),
+            )
+        };
+        let tp = TermPane::new(&opts);
+        install_alive_hook(&tp, &panel_st);
+        install_reconnect_hook(&tp, &panel_st);
+        // ⚠️ **就绪钩子**：远端真的起来了 ⇒ 把命令**写进 pty**（**不带回车**）。
+        tp.set_ready_hook(move |term, what| {
+            let bytes: &[u8] = match what {
+                crate::term::ReadyCmd::Cmd => cmd.as_bytes(),
+                // ⚠️ **探路的空行照样要发**（登录脚本要它）。
+                crate::term::ReadyCmd::Probe => b"\n",
+            };
+            term.feed_child(bytes);
+        });
+        let term_wrap = term_container(&tp);
+        let term_col = gtk::Paned::new(gtk::Orientation::Vertical);
+        term_col.set_start_child(Some(term_wrap.upcast_ref::<gtk::Widget>()));
+        term_col.set_hexpand(true);
+        term_col.set_vexpand(true);
+        let id = sub.add_page_icon_kind(
+            Some("utilities-terminal-symbolic"),
+            tr("终端"),
+            panel::subtabs::PageKind::Terminal,
+            term_col.clone().upcast(),
+            None,
+        );
+        sub.switch_to(id);
+        self.wire_pane(&tp, &page, &active);
+        term::attach_split_menu(&tp, &page);
+        self.attach_term_drop(&page, &tp);
+        {
+            let mut tabs = self.tabs.borrow_mut();
+            if let Some(t) = tabs.iter_mut().find(|t| t.page == page) {
+                t.term_pages.borrow_mut().push((id, tp.clone()));
+                t.layouts
+                    .borrow_mut()
+                    .push((id, PaneLayout::Leaf(tp.clone())));
+            }
+        }
+        self.sync_broadcast();
+        // ⚠️ **焦点给终端**（用户要马上能改命令）。
+        tp.terminal().grab_focus();
+        true
+    }
+
     /// **左右 / 上下拆分当前格子**（阶段 145）。
     ///
     /// ⚠️ **作用在"当前格子"上**（最近点过 / 切过页签的那个）——
@@ -3145,6 +3229,14 @@ pub fn sync_term_fonts() {
 pub fn open_term_at(st: &Rc<panel::PanelState>, dir: &str) {
     if let Some(t) = TABS.with(|w| w.borrow().clone()) {
         t.open_term_at(st, dir);
+    }
+}
+
+/// **在某个会话里新开终端页并预填一条命令**（阶段 210：镜像的「在终端中运行」）。
+pub fn new_term_page_cmd(session_key: &str, cmd: &str) -> bool {
+    match TABS.with(|w| w.borrow().clone()) {
+        Some(t) => t.new_term_page_cmd(session_key, cmd),
+        None => false,
     }
 }
 

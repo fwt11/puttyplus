@@ -77,6 +77,10 @@ pub const WORK_TERM: &str = "term";
 pub const WORK_PROJECT: &str = "project";
 /// **「查看文件」页**（阶段 208：预览窗也收进工作区 ⇒ 彻底单页）。
 pub const WORK_FILEVIEW: &str = "fileview";
+/// **镜像层页**（阶段 210：显示镜像的每一层）。
+pub const WORK_IMAGE_LAYERS: &str = "image_layers";
+/// **卷内容页**（阶段 210：「在文件夹打开」⇒ 看卷里的文件）。
+pub const WORK_VOLUME_FILES: &str = "volume_files";
 
 /// **左侧分组导航栏的宽度**（像素，阶段 201）。
 ///
@@ -185,6 +189,58 @@ pub enum ActionKind {
     /// 复制容器 ID（复制到剪贴板）。
     CopyId,
 }
+
+/// **镜像行**的操作列里一颗图标 = 干什么（阶段 210）。
+///
+/// ⚠️ **为什么单独一套**（不跟容器的 [`ActionKind`] 混）：容器的动作是
+///   「进容器 / 文件 / 日志 / 启停」，镜像是「**在终端中运行** / **镜像层**
+///   / **删除**」⇒ 语义完全不同 ⇒ 混在一起会出现「容器有、镜像没有」
+///   的半截匹配 ⇒ 派发时容易走错分支。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageAction {
+    /// **在终端中运行**：给出一条可编辑的 `docker run` 命令，回车就执行。
+    Run,
+    /// **显示镜像层**（层号 / 指令 / 大小条 / 大小）。
+    Layers,
+    /// **删除镜像**（`docker rmi`）。
+    Remove,
+}
+
+/// 镜像动作的**短名字**（测试钩子用）。
+pub fn image_action_key(k: ImageAction) -> &'static str {
+    match k {
+        ImageAction::Run => "run",
+        ImageAction::Layers => "layers",
+        ImageAction::Remove => "remove",
+    }
+}
+
+/// 图标名：**在终端中运行**（▶；跟 Davish 的镜像表那颗一样）。
+const ICON_IMAGE_RUN: &str = "media-playback-start-symbolic";
+/// 图标名：**显示镜像层**（一层一层的清单）。
+const ICON_IMAGE_LAYERS: &str = "view-list-symbolic";
+/// 图标名：**删除镜像**（🗑）。
+const ICON_IMAGE_REMOVE: &str = "user-trash-symbolic";
+
+/// **卷行**的操作列里一颗图标 = 干什么（阶段 210）。
+///
+/// ⚠️ **为什么单独一套**（不跟镜像 / 容器混）：卷的动作只有一个（**在文件夹
+///   打开**）⇒ 语义跟镜像完全不同 ⇒ 混在一起派发时容易走错分支。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VolumeAction {
+    /// **在文件夹打开**：直接看卷里的内容。
+    Open,
+}
+
+/// 卷动作的**短名字**（测试钩子用）。
+pub fn volume_action_key(k: VolumeAction) -> &'static str {
+    match k {
+        VolumeAction::Open => "open",
+    }
+}
+
+/// 图标名：**在文件夹打开**（📂；Adwaita 的 `folder-open-symbolic`）。
+const ICON_VOLUME_OPEN: &str = "folder-open-symbolic";
 
 /// 一颗操作图标（**干什么** ＋ **画哪个图** ＋ **能不能点**）。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1477,6 +1533,11 @@ pub struct DockerUi {
     ///   （跟容器表一个写法）⇒ 三张新表也用树表（只是不建子行）。
     images_store: gtk::TreeStore,
     images_view: gtk::TreeView,
+    /// 镜像表的**操作列**（阶段 210：▶ 在终端中运行 / ⋮ 镜像层 / 🗑 删除）。
+    ///
+    /// ⚠️ **要留着句柄**：命中判定要认出「点的是不是这一列」（跟容器页的
+    ///   `action_col` 一个道理）。
+    images_action_col: gtk::TreeViewColumn,
     /// 镜像的**操作条**（阶段 120：推送 / 导出 / 打标签 / 删除）。
     images_bar: gtk::Box,
     /// 「推送」按钮（阶段 120）。
@@ -1491,6 +1552,20 @@ pub struct DockerUi {
     images_hint: gtk::Label,
     /// **当前选中的镜像**（`仓库:标签`；空 = 没选）。
     images_selected: RefCell<String>,
+    /// **镜像层页**（阶段 210：层号 / 指令 / 大小条 / 大小）。
+    ///
+    /// ⚠️ **自己建一张表**（不用 `flat_table`）：大小条那列的值是**整数**
+    ///   （百分比）⇒ 列类型不一样 ⇒ `flat_table`（全是字符串）套不上。
+    image_layers_store: gtk::TreeStore,
+    image_layers_view: gtk::TreeView,
+    /// 镜像层页的**标题**（当前看的是哪个镜像）。
+    image_layers_title: gtk::Label,
+    /// 镜像层页的**状态行**（正在取 / 取到几层 / 出错）。
+    image_layers_status: gtk::Label,
+    /// 镜像层页**当前是哪个镜像**（空 = 没打开）。
+    image_layers_image: RefCell<String>,
+    /// **镜像层页**的整页控件（阶段 210：结构不变式要验「它也在工作区里」）。
+    image_layers_page: gtk::Box,
     /// **镜像操作**的结果文字（**等列表刷新完再贴回状态行**）。
     /// **三个分段的完整列表**（筛选时要用 ⇒ 表格只放**筛出来的**）。
     ///
@@ -1526,6 +1601,22 @@ pub struct DockerUi {
     /// **卷表**（阶段 115）。
     volumes_store: gtk::TreeStore,
     volumes_view: gtk::TreeView,
+    /// 卷表的**操作列**（阶段 210：📂 在文件夹打开）。
+    ///
+    /// ⚠️ **要留着句柄**：命中判定要认出「点的是不是这一列」（跟镜像页的
+    ///   `images_action_col` 一个道理）。
+    volumes_action_col: gtk::TreeViewColumn,
+    /// **卷内容页**（阶段 210：「在文件夹打开」⇒ 看卷里的文件）。
+    volume_files_store: gtk::TreeStore,
+    volume_files_view: gtk::TreeView,
+    /// 卷内容页的**标题**（当前看的是哪个卷）。
+    volume_files_title: gtk::Label,
+    /// 卷内容页的**状态行**（正在取 / 取到几个文件 / 出错）。
+    volume_files_status: gtk::Label,
+    /// 卷内容页**当前是哪个卷**（空 = 没打开）。
+    volume_files_name: RefCell<String>,
+    /// **卷内容页**的整页控件（阶段 210：结构不变式要验「它也在工作区里」）。
+    volume_files_page: gtk::Box,
     /// **网络表**（阶段 115）。
     networks_store: gtk::TreeStore,
     networks_view: gtk::TreeView,
@@ -1703,6 +1794,21 @@ enum Msg {
     /// ⚠️ **`done`**：进度消息**不刷新**列表（每 100ms 刷一次 ⇒ 远端被
     ///    hammering）；只有**最后那条**才刷新。
     ImageOp { msg: String, done: bool },
+    /// **镜像层**回来了（阶段 210）。
+    ///
+    /// ⚠️ 带上**镜像名** ⇒ 换了镜像以后，旧的结果能认出来、丢掉（不然显示的
+    ///   是上一个镜像的层）。
+    ImageLayers {
+        /// 哪个镜像。
+        image: String,
+        r: Result<Vec<docker::ImageLayer>, String>,
+    },
+    /// **卷里的文件**回来了（阶段 210）。
+    VolumeFiles {
+        /// 哪个卷。
+        name: String,
+        r: Result<Vec<docker::ContainerFile>, String>,
+    },
     /// **卷 / 网络写操作**的结果（阶段 166）。
     ///
     /// ⚠️ **为什么单开一个而不是复用 `ImageOp`**：镜像那条消息**固定**贴到
@@ -4074,7 +4180,7 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     // ---- 阶段 115：镜像 / 卷 / 网络 三张表 ----
     //
     // ⚠️ **平表（ListStore）**：这三样都没有层级 ⇒ 不用 TreeStore。
-    let (images_store, images_view) = flat_table(
+    let (images_store, images_view, images_action_col) = flat_table_with_actions(
         &[
             tr("仓库"),
             tr("标签"),
@@ -4088,14 +4194,63 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
         &[0, 1, 4],
         // ID 是十六进制 ⇒ 等宽；大小右对齐（美化·地基 3/5）
         &[ColStyle::Normal, ColStyle::Normal, ColStyle::Mono, ColStyle::Num, ColStyle::Normal],
+        // ⚠️ **阶段 210：三颗图标**（用户 2026-11-30：「直接用操作列列出动作」
+        //   ⇒ 参照 Davish 的镜像表：▶ 在终端中运行 / ⋮ 镜像层 / 🗑 删除）。
+        IMAGE_ACTIONS,
     );
-    let (volumes_store, volumes_view) = flat_table(
+    // ---- 镜像操作列的**图标**（每行不一样 ⇒ 走 `cell_data_func`）----
+    {
+        let renderer = crate::panel::actioncell::ActionCellRenderer::new();
+        images_action_col.pack_start(&renderer, false);
+        images_action_col.set_cell_data_func(&renderer, move |_col, cell, model, iter| {
+            let repo: String = model.get(iter, 0);
+            let tag: String = model.get(iter, 1);
+            let info = docker::ImageInfo {
+                repository: repo,
+                tag,
+                ..Default::default()
+            };
+            let r = cell
+                .downcast_ref::<crate::panel::actioncell::ActionCellRenderer>()
+                .expect("操作列的渲染器必须是 ActionCellRenderer");
+            r.set_icons(
+                image_row_actions(&info)
+                    .into_iter()
+                    .map(|(k, icon, enabled)| {
+                        crate::panel::actioncell::Icon::new(&icon, enabled)
+                    })
+                    .collect(),
+            );
+        });
+    }
+    let (volumes_store, volumes_view, volumes_action_col) = flat_table_with_actions(
         &[tr("名称"), tr("驱动")],
         &[260, 140],
         // ⚠️ **两列都展开** ⇒ 富余平分 ⇒ 「驱动」不会孤零零地被推到最右边。
         &[0, 1],
         &[ColStyle::Normal; 2],
+        // ⚠️ **阶段 210：一颗图标**（📂 在文件夹打开 ⇒ 看卷里的内容）。
+        VOLUME_ACTIONS,
     );
+    // ---- 卷操作列的**图标**（每行不一样 ⇒ 走 `cell_data_func`）----
+    {
+        let renderer = crate::panel::actioncell::ActionCellRenderer::new();
+        volumes_action_col.pack_start(&renderer, false);
+        volumes_action_col.set_cell_data_func(&renderer, move |_col, cell, model, iter| {
+            let name: String = model.get(iter, 0);
+            let r = cell
+                .downcast_ref::<crate::panel::actioncell::ActionCellRenderer>()
+                .expect("操作列的渲染器必须是 ActionCellRenderer");
+            r.set_icons(
+                volume_row_actions(&name)
+                    .into_iter()
+                    .map(|(k, icon, enabled)| {
+                        crate::panel::actioncell::Icon::new(&icon, enabled)
+                    })
+                    .collect(),
+            );
+        });
+    }
     let (networks_store, networks_view) = flat_table(
         &[tr("名称"), tr("驱动"), tr("范围")],
         &[260, 140, 110],
@@ -4717,6 +4872,69 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     file_view_page.append(&file_view_head);
     file_view_page.append(&file_view_scroll);
 
+    // ---- **镜像层页**（阶段 210：层号 / 指令 / 大小条 / 大小）----
+    //
+    // ⚠️ **为什么单独一页**：Davish 点「镜像层」⇒ 右边换成层的清单（**不弹窗**）
+    //   ⇒ 跟我们阶段 208 定的「**彻底单页**」一致 ⇒ 复用工作区那个 Stack。
+    let (image_layers_store, image_layers_view) = image_layers_table();
+    let image_layers_back = gtk::Button::with_label(tr("← 返回列表"));
+    image_layers_back.set_tooltip_text(Some(tr("回到镜像列表")));
+    image_layers_back.add_css_class("flat");
+    let image_layers_title = gtk::Label::new(Some(tr("镜像层")));
+    image_layers_title.set_xalign(0.0);
+    image_layers_title.set_hexpand(true);
+    image_layers_title.add_css_class("heading");
+    let image_layers_head = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    image_layers_head.set_margin_start(8);
+    image_layers_head.set_margin_end(8);
+    image_layers_head.set_margin_top(4);
+    image_layers_head.append(&image_layers_back);
+    image_layers_head.append(&image_layers_title);
+    let image_layers_status = gtk::Label::new(Some(""));
+    image_layers_status.set_xalign(0.0);
+    image_layers_status.set_margin_start(8);
+    image_layers_status.add_css_class("dim-label");
+    let image_layers_scroll = gtk::ScrolledWindow::new();
+    image_layers_scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
+    image_layers_scroll.set_vexpand(true);
+    image_layers_scroll.set_hexpand(true);
+    image_layers_scroll.set_child(Some(&image_layers_view));
+    let image_layers_page = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    image_layers_page.set_margin_bottom(6);
+    image_layers_page.append(&image_layers_head);
+    image_layers_page.append(&image_layers_scroll);
+    image_layers_page.append(&image_layers_status);
+
+    // ---- **卷内容页**（阶段 210：「在文件夹打开」⇒ 看卷里的文件）----
+    let (volume_files_store, volume_files_view) = volume_files_table();
+    let volume_files_back = gtk::Button::with_label(tr("← 返回列表"));
+    volume_files_back.set_tooltip_text(Some(tr("回到卷列表")));
+    volume_files_back.add_css_class("flat");
+    let volume_files_title = gtk::Label::new(Some(tr("卷内容")));
+    volume_files_title.set_xalign(0.0);
+    volume_files_title.set_hexpand(true);
+    volume_files_title.add_css_class("heading");
+    let volume_files_head = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    volume_files_head.set_margin_start(8);
+    volume_files_head.set_margin_end(8);
+    volume_files_head.set_margin_top(4);
+    volume_files_head.append(&volume_files_back);
+    volume_files_head.append(&volume_files_title);
+    let volume_files_status = gtk::Label::new(Some(""));
+    volume_files_status.set_xalign(0.0);
+    volume_files_status.set_margin_start(8);
+    volume_files_status.add_css_class("dim-label");
+    let volume_files_scroll = gtk::ScrolledWindow::new();
+    volume_files_scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
+    volume_files_scroll.set_vexpand(true);
+    volume_files_scroll.set_hexpand(true);
+    volume_files_scroll.set_child(Some(&volume_files_view));
+    let volume_files_page = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    volume_files_page.set_margin_bottom(6);
+    volume_files_page.append(&volume_files_head);
+    volume_files_page.append(&volume_files_scroll);
+    volume_files_page.append(&volume_files_status);
+
     // ---- 容器内终端的**落点**（阶段 208：工作区的一页；懒建）----
     //
     // ⚠️ **为什么是空盒子**：终端控件要**终端后端**（VTE / ghostty）⇒ 建起来
@@ -4876,6 +5094,9 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     let _ = work_stack.add_named(&files_box, Some(WORK_FILES));
     let _ = work_stack.add_named(&term_page_box, Some(WORK_TERM));
     let _ = work_stack.add_named(&file_view_page, Some(WORK_FILEVIEW));
+    // ⚠️ **阶段 210**：镜像层页 ＋ 卷内容页（都在工作区里 ⇒ 不弹窗）。
+    let _ = work_stack.add_named(&image_layers_page, Some(WORK_IMAGE_LAYERS));
+    let _ = work_stack.add_named(&volume_files_page, Some(WORK_VOLUME_FILES));
 
     // ⚠️ **阶段 201：页面根布局 = 左栏 + 右内容**（Davish 那个结构）。
     //   左边是**分组导航**（窄栏），右边是**当前段的内容**。
@@ -5046,6 +5267,14 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
         seg_current: Cell::new(SEG_CONTAINERS),
         images_store: images_store.clone(),
         images_view: images_view.clone(),
+        images_action_col: images_action_col.clone(),
+        // ⚠️ **阶段 210**：镜像层页 ＋ 卷内容页的控件。
+        image_layers_store: image_layers_store.clone(),
+        image_layers_view: image_layers_view.clone(),
+        image_layers_title: image_layers_title.clone(),
+        image_layers_status: image_layers_status.clone(),
+        image_layers_image: RefCell::new(String::new()),
+        image_layers_page: image_layers_page.clone(),
         images_bar: images_bar.clone(),
         images_push_btn: images_push_btn.clone(),
         images_export_btn: images_export_btn.clone(),
@@ -5083,6 +5312,14 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
         networks_filter: Cell::new(NetFilter::All),
         volumes_store: volumes_store.clone(),
         volumes_view: volumes_view.clone(),
+        volumes_action_col: volumes_action_col.clone(),
+        // ⚠️ **阶段 210**：卷内容页的控件。
+        volume_files_store: volume_files_store.clone(),
+        volume_files_view: volume_files_view.clone(),
+        volume_files_title: volume_files_title.clone(),
+        volume_files_status: volume_files_status.clone(),
+        volume_files_name: RefCell::new(String::new()),
+        volume_files_page: volume_files_page.clone(),
         networks_store: networks_store.clone(),
         networks_view: networks_view.clone(),
         volumes_remove_btn: volumes_remove_btn.clone(),
@@ -5158,6 +5395,9 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
             (WORK_LOGS, &log_back),
             (WORK_FILES, &files_back),
             (WORK_PROJECT, &p_back),
+            // ⚠️ **阶段 210**：镜像层页 ＋ 卷内容页也有「← 返回列表」。
+            (WORK_IMAGE_LAYERS, &image_layers_back),
+            (WORK_VOLUME_FILES, &volume_files_back),
         ] {
             let weak = Rc::downgrade(&ui);
             b.connect_clicked(move |_| {
@@ -5301,6 +5541,80 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
             });
         }
         update_images_actions(&ui);
+    }
+    // ---- 阶段 210：镜像表「操作」列的**点击** ＋ **tooltip** ----
+    //
+    // ⚠️ **跟容器页一个套路**（`GestureClick` button 1 ＋ **捕获阶段**）：
+    //   捕获阶段 ⇒ 我们的手势**先于**表格自己的点击手势跑 ⇒ 命中图标时
+    //   **独占**这次点击（表格不会跟着选中 / 激活那一行）。
+    {
+        let stw = Rc::downgrade(st);
+        let u = Rc::downgrade(&ui);
+        let click = gtk::GestureClick::new();
+        click.set_button(1);
+        click.set_propagation_phase(gtk::PropagationPhase::Capture);
+        click.connect_pressed(move |g, n_press, x, y| {
+            let (Some(u), Some(st)) = (u.upgrade(), stw.upgrade()) else {
+                return;
+            };
+            // ⚠️ **双击只算第一次**（否则一次双击派发两遍动作）。
+            if n_press > 1 {
+                return;
+            }
+            let Some(hit) = hit_images_action_column(&u, &u.images_view, x as i32, y as i32)
+            else {
+                return;
+            };
+            // 命中了 ⇒ 独占这次点击（表格不再选中 / 激活那一行）。
+            g.set_state(gtk::EventSequenceState::Claimed);
+            dispatch_image_action(&st, &u, hit.kind, &hit.image);
+        });
+        images_view.add_controller(click);
+    }
+    {
+        let u = Rc::downgrade(&ui);
+        images_view.connect_query_tooltip(move |view, x, y, _kbd, tooltip| {
+            let Some(u) = u.upgrade() else { return false };
+            let Some(hit) = hit_images_action_column(&u, view, x, y) else {
+                return false;
+            };
+            tooltip.set_text(Some(&image_action_tooltip(hit.kind, hit.dangling)));
+            true
+        });
+    }
+    // ---- 阶段 210：卷表「操作」列的**点击** ＋ **tooltip** ----
+    {
+        let stw = Rc::downgrade(st);
+        let u = Rc::downgrade(&ui);
+        let click = gtk::GestureClick::new();
+        click.set_button(1);
+        click.set_propagation_phase(gtk::PropagationPhase::Capture);
+        click.connect_pressed(move |g, n_press, x, y| {
+            let (Some(u), Some(st)) = (u.upgrade(), stw.upgrade()) else {
+                return;
+            };
+            if n_press > 1 {
+                return;
+            }
+            let Some((kind, name)) = hit_volumes_action_column(&u, &u.volumes_view, x as i32, y as i32)
+            else {
+                return;
+            };
+            g.set_state(gtk::EventSequenceState::Claimed);
+            dispatch_volume_action(&st, &u, kind, &name);
+        });
+        volumes_view.add_controller(click);
+    }
+    {
+        let u = Rc::downgrade(&ui);
+        volumes_view.connect_query_tooltip(move |view, x, y, _kbd, tooltip| {
+            let Some(u) = u.upgrade() else { return false };
+            let Some((kind, _name)) = hit_volumes_action_column(&u, view, x, y) else {
+                return false;
+            };
+            tooltip.set_text(Some(&volume_action_tooltip(kind)));
+            true
+        });
     }
     // ---- 阶段 166：卷 / 网络的**删除**接线 ----
     //
@@ -5599,6 +5913,25 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
                             // ⚠️ **操作完了重新列一遍**（打标签 / 删除都改了远端）。
                             if let Some(st) = stw.upgrade() {
                                 refresh_images(&st, &u);
+                            }
+                        }
+                    }
+                    // ⚠️ **阶段 210：镜像层**回来了。
+                    Msg::ImageLayers { image, r } => {
+                        // ⚠️ **旧结果丢掉**：用户已经点开别的镜像了。
+                        if u.image_layers_image.borrow().as_str() == image {
+                            match r {
+                                Ok(layers) => apply_image_layers(&u, &image, &layers),
+                                Err(e) => u.image_layers_status.set_text(&e),
+                            }
+                        }
+                    }
+                    // ⚠️ **阶段 210：卷内容**回来了。
+                    Msg::VolumeFiles { name, r } => {
+                        if u.volume_files_name.borrow().as_str() == name {
+                            match r {
+                                Ok(files) => apply_volume_files(&u, &name, &files),
+                                Err(e) => u.volume_files_status.set_text(&e),
                             }
                         }
                     }
@@ -6799,6 +7132,241 @@ fn hit_action_column(ui: &Rc<DockerUi>, x: i32, y: i32) -> Option<ActionHit> {
     let idx = crate::panel::actioncell::hit_index_at(cell_x, cell_w, acts.len())?;
     let action = acts.get(idx)?.clone();
     Some(ActionHit { ctx, action })
+}
+
+/// **一次命中**（镜像表「操作」列）（阶段 210）。
+///
+/// ⚠️ **为什么带三个字段**：悬空镜像（`<none>`）**没有名字** ⇒ `docker
+///   history <none>` 跑不通 ⇒ 得用**镜像 ID** ⇒ 所以「要发给 docker 的那个名字」
+///   跟「是不是悬空」得**一起**带出来（tooltip 也要用后者）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImageActionHit {
+    /// 干什么。
+    pub kind: ImageAction,
+    /// **发给 docker 的名字**（悬空镜像给的是**镜像 ID**）。
+    pub image: String,
+    /// 是不是**悬空镜像**（`<none>`）。
+    pub dangling: bool,
+}
+
+/// **点中了镜像表「操作」列里的第几颗图标**（没点中就 `None`）（阶段 210）。
+///
+/// ⚠️ **跟容器的 `hit_action_column` 同一套算术**（坐标换算 / 左对齐偏移 /
+///   `hit_index_at`）⇒ 只是**认的列**与**动作表**不同 ⇒ 抽成两个参数更好，
+///   这里照抄一份（容器那份还带着 `RowCtx`，镜像这份更简单）。
+fn hit_images_action_column(
+    ui: &Rc<DockerUi>,
+    view: &gtk::TreeView,
+    x: i32,
+    y: i32,
+) -> Option<ImageActionHit> {
+    // ⚠️ **坐标必须换算**（跟容器页同一个坑）：手势给的是 **widget 坐标**
+    //   （含列头），`path_at_pos` 收的是 **bin window 坐标**（不含列头）
+    //   ⇒ 不换算就会**命中下一行**。
+    let (bx, by) = view.convert_widget_to_bin_window_coords(x, y);
+    let (path, col, cell_x, _cell_y) = view.path_at_pos(bx, by)?;
+    let path = path?;
+    let col = col?;
+    if col != ui.images_action_col {
+        return None;
+    }
+    let model = view.model()?;
+    let it = model.iter(&path)?;
+    let repo: String = model.get(&it, 0);
+    let tag: String = model.get(&it, 1);
+    let id: String = model.get(&it, 2);
+    let info = docker::ImageInfo {
+        repository: repo,
+        tag,
+        ..Default::default()
+    };
+    let acts = image_row_actions(&info);
+    // ⚠️ **图标组左对齐** ⇒ 第几颗要减去它在格内的左边缘 ⇒ **问渲染器**
+    //   （`hit_index_at`）⇒ 画和判是同一套算术。
+    let cell_w = view.cell_area(Some(&path), Some(&ui.images_action_col)).width();
+    let idx = crate::panel::actioncell::hit_index_at(cell_x, cell_w, acts.len())?;
+    let (kind, _icon, enabled) = acts.get(idx)?.clone();
+    if !enabled {
+        // ⚠️ **灰掉的图标点了不算**（跟容器页一样：不该触发动作）。
+        return None;
+    }
+    // ⚠️ **悬空镜像没有名字** ⇒ 给 **ID**（`docker history <短 ID>` 认它）。
+    let dangling = image_is_dangling(&image_full_name(&info));
+    let image = image_row_target_name_of(&info.repository, &info.tag, &id);
+    Some(ImageActionHit {
+        kind,
+        image,
+        dangling,
+    })
+}
+
+/// **点中了卷表「操作」列里的那颗图标**（没点中就 `None`）（阶段 210）。
+///
+/// ⚠️ **跟镜像那份一模一样的算术** ⇒ 只是**列**与**动作表**不同。
+fn hit_volumes_action_column(
+    ui: &Rc<DockerUi>,
+    view: &gtk::TreeView,
+    x: i32,
+    y: i32,
+) -> Option<(VolumeAction, String)> {
+    let (bx, by) = view.convert_widget_to_bin_window_coords(x, y);
+    let (path, col, cell_x, _cell_y) = view.path_at_pos(bx, by)?;
+    let path = path?;
+    let col = col?;
+    if col != ui.volumes_action_col {
+        return None;
+    }
+    let model = view.model()?;
+    let it = model.iter(&path)?;
+    let name: String = model.get(&it, 0);
+    let acts = volume_row_actions(&name);
+    let cell_w = view.cell_area(Some(&path), Some(&ui.volumes_action_col)).width();
+    let idx = crate::panel::actioncell::hit_index_at(cell_x, cell_w, acts.len())?;
+    let (kind, _icon, enabled) = acts.get(idx)?.clone();
+    if !enabled {
+        return None;
+    }
+    Some((kind, name))
+}
+
+/// **派发一次镜像操作**（阶段 210）。
+fn dispatch_image_action(
+    st: &Rc<PanelState>,
+    ui: &Rc<DockerUi>,
+    kind: ImageAction,
+    image: &str,
+) {
+    match kind {
+        ImageAction::Run => run_image_in_terminal(st, ui, image),
+        ImageAction::Layers => goto_image_layers_page(st, ui, image),
+        ImageAction::Remove => remove_image(st, ui, image),
+    }
+}
+
+/// **派发一次卷操作**（阶段 210）。
+fn dispatch_volume_action(
+    st: &Rc<PanelState>,
+    ui: &Rc<DockerUi>,
+    kind: VolumeAction,
+    name: &str,
+) {
+    match kind {
+        VolumeAction::Open => goto_volume_files_page(st, ui, name),
+    }
+}
+
+/// **「在终端中运行」**：新开一个终端页，里面**预填**一条 `docker run` 命令
+/// （**不带回车** ⇒ 用户能改了再回车）（阶段 210）。
+///
+/// ⚠️ **为什么预填而不直接跑**：用户 2026-11-30：「在终端中给出一个运行容器
+///   的命令，**可以编辑**，然后回车就运行了容器」⇒ 命令得**摆在那儿等人改**。
+fn run_image_in_terminal(st: &Rc<PanelState>, ui: &Rc<DockerUi>, image: &str) {
+    let cmd = image_run_cmd(image);
+    // ⚠️ **终端页是挂在「某个会话」下的** ⇒ 得按**会话键**找那个会话。
+    let key = st.opts.session_key();
+    if !crate::tabs::new_term_page_cmd(&key, &cmd) {
+        ui.set_segment_status(
+            SEG_IMAGES,
+            &tr("没能找到这个连接对应的终端页（先手动开一个终端再试）"),
+        );
+    }
+}
+
+/// **打开镜像层页**（并后台取层）（阶段 210）。
+fn goto_image_layers_page(st: &Rc<PanelState>, ui: &Rc<DockerUi>, image: &str) {
+    *ui.image_layers_image.borrow_mut() = image.to_string();
+    ui.image_layers_title.set_text(&trf!("镜像层：{img}", img = image));
+    ui.image_layers_status.set_text(&tr("正在取镜像的层…"));
+    ui.image_layers_store.clear();
+    goto_work_page(ui, WORK_IMAGE_LAYERS);
+    // ⚠️ **后台取**（远端要跑 `docker history` ⇒ 不能挡着界面）。
+    let opts = st.opts.clone();
+    let pw = st.pw.borrow().as_ref().map(|p| p.to_string());
+    let image = image.to_string();
+    let tx = ui.tx.clone();
+    let rt = crate::backend::hub::runtime();
+    rt.spawn(async move {
+        let r = match shared_session(&opts, pw).await {
+            Ok(session) => docker::image_layers(&session, &image)
+                .await
+                .map_err(|e| e.0),
+            Err(e) => Err(e),
+        };
+        let _ = tx.send_blocking(Msg::ImageLayers { image, r });
+    });
+}
+
+/// **删除镜像**（操作列那颗 🗑）⇒ 走**二次确认**（跟工具条那颗一个待遇）。
+fn remove_image(st: &Rc<PanelState>, ui: &Rc<DockerUi>, image: &str) {
+    images_remove(st, ui, image);
+}
+
+/// **打开卷内容页**（「在文件夹打开」⇒ 看卷里的文件）（阶段 210）。
+fn goto_volume_files_page(st: &Rc<PanelState>, ui: &Rc<DockerUi>, name: &str) {
+    *ui.volume_files_name.borrow_mut() = name.to_string();
+    ui.volume_files_title.set_text(&trf!("卷内容：{name}", name = name));
+    ui.volume_files_status.set_text(&tr("正在取卷里的文件…"));
+    ui.volume_files_store.clear();
+    goto_work_page(ui, WORK_VOLUME_FILES);
+    // ⚠️ **后台取**（要问挂载点、再列目录 ⇒ 两条命令）。
+    let opts = st.opts.clone();
+    let pw = st.pw.borrow().as_ref().map(|p| p.to_string());
+    let name = name.to_string();
+    let tx = ui.tx.clone();
+    let rt = crate::backend::hub::runtime();
+    rt.spawn(async move {
+        let r = match shared_session(&opts, pw).await {
+            Ok(session) => docker::list_volume_files(&session, &name)
+                .await
+                .map_err(|e| e.0),
+            Err(e) => Err(e),
+        };
+        let _ = tx.send_blocking(Msg::VolumeFiles { name, r });
+    });
+}
+
+/// 填**镜像层表**（阶段 210）。
+fn apply_image_layers(ui: &Rc<DockerUi>, _image: &str, layers: &[docker::ImageLayer]) {
+    // ⚠️ **大小条按「最大层」算比例**（见 `docker::layer_bar_percents`）。
+    let pcts = docker::layer_bar_percents(layers);
+    ui.image_layers_store.clear();
+    for (l, pct) in layers.iter().zip(pcts.iter()) {
+        let idx_s = l.index.to_string();
+        let row = ui.image_layers_store.append(None);
+        // ⚠️ **列类型不一样**（第 2 列是整数 ⇒ 百分比）⇒ `set` 收的是
+        //   `&[(u32, &dyn ToValue)]` ⇒ 混着写没问题。
+        ui.image_layers_store.set(
+            &row,
+            &[
+                (0u32, &idx_s),
+                (1u32, &l.command),
+                (2u32, pct),
+                (3u32, &l.size),
+            ],
+        );
+    }
+    let msg = trf!("共 {n} 层", n = layers.len());
+    ui.image_layers_status.set_text(&msg);
+}
+
+/// 填**卷内容表**（阶段 210）。
+fn apply_volume_files(ui: &Rc<DockerUi>, _name: &str, files: &[docker::ContainerFile]) {
+    ui.volume_files_store.clear();
+    for f in files.iter() {
+        let size_s = human_size_si(f.size);
+        let row = ui.volume_files_store.append(None);
+        ui.volume_files_store.set(
+            &row,
+            &[
+                (0u32, &f.name),
+                (1u32, &size_s),
+                (2u32, &f.perms),
+                (3u32, &f.kind.label()),
+            ],
+        );
+    }
+    let msg = trf!("共 {n} 个条目", n = files.len());
+    ui.volume_files_status.set_text(&msg);
 }
 
 /// **派发一次操作**（点中了「操作」列里的某颗图标）。
@@ -8669,6 +9237,9 @@ pub fn all_pages_in_workspace_for_test(st: &Rc<PanelState>) -> bool {
         && u.files_box.is_ancestor(&u.work_stack)
         && u.term_page_box.is_ancestor(&u.work_stack)
         && u.file_view_page.is_ancestor(&u.work_stack)
+        // ⚠️ **阶段 210**：镜像层页 / 卷内容页**也**在工作区里（不是浮窗）。
+        && u.image_layers_page.is_ancestor(&u.work_stack)
+        && u.volume_files_page.is_ancestor(&u.work_stack)
 }
 
 /// 测试钩子：详情区（页签栈）**在屏幕上吗**（阶段 165）。
@@ -10954,6 +11525,94 @@ mod tests {
         assert_eq!(e.kind, FilesErrKind::Unknown);
         assert_eq!(e.raw, "");
     }
+
+    /* ---------------- 阶段 210：镜像 / 卷的**操作列** ---------------- */
+
+    /// **「在终端中运行」给的那条命令**（阶段 210）。
+    ///
+    /// ⚠️ **钉住三件事**：① 带 `--rm`（不留僵尸容器）② 带
+    ///   `--entrypoint /bin/sh`（有些镜像的 ENTRYPOINT 不是 shell ⇒ 进去
+    ///   不是 shell ⇒ 「运行起来看看」没意义）③ **不带回车**（用户要能
+    ///   **改了再回车**）。
+    #[test]
+    fn 在终端中运行的命令能直接粘进终端() {
+        let c = image_run_cmd("postgres:16-alpine");
+        assert!(
+            c.starts_with("docker run --rm -it --entrypoint /bin/sh "),
+            "命令形态不对：{c}"
+        );
+        assert!(c.contains("'postgres:16-alpine'"), "镜像名要引号包住：{c}");
+        assert!(!c.contains('\n'), "不能带回车（用户要能改了再回车）：{c}");
+    }
+
+    /// **镜像名带引号 / 空格** ⇒ 不能拼坏命令。
+    #[test]
+    fn 在终端中运行的命令防注入() {
+        let c = image_run_cmd("a'; rm -rf /; echo '");
+        assert!(c.contains("'a'\\''; rm -rf /; echo '\\''"), "镜像名没转义：{c}");
+    }
+
+    /// **镜像行有三颗图标**（▶ / ⋮ / 🗑），且**悬空镜像的「运行」是灰的**。
+    #[test]
+    fn 镜像操作列是三颗且悬空镜像跑不了() {
+        let mk = |repo: &str, tag: &str| docker::ImageInfo {
+            repository: repo.to_string(),
+            tag: tag.to_string(),
+            ..Default::default()
+        };
+        let acts = image_row_actions(&mk("postgres", "16-alpine"));
+        assert_eq!(acts.len(), IMAGE_ACTIONS);
+        assert_eq!(acts.len(), 3, "三颗：运行 / 镜像层 / 删除");
+        assert_eq!(acts[0].0, ImageAction::Run);
+        assert_eq!(acts[1].0, ImageAction::Layers);
+        assert_eq!(acts[2].0, ImageAction::Remove);
+        assert!(acts.iter().all(|a| a.2), "正常镜像三颗都能点");
+
+        // ⚠️ **悬空镜像**（`<none>`）⇒ 「在终端中运行」**灰掉**（跑不起来）。
+        let d = image_row_actions(&mk("<none>", "<none>"));
+        assert_eq!(d[0].0, ImageAction::Run);
+        assert!(!d[0].2, "悬空镜像的「在终端中运行」要灰掉");
+        assert!(d[1].2, "「显示镜像层」对悬空镜像照样能用（改用镜像 ID）");
+        assert!(d[2].2, "「删除」不灰（docker 自己会报错）");
+    }
+
+    /// **悬空镜像的判据只有一处**（阶段 210）。
+    #[test]
+    fn 悬空镜像的判据() {
+        assert!(image_is_dangling("<none>"));
+        assert!(image_is_dangling("<none>:latest"));
+        assert!(!image_is_dangling("postgres:16-alpine"));
+        assert!(!image_is_dangling(""));
+    }
+
+    /// **卷行只有一颗图标**（📂 在文件夹打开）。
+    #[test]
+    fn 卷操作列是一颗在文件夹打开() {
+        let acts = volume_row_actions("pp_data");
+        assert_eq!(acts.len(), VOLUME_ACTIONS);
+        assert_eq!(acts.len(), 1, "卷只有「在文件夹打开」一个动作");
+        assert_eq!(acts[0].0, VolumeAction::Open);
+        assert!(acts[0].2, "有名字就能打开");
+        assert!(!volume_row_actions("")[0].2, "没名字不能打开");
+    }
+
+    /// **动作的短名字**（测试钩子用）⇒ 不能重（重了就认不出是哪颗图标）。
+    #[test]
+    fn 动作短名字不重() {
+        assert_eq!(image_action_key(ImageAction::Run), "run");
+        assert_eq!(image_action_key(ImageAction::Layers), "layers");
+        assert_eq!(image_action_key(ImageAction::Remove), "remove");
+        assert_eq!(volume_action_key(VolumeAction::Open), "open");
+    }
+
+    /// **镜像的完整名字**（`仓库:标签`；悬空镜像只有仓库）。
+    #[test]
+    fn 镜像完整名字的拼法() {
+        assert_eq!(image_full_name_of("postgres", "16-alpine"), "postgres:16-alpine");
+        assert_eq!(image_full_name_of("postgres", "<none>"), "postgres");
+        assert_eq!(image_full_name_of("postgres", ""), "postgres");
+        assert_eq!(image_full_name_of("<none>", "<none>"), "<none>");
+    }
 }
 
 
@@ -11026,6 +11685,148 @@ fn flat_table(
         view.append_column(&col);
     }
     (store, view)
+}
+
+/// 建一张**带「操作」列**的平表（阶段 210）。
+///
+/// ⚠️ **为什么要有这个变体**：`flat_table` 的每一列都是「一个
+///   `CellRendererText` ＋ 一段文字」⇒ 放不了**一排图标按钮**
+///   ⇒ 而用户 2026-11-30 明确要「**直接用操作列列出动作**」（参照 Davish
+///   的镜像表：最右边一列是 ▶ / ⋮ / 🗑 三颗图标）⇒ 镜像页与卷页都要
+///   有这么一列。
+///
+/// ⇒ 操作列用 [`crate::panel::actioncell::ActionCellRenderer`]（跟容器页
+///   **同一套**）⇒ 命中判定也是同一套（`hit_index_at`）⇒ 不用另写。
+///
+/// ⚠️ **返回列句柄**：命中判定要认出「点的是不是这一列」⇒ 列句柄得留着
+///   （跟容器页的 `action_col` 一个道理）。
+fn flat_table_with_actions(
+    titles: &[&str],
+    widths: &[i32],
+    expand_cols: &[usize],
+    styles: &[ColStyle],
+    n_actions: usize,
+) -> (gtk::TreeStore, gtk::TreeView, gtk::TreeViewColumn) {
+    let (store, view) = flat_table(titles, widths, expand_cols, styles);
+    let action_col = add_action_col(&view, n_actions);
+    (store, view, action_col)
+}
+
+/// 给一个表格**末尾加一列「操作」**（自绘图标排）⇒ 返回列句柄。
+///
+/// ⚠️ **列宽按图标数算**（跟容器页 `action_col_icons_max` 同一个道理）⇒
+///   图标多了列就宽 ⇒ **不会被挤出去**。
+///
+/// ⚠️ **图标由调用方喂**（`set_cell_data_func` ⇒ 每行不一样）——
+///   这里**只建列、不挂渲染器**（挂两遍 ⇒ 单元格里有两个渲染器 ⇒ GTK4
+///   会**左右并排**画两份 ⇒ 一格里出现两组图标）。
+fn add_action_col(view: &gtk::TreeView, n_actions: usize) -> gtk::TreeViewColumn {
+    let col = gtk::TreeViewColumn::new();
+    col.set_title(tr("操作"));
+    col.set_resizable(false);
+    col.set_expand(false);
+    col.set_alignment(0.0);
+    col.set_min_width((crate::panel::actioncell::SLOT_W * n_actions as i32) + 24);
+    view.append_column(&col);
+    col
+}
+
+/// 建**镜像层表**（阶段 210：层号 / 指令 / 大小条 / 大小）。
+///
+/// ⚠️ **为什么不用 [`flat_table`]**：它建出来的列**全是字符串** ⇒ 大小条那列
+///   要的是**整数**（百分比 0..100）⇒ 套不上 ⇒ 这里自己建一张。
+/// ⚠️ **大小条用 `CellRendererProgress`**（GTK 自带）⇒ 画一条**按比例**的
+///   条子（相对最大的那层）⇒ 一眼看出「哪层大」。
+fn image_layers_table() -> (gtk::TreeStore, gtk::TreeView) {
+    let types: Vec<glib::Type> = vec![
+        glib::Type::STRING, // 0 层号
+        glib::Type::STRING, // 1 指令
+        glib::Type::I32,    // 2 大小条百分比
+        glib::Type::STRING, // 3 大小
+    ];
+    let store = gtk::TreeStore::new(&types);
+    let view = gtk::TreeView::new();
+    view.set_model(Some(&store));
+    view.set_hexpand(true);
+
+    // ---- 层号 ----
+    {
+        let r = gtk::CellRendererText::new();
+        // ⚠️ **要写全限定名**（`vte4` 也导了一个 `set_alignment` ⇒ 歧义）。
+        gtk::prelude::CellRendererExt::set_alignment(&r, 1.0, 0.5);
+        let col = gtk::TreeViewColumn::new();
+        col.set_title(tr("层"));
+        col.set_resizable(false);
+        col.set_fixed_width(64);
+        col.pack_start(&r, false);
+        col.add_attribute(&r, "text", 0i32);
+        view.append_column(&col);
+    }
+    // ---- 指令（**这一列吸收富余** ⇒ 长命令看得全）----
+    {
+        let r = gtk::CellRendererText::new();
+        r.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        let col = gtk::TreeViewColumn::new();
+        col.set_title(tr("指令"));
+        col.set_resizable(true);
+        col.set_expand(true);
+        col.pack_start(&r, false);
+        col.add_attribute(&r, "text", 1i32);
+        view.append_column(&col);
+    }
+    // ---- 大小条 ----
+    {
+        let r = gtk::CellRendererProgress::new();
+        // ⚠️ **格子里不要再写一遍文字**（`CellRendererProgress` 在 `text` 为
+        //   `None` 时会**自己画百分比** ⇒ 一屏 "0 %" 噪音）⇒ 给个**空串**
+        //   把那行字关掉（条子本身已经表达了占比）。
+        r.set_text(Some(""));
+        let col = gtk::TreeViewColumn::new();
+        col.set_title(tr("占比"));
+        col.set_resizable(false);
+        col.set_fixed_width(170);
+        col.pack_start(&r, false);
+        // ⚠️ **值是整数**（百分比）⇒ 走 `cell_data_func`（属性绑不了整数列
+        //   的「进度条样式」）。
+        col.set_cell_data_func(&r, move |_col, cell, model, iter| {
+            let pct: i32 = model.get(iter, 2);
+            if let Some(p) = cell.downcast_ref::<gtk::CellRendererProgress>() {
+                p.set_value(pct);
+            }
+        });
+        view.append_column(&col);
+    }
+    // ---- 大小 ----
+    {
+        let r = gtk::CellRendererText::new();
+        gtk::prelude::CellRendererExt::set_alignment(&r, 1.0, 0.5);
+        let col = gtk::TreeViewColumn::new();
+        col.set_title(tr("大小"));
+        col.set_resizable(false);
+        col.set_fixed_width(110);
+        col.pack_start(&r, false);
+        col.add_attribute(&r, "text", 3i32);
+        view.append_column(&col);
+    }
+    (store, view)
+}
+
+/// 建**卷内容表**（阶段 210：卷里的文件）。
+///
+/// ⚠️ **直接用 [`flat_table`]**：全是文字列 ⇒ 套得上（名字 / 大小 / 权限 / 类型）。
+fn volume_files_table() -> (gtk::TreeStore, gtk::TreeView) {
+    flat_table(
+        &[tr("名称"), tr("大小"), tr("权限"), tr("类型")],
+        &[260, 90, 130, 70],
+        // ⚠️ **只有名字列展开** ⇒ 权限 / 类型挨着名字（Davish 那个观感）。
+        &[0],
+        &[
+            ColStyle::Normal,
+            ColStyle::Num,
+            ColStyle::Mono,
+            ColStyle::Normal,
+        ],
+    )
 }
 
 /// 建**文件表**（阶段 140）：**名称列前面有图标** ＋ 权限用**通用写法**。
@@ -11389,11 +12190,120 @@ fn refilter_images(ui: &Rc<DockerUi>) {
 /// ⚠️ **为什么单独一个函数**：表格里是**仓库**与**标签**两列 ⇒ 命令要的是
 ///    **一个**名字 ⇒ 拼法得**只有一处**（拼错了 docker 就说不认）。
 fn image_full_name(i: &docker::ImageInfo) -> String {
-    if i.tag.is_empty() || i.tag == "<none>" {
-        i.repository.clone()
+    image_full_name_of(&i.repository, &i.tag)
+}
+
+/// **拼镜像的完整名字**（`仓库:标签`；标签是 `<none>` / 空 ⇒ 只给仓库）。
+fn image_full_name_of(repository: &str, tag: &str) -> String {
+    if tag.is_empty() || tag == "<none>" {
+        repository.to_string()
     } else {
-        format!("{}:{}", i.repository, i.tag)
+        format!("{}:{}", repository, tag)
     }
+}
+
+/// **这个镜像是不是「悬空」的**（`<none>`）—— **判定口径只有这一处**（阶段 210）。
+///
+/// ⚠️ **为什么重要**：悬空镜像**没有名字** ⇒ `docker run <none>` /
+///   `docker history <none>` 都跑不通 ⇒ 「在终端中运行」要**灰掉**、
+///   「显示镜像层」要改用**镜像 ID**。
+pub fn image_is_dangling(image: &str) -> bool {
+    image == "<none>" || image.starts_with("<none>:")
+}
+
+/// **这一行发给 docker 的名字**（`仓库:标签`；**悬空镜像给镜像 ID**）。
+///
+/// ⚠️ **为什么悬空镜像给 ID**：`<none>` **不是名字** ⇒ `docker history <none>` /
+///   `docker rmi <none>` 都不认 ⇒ 得用**短 ID**（docker 认）。
+/// ⚠️ **单一来源**：命中判定与冒烟断言都调它 ⇒ 拼法只有一处。
+pub fn image_row_target_name_of(repository: &str, tag: &str, id: &str) -> String {
+    let full = image_full_name_of(repository, tag);
+    if image_is_dangling(&full) {
+        id.to_string()
+    } else {
+        full
+    }
+}
+
+/// **镜像行**的操作列有几颗图标（阶段 210）。
+///
+/// ⚠️ **恒定 3 颗**（▶ / ⋮ / 🗑）⇒ 列宽固定 ⇒ 表格布局稳定。
+pub const IMAGE_ACTIONS: usize = 3;
+
+/// **这一行**的操作图标（阶段 210）。
+///
+/// ⚠️ **「在终端中运行」对悬空镜像（`<none>`）要灰掉**：悬空镜像**没有名字**
+///   ⇒ `docker run <none>` 跑不起来 ⇒ 点它只会空转 ⇒ 灰掉 + tooltip 说清。
+/// ⚠️ **「删除」对「被容器用着的」镜像也要灰掉**？—— ⚠️ **不灰**：
+///   `docker rmi` 自己会报错（有容器在用）⇒ 那时给出错误信息即可 ⇒
+///   免得用户点了没反应还以为按钮坏了。
+pub fn image_row_actions(i: &docker::ImageInfo) -> Vec<(ImageAction, String, bool)> {
+    let dangling = image_is_dangling(&image_full_name(i));
+    vec![
+        (
+            ImageAction::Run,
+            ICON_IMAGE_RUN.to_string(),
+            !dangling,
+        ),
+        (ImageAction::Layers, ICON_IMAGE_LAYERS.to_string(), true),
+        (ImageAction::Remove, ICON_IMAGE_REMOVE.to_string(), true),
+    ]
+}
+
+/// **镜像动作的 tooltip**（阶段 210）。
+pub fn image_action_tooltip(k: ImageAction, dangling: bool) -> String {
+    match k {
+        ImageAction::Run => {
+            if dangling {
+                tr("悬空镜像没有名字 ⇒ 没法运行（先给它打个标签）").to_string()
+            } else {
+                tr("在终端中运行：给出一条 docker run 命令，可以改了再回车").to_string()
+            }
+        }
+        ImageAction::Layers => tr("显示这个镜像的层（每一层做了什么、多大）").to_string(),
+        ImageAction::Remove => tr("删除这个镜像（docker rmi）").to_string(),
+    }
+}
+
+/// **卷行**的操作列有几颗图标（阶段 210）。
+///
+/// ⚠️ **恒定 1 颗**（📂）⇒ 列宽固定 ⇒ 表格布局稳定。
+pub const VOLUME_ACTIONS: usize = 1;
+
+/// **这一行**（卷）的操作图标（阶段 210）。
+///
+/// ⚠️ **只有一颗**（📂 在文件夹打开）⇒ 用户 2026-11-30：「数据卷，也参考
+///   davish，有一个在文件夹打开的操作，可以直接看卷中的内容」。
+pub fn volume_row_actions(name: &str) -> Vec<(VolumeAction, String, bool)> {
+    vec![(VolumeAction::Open, ICON_VOLUME_OPEN.to_string(), !name.is_empty())]
+}
+
+/// **卷动作的 tooltip**（阶段 210）。
+pub fn volume_action_tooltip(k: VolumeAction) -> String {
+    match k {
+        VolumeAction::Open => tr("在文件夹打开：看这个卷里的内容").to_string(),
+    }
+}
+
+/// **「在终端中运行」给的那条命令**（**纯函数** ⇒ 好测）。
+///
+/// ⚠️ **为什么带 `--rm`**：临时容器用完就删 ⇒ 不会在用户机器上攒一堆
+///   `docker run` 出来的僵尸容器。
+/// ⚠️ **为什么带 `-it`**：交互式 ＋ 分配 TTY ⇒ 进得去、能用 shell。
+/// ⚠️ **为什么带 `--entrypoint`**：有些镜像的 `ENTRYPOINT` 不是 shell
+///   （如 `postgres` 的 `docker-entrypoint.sh`）⇒ 进去以后不是 shell ⇒
+///   「运行起来看看」没意义 ⇒ 显式指定入口。
+/// ⚠️ **不带回车**：用户要能改了再回车（见 `Tabs::new_term_page_cmd`）。
+pub fn image_run_cmd(image: &str) -> String {
+    format!(
+        "docker run --rm -it --entrypoint /bin/sh {}",
+        shell_quote_image(image)
+    )
+}
+
+/// **镜像名加引号**（名字里有 `:` / `/`，但也可能有空格 ⇒ 加单引号）。
+fn shell_quote_image(image: &str) -> String {
+    format!("'{}'", image.replace('\'', "'\\''"))
 }
 
 /// 填**卷表** ＋ 更新状态行（阶段 115）。
@@ -13025,6 +13935,17 @@ pub fn back_button_count_for_test(st: &Rc<PanelState>) -> usize {
     slot.as_ref().map(|u| u.back_btns.borrow().len()).unwrap_or(0)
 }
 
+/// 测试钩子：**「← 返回列表」按钮的键**（阶段 210）。
+///
+/// ⚠️ **为什么给「键」而不只是「个数」**：只比个数的话 ⇒ 以后加了页 / 删了页
+///   就会**假红**（数字对不上但页面都还在）⇒ 给键 ⇒ 能断言「**哪几页**有」。
+pub fn back_button_keys_for_test(st: &Rc<PanelState>) -> Vec<String> {
+    let slot = st.docker_ui.borrow();
+    slot.as_ref()
+        .map(|u| u.back_btns.borrow().keys().cloned().collect())
+        .unwrap_or_default()
+}
+
 /// 测试钩子：**回到列表页**（阶段 208：概览 / 日志 / 文件 现在是**页**了）。
 ///
 /// ⚠️ **给冒烟用**：以前详情是**独立窗口** ⇒ 不关的话它会**盖在**容器页上面
@@ -13283,4 +14204,124 @@ pub fn file_view_show_for_test(st: &Rc<PanelState>, path: &str, content: &str) {
     let slot = st.docker_ui.borrow();
     let Some(ui) = slot.as_ref() else { return };
     show_file_window(ui, path, content);
+}
+
+/* ---------------- 阶段 210：镜像 / 卷的操作列（测试钩子） ---------------- */
+
+/// 测试钩子：**镜像表**（冒烟算坐标用）。
+pub fn images_view_for_test(st: &Rc<PanelState>) -> Option<gtk::TreeView> {
+    st.docker_ui.borrow().as_ref().map(|u| u.images_view.clone())
+}
+
+/// 测试钩子：**卷表**（冒烟算坐标用）。
+pub fn volumes_view_for_test(st: &Rc<PanelState>) -> Option<gtk::TreeView> {
+    st.docker_ui.borrow().as_ref().map(|u| u.volumes_view.clone())
+}
+
+/// 测试钩子：**镜像操作列的命中**（坐标级；跟真·手势**同一条路**）。
+///
+/// 返回 `(动作短名字, 镜像名)`。
+pub fn hit_images_action_at_for_test(st: &Rc<PanelState>, x: i32, y: i32) -> Option<(String, String)> {
+    let slot = st.docker_ui.borrow();
+    let ui = slot.as_ref()?;
+    let hit = hit_images_action_column(ui, &ui.images_view, x, y)?;
+    Some((image_action_key(hit.kind).to_string(), hit.image))
+}
+
+/// 测试钩子：**卷操作列的命中**（坐标级；跟真·手势同一条路）。
+pub fn hit_volume_action_at_for_test(st: &Rc<PanelState>, x: i32, y: i32) -> Option<(String, String)> {
+    let slot = st.docker_ui.borrow();
+    let ui = slot.as_ref()?;
+    let (kind, name) = hit_volumes_action_column(ui, &ui.volumes_view, x, y)?;
+    Some((volume_action_key(kind).to_string(), name))
+}
+
+/// 测试钩子：**派发一次镜像动作**（跳过坐标；给冒烟用）。
+pub fn dispatch_image_action_for_test(st: &Rc<PanelState>, image: &str, key: &str) {
+    let slot = st.docker_ui.borrow();
+    let Some(ui) = slot.as_ref() else { return };
+    let kind = match key {
+        "run" => ImageAction::Run,
+        "layers" => ImageAction::Layers,
+        "remove" => ImageAction::Remove,
+        _ => return,
+    };
+    dispatch_image_action(st, ui, kind, image);
+}
+
+/// 测试钩子：**派发一次卷动作**（跳过坐标；给冒烟用）。
+pub fn dispatch_volume_action_for_test(st: &Rc<PanelState>, name: &str) {
+    let slot = st.docker_ui.borrow();
+    let Some(ui) = slot.as_ref() else { return };
+    dispatch_volume_action(st, ui, VolumeAction::Open, name);
+}
+
+/// 测试钩子：**镜像层页**的行（`(层号, 指令, 占比, 大小)`）。
+pub fn image_layers_rows_for_test(st: &Rc<PanelState>) -> Vec<(String, String, String, String)> {
+    let slot = st.docker_ui.borrow();
+    let Some(ui) = slot.as_ref() else { return Vec::new() };
+    let mut out = Vec::new();
+    let model = ui.image_layers_store.clone();
+    if let Some(mut iter) = model.iter_first() {
+        loop {
+            let g = |c: i32| -> String { model.get(&iter, c) };
+            // ⚠️ **第 2 列是整数**（占比）⇒ 不能用 `g(2)`（那是取字符串）。
+            let pct: i32 = model.get(&iter, 2);
+            out.push((g(0), g(1), pct.to_string(), g(3)));
+            if !model.iter_next(&mut iter) {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// 测试钩子：**镜像层页**开着吗。
+pub fn image_layers_page_open_for_test(st: &Rc<PanelState>) -> bool {
+    let slot = st.docker_ui.borrow();
+    slot.as_ref()
+        .map(|u| u.work_stack.visible_child_name().as_deref() == Some(WORK_IMAGE_LAYERS))
+        .unwrap_or(false)
+}
+
+/// 测试钩子：**镜像层页**的标题（当前看的是哪个镜像）。
+pub fn image_layers_title_for_test(st: &Rc<PanelState>) -> String {
+    let slot = st.docker_ui.borrow();
+    slot.as_ref()
+        .map(|u| u.image_layers_title.text().to_string())
+        .unwrap_or_default()
+}
+
+/// 测试钩子：**卷内容页**的行（`(名字, 大小, 权限, 类型)`）。
+pub fn volume_files_rows_for_test(st: &Rc<PanelState>) -> Vec<(String, String, String, String)> {
+    let slot = st.docker_ui.borrow();
+    let Some(ui) = slot.as_ref() else { return Vec::new() };
+    let mut out = Vec::new();
+    let model = ui.volume_files_store.clone();
+    if let Some(mut iter) = model.iter_first() {
+        loop {
+            let g = |c: i32| -> String { model.get(&iter, c) };
+            out.push((g(0), g(1), g(2), g(3)));
+            if !model.iter_next(&mut iter) {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// 测试钩子：**卷内容页**开着吗。
+pub fn volume_files_page_open_for_test(st: &Rc<PanelState>) -> bool {
+    let slot = st.docker_ui.borrow();
+    slot.as_ref()
+        .map(|u| u.work_stack.visible_child_name().as_deref() == Some(WORK_VOLUME_FILES))
+        .unwrap_or(false)
+}
+
+/// 测试钩子：**卷内容页**的标题（当前看的是哪个卷）。
+pub fn volume_files_title_for_test(st: &Rc<PanelState>) -> String {
+    let slot = st.docker_ui.borrow();
+    slot.as_ref()
+        .map(|u| u.volume_files_title.text().to_string())
+        .unwrap_or_default()
 }

@@ -1198,10 +1198,24 @@ fn main() {
             dockerui::all_pages_in_workspace_for_test(&panel.st),
             "详情/日志/文件/终端 里有一块不在工作区 Stack 里"
         );
+        // ⚠️ **按「键」断言**（不是只比个数）：阶段 210 加了「镜像层页」与
+        //   「卷内容页」⇒ **每一页**都要有「← 返回列表」⇒ 少一颗就是漏了。
+        let back_keys = dockerui::back_button_keys_for_test(&panel.st);
+        let want_back_keys = [
+            dockerui::WORK_DETAIL,
+            dockerui::WORK_LOGS,
+            dockerui::WORK_FILES,
+            dockerui::WORK_PROJECT,
+            dockerui::WORK_IMAGE_LAYERS,
+            dockerui::WORK_VOLUME_FILES,
+        ];
         check!(
-            "㉝ 四页都有「← 返回列表」按钮",
-            dockerui::back_button_count_for_test(&panel.st) == 4,
-            format!("返回按钮有 {} 颗", dockerui::back_button_count_for_test(&panel.st))
+            "㉝ 每一页都有「← 返回列表」按钮",
+            back_keys.len() == want_back_keys.len()
+                && want_back_keys
+                    .iter()
+                    .all(|k| back_keys.iter().any(|x| x == k)),
+            format!("返回按钮={back_keys:?} 应当={want_back_keys:?}")
         );
         // ⚠️ **真的点那颗按钮**（不是直接调内部函数）⇒ 抓「用户点得到」。
         check!(

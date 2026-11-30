@@ -1817,6 +1817,300 @@ pub fn networks_cmd() -> String {
     "docker network ls --format '{{.Name}}|{{.Driver}}|{{.Scope}}' 2>&1".to_string()
 }
 
+/// 镜像的**层**（阶段 210）。
+///
+/// ⚠️ **参考 Davish 的镜像层表**（用户 2026-11-30 给了截图）：
+///   层号 / 指令（`ADD` / `CMD` / `RUN` / `ENV`…）/ 大小条 / 大小。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ImageLayer {
+    /// 层号（**0 是最新的那一层** ⇒ 跟 `docker history` 的顺序一致）。
+    pub index: usize,
+    /// 层的**指令**（如 `RUN /bin/sh -c …` / `ENV FOO=bar` / `CMD ["x"]`）。
+    pub command: String,
+    /// 这一层**自己**的大小（docker 的原文，如 `115.4MB` / `0B`）。
+    pub size: String,
+}
+
+/// 镜像层命令（`docker history`）。
+///
+/// ⚠️ **列的顺序**：`{{.ID}}` / `{{.CreatedSince}}` / `{{.CreatedBy}}` /
+///   `{{.Size}}` / `{{.Comment}}`。
+/// ⚠️ **为什么把 `Comment` 也带上**：`docker history` 的表格里有一列
+///   「注释」（`buildkit.dockerfile.v0` 之类）⇒ 有助于判断这层是谁建的。
+pub fn image_history_cmd(image: &str) -> String {
+    // ⚠️ **镜像名要单引号包起来**（名字里可能有 `:` / `/`）⇒ 但不能是
+    //   shell 的单引号（`\'` 在 shell 里不转义）⇒ 用 `sed` 把单引号换掉。
+    let safe = image.replace('\'', "");
+    format!(
+        "docker history --format '{{{{.ID}}}}|{{{{.CreatedSince}}}}|{{{{.CreatedBy}}}}|{{{{.Size}}}}|{{{{.Comment}}}}' '{safe}' 2>&1"
+    )
+}
+
+/// 解析 `docker history` 的输出 ⇒ 镜像层列表（**纯函数**）。
+///
+/// ⚠️ **怎么切字段**：`CreatedBy` 里**可能有 `|`**（如 `ENV A=b|c`）
+///   ⇒ **靠「数分隔符」切会错**（分隔符总数会变多）。
+///   ⇒ 改成**用 `Size` 段当锚点**：`Size` 一定是「数字 ＋ 单位」
+///   （`0B` / `115.4MB`）⇒ **不含 `|`** ⇒ 从右往左找**第一个像大小的段**
+///   就是它 ⇒ 它前面那一整段（到上一个 `|` 为止）＝ `CreatedBy`
+///   （**整段拿下来**，不能再切）⇒ 再前面是 `CreatedSince` / `ID`（用不上）。
+///
+/// ⚠️ **层号**：输出里**第一行就是最新的那一层** ⇒ 索引按输出顺序给
+///   （0、1、2… ⇒ 跟 Davish 截图里「0 ADD …」一致）。
+pub fn parse_image_layers(out: &str) -> Vec<ImageLayer> {
+    let mut v = Vec::new();
+    for line in out.lines() {
+        let line = line.trim_end_matches('\r');
+        if line.trim().is_empty() {
+            continue;
+        }
+        // ⚠️ **从右往左找 `Size` 段**（它是「数字＋单位」⇒ 不含 `|`）。
+        let seps: Vec<usize> = line.match_indices(SEP).map(|(i, _)| i).collect();
+        let mut size: Option<(usize, usize)> = None; // (起点, 终点)
+        for (k, &s) in seps.iter().enumerate().rev() {
+            let start = if k == 0 { 0 } else { seps[k - 1] + 1 };
+            let seg = line[start..s].trim();
+            if looks_like_size(seg) {
+                size = Some((start, s));
+                break;
+            }
+        }
+        let Some((size_start, size_end)) = size else {
+            continue;
+        };
+        // ⚠️ **`CreatedBy` 的起点与终点要**分别**定**（中间整段拿下来）：
+        //   - **起点**：**从左数第 2 个 `|` 之后** ⇒ `ID` 与 `CreatedSince`
+        //     **都不含 `|`**（ID 与时间）⇒ 这个位置是**准的**；
+        //     （第 3 个 `|` 是**终点** —— 因为 `CreatedBy` 自己可能含 `|`
+        //     ⇒ 终点只能靠 `Size` 那个锚点反推）
+        //   - **终点**：`Size` 段的**起点减一**（就是 `Size` 前面那个 `|`）。
+        // ⇒ 中间整段就是 `CreatedBy`（**它自己可能含 `|`** ⇒ 不能再切）。
+        let cmd_end = size_start.saturating_sub(1);
+        let cmd_start = if seps.len() >= 2 {
+            seps[1] + 1
+        } else {
+            0
+        };
+        v.push(ImageLayer {
+            // ⚠️ **层号按输出顺序给**（0 ＝ 最新的那一层）。
+            index: v.len(),
+            command: line[cmd_start..cmd_end].trim().to_string(),
+            size: line[size_start..size_end].trim().to_string(),
+        });
+    }
+    v
+}
+
+/// **这一段像不像「大小」**（纯函数）。
+///
+/// ⚠️ **为什么要专门判**：解析镜像层时要靠它当**锚点** ⇒
+///   `CreatedBy` 里可能有 `|`（`ENV A=b|c`）⇒ 不能靠数分隔符 ⇒
+///   得靠「大小长什么样」来定位。
+///   ⇒ 形状：**数字（可带小数）＋ 可选单位**（`B` / `kB` / `MB` / `GB`…）
+///   ⇒ 空段、`0B` 都算。
+fn looks_like_size(seg: &str) -> bool {
+    let s = seg.trim();
+    if s.is_empty() {
+        return false;
+    }
+    let num_end = s.find(|c: char| !(c.is_ascii_digit() || c == '.'));
+    let (num_s, unit) = match num_end {
+        Some(i) => (&s[..i], s[i..].trim().to_ascii_lowercase()),
+        None => (s, String::new()),
+    };
+    if num_s.is_empty() || num_s.parse::<f64>().is_err() {
+        return false;
+    }
+    // ⚠️ **单位只认 docker 真的会写的那几个**（`docker history` 的 `Size`）。
+    matches!(
+        unit.as_str(),
+        "" | "b" | "kb" | "mb" | "gb" | "tb" | "kib" | "mib" | "gib" | "tib"
+    )
+}
+
+/// **每一层的大小条百分比**（相对**最大**的那一层）（**纯函数** ⇒ 好测）。
+///
+/// ⚠️ **为什么以「最大层」为 100%**（而不是以镜像总大小为分母）：
+///   Docker 各层的大小**差几个数量级**（`ENV` 层是 `0B`，`RUN apt-get`
+///   能到几百 MB）⇒ 以总量为分母的话，小层全是 0 ⇒ **条子看不见** ⇒
+///   用户看不出「哪层大」⇒ **最大的那条占满**，其余按比例。
+/// ⚠️ **全是 0B 时**（纯 `FROM` 镜像）⇒ 一律 0（画出来是空条，不是 NaN）。
+pub fn layer_bar_percents(layers: &[ImageLayer]) -> Vec<i32> {
+    let max = layers
+        .iter()
+        .filter_map(|l| parse_size_bytes(&l.size))
+        .max()
+        .unwrap_or(0);
+    layers
+        .iter()
+        .map(|l| {
+            let b = parse_size_bytes(&l.size).unwrap_or(0);
+            if max == 0 {
+                0
+            } else {
+                ((b as f64 / max as f64) * 100.0).round() as i32
+            }
+        })
+        .collect()
+}
+
+/* ---------------- 阶段 210：卷的**挂载点**与**内容** ---------------- */
+
+/// 查卷的**挂载点**（`docker volume inspect`）。
+///
+/// ⚠️ **为什么问 docker 而不是猜路径**：`/var/lib/docker/volumes/<名>/_data`
+///   只是**默认布局** ⇒ 自定义 `--data-root` / rootless 模式下路径不一样 ⇒
+///   **问 docker 才准**。
+pub fn volume_mountpoint_cmd(name: &str) -> String {
+    format!(
+        "docker volume inspect --format '{{{{.Mountpoint}}}}' {} 2>&1",
+        crate::backend::checksum::sh_quote(name)
+    )
+}
+
+/// 解析 `docker volume inspect --format '{{.Mountpoint}}'` 的输出（**纯函数**）。
+///
+/// ⚠️ **只认绝对路径**：挂载点一定是绝对路径 ⇒ docker 的错误信息
+///   （`Error: no such volume`）会被自动挡掉。
+pub fn parse_volume_mountpoint(out: &str) -> Option<String> {
+    for line in out.lines() {
+        let l = line.trim();
+        if l.is_empty() {
+            continue;
+        }
+        if l.starts_with('/') {
+            return Some(l.to_string());
+        }
+    }
+    None
+}
+
+/// 列**挂载点目录**的命令（**直接 ls 宿主机路径**）。
+///
+/// ⚠️ **这条只在「是 root」时能用**（见 [`volume_ls_cmd`] 的说明）⇒
+///   真正的读取走 [`volume_ls_cmd`]（起临时容器）。
+pub fn list_mountpoint_cmd(path: &str) -> String {
+    format!(
+        "ls -lA -- {} 2>&1",
+        crate::backend::checksum::sh_quote(path)
+    )
+}
+
+/// **用临时容器列卷里的文件**的命令（阶段 210）。
+///
+/// ⚠️ **为什么不能直接 `ls` 宿主机上的挂载点**（实测踩过）：
+///   卷在宿主机上落在 `/var/lib/docker/volumes/<名>/_data` ⇒ **root 专属**
+///   （权限 0700）⇒ 普通账号跑 `ls` 直接「权限不够」⇒ 而本项目**不自动
+///   sudo**（项目红线：不会替用户提权）⇒ **只能借 docker 的力量**：
+///   起一个**临时容器**，把卷挂到 `/v`，用 `--user 0` 以容器里的 root 身份
+///   读（卷的内容对它可见）⇒ 读完容器自动消失（`--rm`）。
+///
+/// ⚠️ **为什么要 `--entrypoint /bin/sh`**：很多镜像的 ENTRYPOINT 是自己的
+///   程序（如 `postgres-entrypoint.sh`）⇒ 不覆盖的话它会**跑自己的逻辑**
+///   （还会打印一堆日志混进解析结果）⇒ 显式换成 shell。
+///
+/// ⚠️ **为什么要 `--user 0`**：镜像的默认用户可能不是 root ⇒ 读不了卷。
+pub fn volume_ls_cmd(volume: &str, image: &str) -> String {
+    // ⚠️ **整段引号包住**（`卷名:/v` 是**一个**参数 ⇒ 一个词）。
+    let mount = format!("{volume}:/v");
+    format!(
+        "docker run --rm --user 0 -v {m} --entrypoint /bin/sh {img} -c 'ls -lA /v' 2>&1",
+        m = crate::backend::checksum::sh_quote(&mount),
+        img = crate::backend::checksum::sh_quote(image),
+    )
+}
+
+/// **探路镜像的偏好顺序**（阶段 210）。
+///
+/// ⚠️ **为什么要挑一个镜像**：读卷里的内容 ⇒ 得**以容器的身份**去看 ⇒
+///   得有个**能跑 `/bin/sh`** 的本机镜像 ⇒ 优先挑「小而常见」的
+///   （alpine / busybox / debian…）⇒ 大概率第一个就成（省一次起容器的功夫）。
+const PROBE_IMAGE_REPOS: [&str; 6] = [
+    "alpine", "busybox", "debian", "ubuntu", "centos", "fedora",
+];
+
+/// **列出本机可用的探路镜像**（阶段 210）。
+///
+/// ⚠️ **只用本机已有的镜像**（`docker images` 列的就是本机的）⇒ **不会去
+///   pull** ⇒ 离线机器上也能用。
+pub async fn probe_images(session: &Handle<HostKeyHandler>) -> BackendResult<Vec<String>> {
+    let (code, out) = run_cmd(session, &images_cmd()).await?;
+    if code != 0 {
+        return Err(BackendError(classify_failure(&out)));
+    }
+    let imgs = parse_images(&out);
+    let mut v: Vec<String> = Vec::new();
+    // 先放「偏好仓库」的。
+    for repo in PROBE_IMAGE_REPOS {
+        for i in imgs.iter() {
+            if i.repository != repo || i.tag.is_empty() || i.tag == "<none>" {
+                continue;
+            }
+            let full = format!("{}:{}", i.repository, i.tag);
+            if !v.contains(&full) {
+                v.push(full);
+            }
+        }
+    }
+    // 再放其它本机镜像（**兜底** ⇒ 偏好仓库里没有时还有得用）。
+    for i in imgs.iter() {
+        if i.repository == "<none>" || i.tag.is_empty() || i.tag == "<none>" {
+            continue;
+        }
+        let full = format!("{}:{}", i.repository, i.tag);
+        if !v.contains(&full) {
+            v.push(full);
+        }
+    }
+    Ok(v)
+}
+
+/// 卷的**挂载点**（绝对路径）。
+pub async fn volume_mountpoint(
+    session: &Handle<HostKeyHandler>,
+    name: &str,
+) -> BackendResult<String> {
+    let (code, out) = run_cmd(session, &volume_mountpoint_cmd(name)).await?;
+    if code != 0 {
+        return Err(BackendError(classify_failure(&out)));
+    }
+    parse_volume_mountpoint(&out)
+        .ok_or_else(|| BackendError(tr("没找到这个卷的挂载点").to_string()))
+}
+
+/// 卷里的**文件列表**（**起临时容器读**，见 [`volume_ls_cmd`] 的说明）。
+///
+/// ⚠️ **逐个镜像试**：不是每个镜像都有 `/bin/sh`（distroless 之类就没有）
+///   ⇒ 挑一个跑 ⇒ 不行就换下一个 ⇒ **最多试 6 个**（别把用户等太久）。
+pub async fn list_volume_files(
+    session: &Handle<HostKeyHandler>,
+    name: &str,
+) -> BackendResult<Vec<ContainerFile>> {
+    let imgs = probe_images(session).await.unwrap_or_default();
+    let mut last = String::new();
+    for img in imgs.iter().take(6) {
+        let (code, out) = run_cmd(session, &volume_ls_cmd(name, img)).await?;
+        if code == 0 {
+            // ⚠️ **退出码 0 才算成功**（空目录也是 0 ⇒ 「空的卷」是合法结果）。
+            return Ok(parse_ls(&out));
+        }
+        last = out;
+    }
+    // ⚠️ **兜底**：直接 ls 挂载点（**只有 root / 有权限时**才行 ⇒ 失败就当没这回事）。
+    if let Ok(mp) = volume_mountpoint(session, name).await {
+        let (code, out) = run_cmd(session, &list_mountpoint_cmd(&mp)).await?;
+        if code == 0 {
+            return Ok(parse_ls(&out));
+        }
+    }
+    if imgs.is_empty() {
+        return Err(BackendError(
+            tr("这台机器上还没有镜像 ⇒ 起不了临时容器看卷里的内容").to_string(),
+        ));
+    }
+    Err(BackendError(classify_failure(&last)))
+}
+
 /// 一个镜像（阶段 115）。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ImageInfo {
@@ -1932,6 +2226,18 @@ pub async fn list_images(session: &Handle<HostKeyHandler>) -> BackendResult<Vec<
         return Err(BackendError(classify_failure(&out)));
     }
     Ok(parse_images(&out))
+}
+
+/// 取**镜像的层**（阶段 210）。
+pub async fn image_layers(
+    session: &Handle<HostKeyHandler>,
+    image: &str,
+) -> BackendResult<Vec<ImageLayer>> {
+    let (code, out) = run_cmd(session, &image_history_cmd(image)).await?;
+    if code != 0 {
+        return Err(BackendError(classify_failure(&out)));
+    }
+    Ok(parse_image_layers(&out))
 }
 
 /// 取**卷列表**（阶段 115）。
@@ -3604,6 +3910,143 @@ mod tests {
         assert!(vols.is_empty(), "字段不够的行不该被当成卷：{vols:?}");
         let nets = super::parse_networks("a|b\n");
         assert!(nets.is_empty(), "字段不够的行不该被当成网络：{nets:?}");
+    }
+
+    /* ---------------- 阶段 210：镜像的层 ---------------- */
+
+    #[test]
+    fn 镜像层命令走docker_history() {
+        let c = super::image_history_cmd("postgres:16-alpine");
+        assert!(c.contains("docker history"), "应当是 docker history：{c}");
+        assert!(c.contains("{{.CreatedBy}}"), "应当取指令：{c}");
+        assert!(c.contains("{{.Size}}"), "应当取大小：{c}");
+        assert!(c.contains("postgres:16-alpine"), "应当带上镜像名：{c}");
+    }
+
+    #[test]
+    fn 镜像层能解析() {
+        // ⚠️ **真 docker history 的格式**（实测）：
+        //   ID|CreatedSince|CreatedBy|Size|Comment
+        let out = "e40951803054|2 weeks ago|CMD [\"rustfs\"]|0B|buildkit.dockerfile.v0\n\
+                   <missing>|2 weeks ago|USER rustfs|1.2MB|buildkit.dockerfile.v0\n";
+        let v = super::parse_image_layers(out);
+        assert_eq!(v.len(), 2, "应当有两层：{v:?}");
+        assert_eq!(v[0].index, 0, "层号 0 是最新的那一层");
+        assert_eq!(v[0].command, "CMD [\"rustfs\"]");
+        assert_eq!(v[0].size, "0B");
+        assert_eq!(v[1].index, 1);
+        assert_eq!(v[1].command, "USER rustfs");
+        assert_eq!(v[1].size, "1.2MB");
+    }
+
+    #[test]
+    fn 镜像层里含竖线的指令不会拆错() {
+        // ⚠️ **`CreatedBy` 里可能有 `|`**（如 `ENV A=b|c`）⇒ 从前往后切
+        //   会把这一层拆成两截 ⇒ 必须**从后往前**数 4 段。
+        let out = "abc|2 weeks ago|ENV FOO=a|b|0B|buildkit\n";
+        let v = super::parse_image_layers(out);
+        assert_eq!(v.len(), 1, "应当只有一层：{v:?}");
+        assert_eq!(v[0].command, "ENV FOO=a|b", "指令不能被竖线切错");
+        assert_eq!(v[0].size, "0B");
+    }
+
+    #[test]
+    fn 镜像层的坏行丢掉() {
+        let v = super::parse_image_layers("Error response from daemon: No such image\n");
+        assert!(v.is_empty(), "错误信息不该被当成层：{v:?}");
+        let v2 = super::parse_image_layers("a|b|c\n");
+        assert!(v2.is_empty(), "字段不够的行不该被当成层：{v2:?}");
+    }
+
+    /// **大小条按「最大层」算比例**（阶段 210）。
+    ///
+    /// ⚠️ **为什么钉这条**：条子的**分母**是实现细节 ⇒ 一旦改成「以总量为
+    ///   分母」，小层（`0B` / `1.2MB`）就全变成 0 ⇒ 用户看不出「哪层大」。
+    #[test]
+    fn 镜像层大小条按最大层算比例() {
+        let layers = vec![
+            super::ImageLayer {
+                index: 0,
+                command: "CMD".into(),
+                size: "0B".into(),
+            },
+            super::ImageLayer {
+                index: 1,
+                command: "RUN".into(),
+                size: "100MB".into(),
+            },
+            super::ImageLayer {
+                index: 2,
+                command: "COPY".into(),
+                size: "50MB".into(),
+            },
+        ];
+        let p = super::layer_bar_percents(&layers);
+        assert_eq!(p, vec![0, 100, 50], "最大层占满、其余按比例：{p:?}");
+    }
+
+    /// **全是 0B 的镜像** ⇒ 条子不能算出怪值（阶段 210）。
+    #[test]
+    fn 镜像层全是零大小时条子是零() {
+        let layers = vec![super::ImageLayer {
+            index: 0,
+            command: "FROM".into(),
+            size: "0B".into(),
+        }];
+        assert_eq!(super::layer_bar_percents(&layers), vec![0]);
+    }
+
+    /// **卷的挂载点**：问 docker 要路径（阶段 210）。
+    #[test]
+    fn 卷挂载点命令走volume_inspect() {
+        let c = super::volume_mountpoint_cmd("pp_data");
+        assert!(c.contains("docker volume inspect"), "应当走 docker volume inspect：{c}");
+        assert!(c.contains(".Mountpoint"), "应当取 Mountpoint：{c}");
+        assert!(c.contains("'pp_data'"), "卷名要引号包住：{c}");
+    }
+
+    /// **挂载点的解析**：只认绝对路径（错误信息要挡掉）。
+    #[test]
+    fn 卷挂载点能解析() {
+        let v = super::parse_volume_mountpoint("/var/lib/docker/volumes/pp_data/_data\n");
+        assert_eq!(
+            v.as_deref(),
+            Some("/var/lib/docker/volumes/pp_data/_data")
+        );
+        // ⚠️ **docker 的错误信息不能被当成路径**。
+        assert!(super::parse_volume_mountpoint("Error: no such volume: pp_data\n").is_none());
+        assert!(super::parse_volume_mountpoint("").is_none());
+    }
+
+    /// **卷名要防注入**（阶段 210）。
+    #[test]
+    fn 卷名防注入() {
+        let c = super::volume_mountpoint_cmd("a'; touch /tmp/pwned; echo '");
+        let expect = "'a'\\''; touch /tmp/pwned; echo '\\''";
+        assert!(c.contains(expect), "卷名没转义：{c}");
+    }
+
+    /// **列卷里的文件**：**起临时容器**读（宿主机上的挂载点是 root 专属）。
+    #[test]
+    fn 列卷内容走临时容器() {
+        let c = super::volume_ls_cmd("pp_data", "alpine:latest");
+        assert!(c.contains("docker run"), "应当起临时容器：{c}");
+        assert!(c.contains("--rm"), "读完要自动删掉：{c}");
+        assert!(c.contains("--user 0"), "要以容器里的 root 读：{c}");
+        assert!(c.contains("-v 'pp_data:/v'"), "卷要挂进去：{c}");
+        assert!(c.contains("--entrypoint /bin/sh"), "要覆盖镜像自己的入口：{c}");
+        assert!(c.contains("ls -lA /v"), "要列目录：{c}");
+    }
+
+    /// **卷名 / 镜像名要防注入**（阶段 210）。
+    #[test]
+    fn 列卷内容的参数防注入() {
+        let c = super::volume_ls_cmd("a'; touch /tmp/pwned; echo '", "img:1");
+        assert!(
+            c.contains("'a'\\''; touch /tmp/pwned; echo '\\''"),
+            "卷名没转义：{c}"
+        );
+        assert!(c.contains("'img:1'"), "镜像名要引号包住：{c}");
     }
 
 
