@@ -266,6 +266,12 @@ pub fn count_button(text: &str) -> gtk::Button {
 pub struct NavItem {
     /// 整颗按钮（挂进导航栏）。
     pub root: gtk::ToggleButton,
+    /// **项名标签**（图标右边那个）。
+    ///
+    /// ⚠️ **留着句柄是为了量「字装不装得下」**（阶段 211）：窗口矮的时候
+    ///   GTK 会压缩导航项 ⇒ 字被裁 ⇒ 冒烟要能读到「这一项的文字有多高」
+    ///   才能断言「没被裁」。
+    pub text_label: gtk::Label,
     /// 计数标签（刷新时改它的文字）。
     pub count: gtk::Label,
     /// 项的文字（**留着** ⇒ 冒烟能读「这一项叫什么」；按钮自己的
@@ -307,6 +313,7 @@ pub fn nav_item(icon: Option<&str>, label: &str, count: usize) -> NavItem {
     b.set_child(Some(&row));
     NavItem {
         root: b,
+        text_label: lbl,
         count: cnt,
         label: label.to_string(),
     }

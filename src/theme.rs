@@ -1232,9 +1232,17 @@ const COMPONENTS: &str = r#"
      @pp_accent; }`（0,1,1）⇒ 这里写 `.pp-nav-item:checked`（0,2,0）才赢得过
      它；同理 `button:checked label { color: @pp_on_accent; }`（0,1,2）要靠
      `.pp-nav-item:checked label`（0,2,1）压住（淡底 ⇒ 字要回正常色）。 */
-.pp-nav-rail {
+/* ⚠️ **阶段 211：边框挪到**滚动容器**上**（原来在 `.pp-nav-rail` 上）。
+   侧栏现在裹了一层竖向滚动容器（窗口矮的时候**滚**，而不是把标题压扁）
+   ⇒ 边框留在内容里的话，**一滚动边框就跟着滚走了** ⇒ 右侧的分割线会时有时无。
+   ⇒ 边框画在**滚动容器**上（它是固定的那一层）。 */
+.pp-nav-scroll {
   background-color: @pp_bg;
   border-right: 1px solid @pp_border;
+  min-width: 168px;
+}
+.pp-nav-rail {
+  background-color: @pp_bg;
   min-width: 168px;
   padding: 6px 4px 10px 4px;
 }

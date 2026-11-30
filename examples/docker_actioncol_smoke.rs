@@ -204,6 +204,22 @@ fn main() {
     dockerui::set_rows_for_test(&panel.st, fake_containers());
     pump(200);
 
+    // ⚠️ **阶段 211：双行名称格的第二行不许被切**（用户 2026-11-30 报的
+    //   「字没显示全」：容器表第一行的第二行「N 个容器」被行边界切掉一半）。
+    //
+    //   ⇒ 判据是「**溢出量**」：内容底 − 格子底（安全网之前算的）
+    //   ⇒ **正数 = 行高量小了** ⇒ 0 = 没被切。
+    //   ⇒ 假数据里那个 compose 项目行第二行是「N 个容器」（**中文**）
+    //   ⇒ 中文行高比拉丁高 ⇒ 它就是最容易把行撑破的那一行。
+    let (drawn, overflow) = dockerui::container_name_cell_overflow_for_test(&panel.st)
+        .expect("容器表应当有名称列的渲染器");
+    println!("[信息] 名称格画了 {drawn} 格｜最大溢出 {overflow}px");
+    assert!(drawn > 0, "名称格一格都没画 ⇒ 断言没有意义");
+    assert_eq!(
+        overflow, 0,
+        "❌ 名称格的第二行本来会被切：溢出 {overflow}px ⇒ 行高量小了"
+    );
+
     // ---- ⓪ 真实分配宽度：窄窗与宽窗都必须完整显示操作列 ----
     //
     // ⚠️ **判据是「按表格的实际分配宽度」的**，不是写死一组列名：

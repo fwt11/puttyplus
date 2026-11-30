@@ -1305,6 +1305,8 @@ pub struct DockerUi {
     ///   一条缝 ⇒ 光看截图会以为「设计就是这样」⇒ 必须有个**能钉住宽度**
     ///   的判据（见 `nav_widths_for_test`）。
     nav_rail: gtk::Box,
+    /// **侧栏的竖向滚动容器**（阶段 211：窗口矮的时候**滚**，别压扁）。
+    nav_scroll: gtk::ScrolledWindow,
     /// 搜索词（空 = 不过滤）。
     search: RefCell<String>,
     /// 正在刷新（防重入：慢命令不能叠加）。
@@ -5124,8 +5126,29 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     //
     //   ⇒ `Paned` 不看「可扩展」：**分割线左边固定 180px，右边吃剩下的**
     //      ⇒ 宽度确定 ⇒ 而且用户还能**拖分割线**改宽（跟主窗口左栏一致）。
+    // ⚠️ **阶段 211：侧栏要能滚动**（用户 2026-11-30：「红框框出来的字都没
+    //   显示全」）。
+    //
+    //   **根因**：窗口**矮**的时候侧栏装不下 ⇒ GTK4 的 `GtkBox` 会**压缩**
+    //   孩子 ⇒ 分组标题（「容器」「镜像」「卷」「网络」）被**压扁**
+    //   ⇒ **字被裁掉一半**（实测：420px 高的窗口里，「卷」那个标题只画了
+    //   上半截；分配高度 **21px** < 自然高度 **27px**）。
+    //
+    //   ⇒ 修法：**给侧栏套一层竖向滚动容器** ⇒ 内容保持自然高度（谁都不被
+    //   压扁）⇒ 装不下时**滚**，而不是**压**。
+    //
+    //   ⚠️ `propagate-natural-height = true` ⇒ 滚动容器**不反过来**把窗口撑高
+    //   （否则窗口永远「装得下」⇒ 永远不会出现滚动条 ⇒ 白套一层）。
+    //   ⚠️ `overlay_scrolling = true` ⇒ 滚动条**浮在内容上** ⇒ 侧栏宽度
+    //   **不会因为滚动条出现与否而变**（否则表格会跟着抖一下）。
+    let nav_scroll = gtk::ScrolledWindow::new();
+    nav_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    nav_scroll.set_propagate_natural_height(true);
+    nav_scroll.set_overlay_scrolling(true);
+    nav_scroll.set_child(Some(&nav_rail));
+    nav_scroll.add_css_class("pp-nav-scroll");
     let body = gtk::Paned::new(gtk::Orientation::Horizontal);
-    body.set_start_child(Some(&nav_rail));
+    body.set_start_child(Some(&nav_scroll));
     body.set_end_child(Some(&right));
     body.set_position(NAV_RAIL_W);
     // ⚠️ **窗口变宽 ⇒ 变的是右边**（左栏保持窄，跟主窗口左栏一个脾气）；
@@ -5198,6 +5221,7 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
             nav_sec_networks,
         ]),
         nav_rail: nav_rail.clone(),
+        nav_scroll: nav_scroll.clone(),
         search: RefCell::new(String::new()),
         busy: Cell::new(false),
         spin,
@@ -8775,6 +8799,131 @@ fn nav_items_text(items: &[crate::uikit::NavItem]) -> Vec<String> {
         .iter()
         .map(|it| format!("{} {}", it.label, it.count.text()))
         .collect()
+}
+
+/// 测试钩子：侧栏分组标题的「**分配高 / 最小高 / 自然高**」（阶段 211）。
+///
+/// ⚠️ **为什么要有**：窗口**矮**的时候侧栏装不下 ⇒ GTK4 的 Box 会**压缩**
+///   孩子 ⇒ 标题被**压扁**（字被裁掉一半，用户 2026-11-30 报「字没显示全」）
+///   ⇒ **分配高 < 自然高** 就是「被压扁了」⇒ 冒烟拿它当判据。
+///
+/// ⚠️ **`measure` 给的是四个值**：(最小高, 自然高, 最小宽, 自然宽)
+///   ⇒ **自然高是索引 1**（曾把索引 2 当自然高 ⇒ 误判「没被压扁」）。
+pub fn nav_section_heights_for_test(st: &Rc<PanelState>) -> Vec<(String, i32, i32, i32)> {
+    let slot = st.docker_ui.borrow();
+    let Some(ui) = slot.as_ref() else { return Vec::new() };
+    let secs = ui.nav_sections.borrow();
+    secs.iter()
+        .map(|l| {
+            // ⚠️ **按「实际分到的宽度」测**（不是 -1）⇒ 才是真实约束下的
+            //   最小/自然高度（宽度不同 ⇒ 换行 ⇒ 高度不同）。
+            let (min_h, nat_h, _, _) = l.measure(gtk::Orientation::Vertical, l.width());
+            (l.text().to_string(), l.height(), min_h, nat_h)
+        })
+        .collect()
+}
+
+/// 一个标签的**文字**有多高（像素；**不含** margin）。
+///
+/// ⚠️ **为什么要单独算**：标签的「自然高度」里**含 margin** ⇒ 直接拿它跟
+///   分配高度比，会被 margin 骗过去（分配高度比自然高度小 ⇒ 看着像被裁了，
+///   其实是 margin 被挤掉了 ⇒ **字其实好好的**）。⇒ 减掉 margin 才是
+///   「字真正需要的高度」。
+fn label_text_height(label: &gtk::Label) -> i32 {
+    // ⚠️ **用「墨迹底」而不是「布局高」**：布局高含上下留白（leading），
+    //   而留白被挤掉**不影响字看不看得见** ⇒ 拿布局高当判据会**误报**。
+    //   ⇒ 只要「墨迹底」还在分配范围里，字就是**完整**的。
+    let layout = label.create_pango_layout(Some(&label.text()));
+    let (ink, _logical) = layout.pixel_extents();
+    (ink.y() + ink.height()).max(0)
+}
+
+/// 测试钩子：侧栏**分组标题 / 导航项**的「**字装得下吗**」（阶段 211）。
+///
+/// 返回 `[(文字, 分配高, 文字需要高, 装得下吗), …]`。
+///
+/// ⚠️ **判据是「分配高 ≥ 文字需要高」**：不够 ⇒ 字被**裁掉**（GTK 会把
+///   标签画在自己的分配范围里 ⇒ 超出的部分看不见）。
+///   ⇒ 这才是「字没显示全」的**结构不变式**（不靠肉眼看截图）。
+pub fn nav_text_fit_for_test(st: &Rc<PanelState>) -> Vec<(String, i32, i32, bool)> {
+    let slot = st.docker_ui.borrow();
+    let Some(ui) = slot.as_ref() else { return Vec::new() };
+    let mut out = Vec::new();
+    for l in ui.nav_sections.borrow().iter() {
+        let need = label_text_height(l);
+        out.push((
+            l.text().to_string(),
+            l.height(),
+            need,
+            l.height() >= need,
+        ));
+    }
+    for group in [
+        &ui.nav_container_items[..],
+        &ui.nav_image_items[..],
+        &ui.nav_volume_items[..],
+        &ui.nav_network_items[..],
+    ] {
+        for it in group.iter() {
+            let l = &it.text_label;
+            let need = label_text_height(l);
+            out.push((
+                it.label.clone(),
+                l.height(),
+                need,
+                l.height() >= need,
+            ));
+        }
+    }
+    out
+}
+
+/// 测试钩子：容器表「**双行名称格**」的绘制情况（阶段 211）。
+///
+/// 返回 **(画过多少格, 最大溢出)**：
+/// - 画过多少格：0 ⇒ 一格都没画 ⇒ 断言没有意义（别拿空数据当通过）；
+/// - 最大溢出：**正数 = 行高不够 ⇒ 第二行本来会被切掉**（用户 2026-11-30
+///   报的那个 bug）⇒ 0 = 没被切。
+pub fn container_name_cell_overflow_for_test(st: &Rc<PanelState>) -> Option<(u32, i32)> {
+    let slot = st.docker_ui.borrow();
+    let ui = slot.as_ref()?;
+    let r = ui.name_renderer.as_ref()?;
+    Some((r.draw_count(), r.worst_overflow()))
+}
+
+/// 测试钩子：侧栏**栏体**的「分配高 / 最小高 / 自然高」（阶段 211）。
+///
+/// ⚠️ **为什么要有**：要分清「**视口把内容压扁了**」还是「**栏体的最小高
+///   本来就小**」⇒ 前者要改滚动容器，后者要改栏体里的控件。
+pub fn nav_rail_heights_for_test(st: &Rc<PanelState>) -> (i32, i32, i32) {
+    let slot = st.docker_ui.borrow();
+    let Some(ui) = slot.as_ref() else { return (0, 0, 0) };
+    let (min_h, nat_h, _, _) = ui.nav_rail.measure(gtk::Orientation::Vertical, -1);
+    (ui.nav_rail.height(), min_h, nat_h)
+}
+
+/// 测试钩子：侧栏**导航项**的「**分配高 / 最小高 / 自然高**」（阶段 211）。
+///
+/// ⚠️ **为什么要有**：窗口矮的时候侧栏装不下 ⇒ GTK4 会**压缩**导航项 ⇒
+///   **文字被裁**（用户 2026-11-30 报「字没显示全」）⇒
+///   分配高 < 自然高 ⇒ 就是「被压扁了」。
+pub fn nav_item_heights_for_test(st: &Rc<PanelState>) -> Vec<(String, i32, i32, i32)> {
+    let slot = st.docker_ui.borrow();
+    let Some(ui) = slot.as_ref() else { return Vec::new() };
+    let mut out = Vec::new();
+    for group in [
+        &ui.nav_container_items[..],
+        &ui.nav_image_items[..],
+        &ui.nav_volume_items[..],
+        &ui.nav_network_items[..],
+    ] {
+        for it in group.iter() {
+            let (min_h, nat_h, _, _) =
+                it.root.measure(gtk::Orientation::Vertical, it.root.width());
+            out.push((it.label.clone(), it.root.height(), min_h, nat_h));
+        }
+    }
+    out
 }
 
 /// 测试钩子：**左侧导航的四个分组**（阶段 201，对标 Davish 的侧栏）。
