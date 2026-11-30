@@ -5805,6 +5805,14 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
                     }
                     // ⚠️ **换容器了** ⇒ 容器终端也得换（它显示的是**这个
                     //    容器**的 shell）。
+                    //
+                    // ⚠️ **阶段 209：只换内容，**不换页**（用户 2026-11-30 报
+                    //   的「右键单击就进终端了，右键菜单出不来」）：
+                    //   以前这里调 `open_container_terminal` ⇒ 它**总是**换页
+                    //   ⇒ **右键挪一下光标**（换选中行）就把用户拽到终端页 ⇒
+                    //   而右键菜单的弹层挂在树上 ⇒ 树被藏 ⇒ 菜单弹不出来。
+                    //   ⇒ 现在用 `switch_terminal_content`（只换内容）⇒ 阶段
+                    //   152 的承诺（换容器不闪）还在，但**不抢页面**。
                     if u.term_name.borrow().as_str() != n && u.term_running.get() {
                         // ⚠️ **只停通道，不关窗口**（阶段 152）⇒ 用户看到
                         //   的是同一个窗口里换了个容器（而不是窗口闪一下
@@ -5813,7 +5821,7 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
                         u.term_running.set(false);
                         // 终端页建过 ⇒ 给新容器起一条。
                         if u.term_page_ready.get() {
-                            open_container_terminal(&st, &u, &n);
+                            switch_terminal_content(&st, &u, &n);
                         }
                     }
                     load_detail(&st, &u, &n);
@@ -7296,6 +7304,28 @@ fn open_container_terminal(st: &Rc<PanelState>, ui: &Rc<DockerUi>, name: &str) {
         goto_work_page(ui, WORK_TERM);
         return;
     }
+    switch_terminal_content(st, ui, name);
+    // ⚠️ **显式进终端**（双击 / Enter / 菜单「进入容器」）⇒ **换页**。
+    goto_work_page(ui, WORK_TERM);
+}
+
+/// **把容器终端的**内容**换成另一个容器**（**不换页**）。
+///
+/// ⚠️ **为什么要有这个"只换内容"的版本**（阶段 209，用户 2026-11-30 报的
+///   「右键单击就进终端了，右键菜单出不来」）：
+///
+///   以前只有一个 `open_container_terminal` ⇒ 它**总是** `goto_work_page`
+///   ⇒ 「换容器 ⇒ 终端也跟着换」（阶段 152 的承诺：换容器不闪）这条**也顺带
+///   把用户拽到了终端页** ⇒ 而右键菜单的弹层是**挂在树上**的 ⇒ 树被藏起来
+///   ⇒ **菜单弹不出来**（用户：「右键菜单很多时候出不来，因为右键单击就进
+///   终端了」）。
+///
+///   ⇒ 现在分成两半：
+///   - **显式进终端**（双击 / Enter / 菜单「进入容器」）⇒ 换页（用户就是要
+///     看终端 ⇒ 换页是对的）；
+///   - **换容器跟随**（选中行变了 ⇒ 终端内容跟着换）⇒ **只换内容，不换页**
+///     （用户还站在列表页上 ⇒ 不该被拽走）。
+fn switch_terminal_content(st: &Rc<PanelState>, ui: &Rc<DockerUi>, name: &str) {
     // ⚠️ **换容器了** ⇒ 旧的会话要收掉（不然容器里留着孤儿 shell）
     //   ⇒ 但**终端控件留着**（`start_term_session` 自己会停旧通道）
     //   ⇒ 用户看到的是同一页里换了个容器。
@@ -7306,7 +7336,6 @@ fn open_container_terminal(st: &Rc<PanelState>, ui: &Rc<DockerUi>, name: &str) {
     ensure_term_page(st, ui, name);
     // ⚠️ **页头标题跟着容器名走**（重连后也是对的）。
     ui.term_title.set_text(&trf!("容器终端 · {n}", n = name));
-    goto_work_page(ui, WORK_TERM);
     // ⚠️ **阶段 208：起会话要等控件真的量到尺寸**（见 `start_term_when_ready`）。
     start_term_when_ready(st, ui, name);
 }
@@ -9158,6 +9187,7 @@ pub fn term_running_for_test(st: &Rc<PanelState>) -> bool {
     let slot = st.docker_ui.borrow();
     slot.as_ref().map(|u| u.term_running.get()).unwrap_or(false)
 }
+
 
 /// 测试钩子：容器内终端**屏幕上**的字（冒烟用它验「真的有回显」）。
 pub fn term_screen_for_test(st: &Rc<PanelState>) -> String {
@@ -13004,6 +13034,13 @@ pub fn goto_list_page_for_test(st: &Rc<PanelState>) {
     let slot = st.docker_ui.borrow();
     let Some(ui) = slot.as_ref() else { return };
     goto_work_page(ui, WORK_LIST);
+}
+
+/// 测试钩子：**亮出终端页**（模拟「右键菜单 ⇒ 进入容器」的结果）。
+pub fn goto_term_page_for_test(st: &Rc<PanelState>) {
+    let slot = st.docker_ui.borrow();
+    let Some(ui) = slot.as_ref() else { return };
+    goto_work_page(ui, WORK_TERM);
 }
 
 /// 测试钩子：**选中**某个卷行（走真实的 `set_cursor` ⇒ 触发真实的

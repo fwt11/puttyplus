@@ -2358,6 +2358,84 @@ fn main() {
                 shot(&format!("{base}-term.png"));
             }
 
+            // ================= ⑯之二 组：阶段 209 —— 换选中行**不得**把用户拽进终端页 =================
+            //
+            // ⚠️ **用户 2026-11-30 报的**：
+            //   「我通过右键菜单进入容器A的命令行，然后返回，然后单击（无论左键
+            //     还是右键）其他容器，都会进入这个容器的命令行」
+            //
+            // ⚠️ **根因**：`cursor_changed` 里「换容器 ⇒ 容器终端也跟着换」
+            //   （阶段 152 的承诺：换容器不闪）那一段调的是 `open_container_terminal`
+            //   ⇒ 它**总是** `goto_work_page(WORK_TERM)` ⇒ **顺带把用户拽到
+            //   终端页** ⇒ 而右键菜单的弹层是**挂在树上**的 ⇒ 树被藏 ⇒
+            //   **右键菜单弹不出来**（用户：「右键菜单很多时候出不来」）。
+            //
+            // ⇒ 修法：拆成两半 —— 「换容器跟随」**只换内容、不换页**；
+            //   **显式进终端**（双击 / Enter / 菜单「进入容器」）才换页。
+            //
+            // ⚠️ **这一组紧跟在「容器内终端开起来了」之后** ⇒ 终端会话是
+            //   **真开着**的（真连了服务器）⇒ 正是用户描述的那个状态。
+            {
+                // ---- 前提：终端正开着（上面刚开起来）⇒ 工作区在终端页 ----
+                check!(
+                    "⑯之二 终端开着时工作区在终端页",
+                    dockerui::work_page_for_test(&panel2.st) == "term",
+                    format!("工作区页是 {:?}", dockerui::work_page_for_test(&panel2.st))
+                );
+
+                // ---- 返回列表页（**终端会话还在** —— 源码就是 `goto_work_page`）----
+                dockerui::goto_list_page_for_test(&panel2.st);
+                pump(300);
+                check!(
+                    "⑯之二 返回列表页后，工作区在列表页（终端会话还在）",
+                    dockerui::work_page_for_test(&panel2.st) == "list"
+                        && dockerui::term_running_for_test(&panel2.st),
+                    format!(
+                        "工作区页是 {:?}，终端开着={}",
+                        dockerui::work_page_for_test(&panel2.st),
+                        dockerui::term_running_for_test(&panel2.st)
+                    )
+                );
+
+                // ---- 换一个容器行（**单击别的容器**：左键单击也改光标 ⇒ 走同一条路）----
+                let other = dockerui::containers_for_test(&panel2.st)
+                    .iter()
+                    .map(|c| c.name.clone())
+                    .find(|n| *n != name);
+                if let Some(other_name) = other {
+                    dockerui::select_container_for_test(&panel2.st, &other_name);
+                    pump(500);
+                    check!(
+                        "⑯之二 单击别的容器**不会**把用户拽进终端页",
+                        dockerui::work_page_for_test(&panel2.st) == "list",
+                        format!(
+                            "工作区页变成了 {:?}（这就是用户说的「单击一下就进命令行」）",
+                            dockerui::work_page_for_test(&panel2.st)
+                        )
+                    );
+                    // 换回原来那个（后面的用例还要用它）。
+                    dockerui::select_container_for_test(&panel2.st, &name);
+                    pump(300);
+                } else {
+                    check!(
+                        "⑯之二 有第二个容器可切（否则这条断言没意义）",
+                        false,
+                        "远端只有一个容器 ⇒ 切不了行"
+                    );
+                }
+
+                // ---- 对照：**显式**进终端仍然要换页（双击那条路没被改坏）----
+                dockerui::goto_term_page_for_test(&panel2.st);
+                pump(200);
+                check!(
+                    "⑯之二 显式进终端仍然换到终端页",
+                    dockerui::work_page_for_test(&panel2.st) == "term",
+                    "显式进终端没换页 ⇒ 功能改坏了"
+                );
+                dockerui::goto_list_page_for_test(&panel2.st);
+                pump(200);
+            }
+
             // ---- 关掉 ⇒ 远端不许留孤儿 `docker exec` ----
             dockerui::stop_terminal_for_test(&panel2.st);
             let mut waited3 = 0;
