@@ -94,8 +94,21 @@ jobs:
           echo "CARGO_HOME=/opt/rust/cargo" >> "$GITHUB_ENV"
           echo "/opt/rust/cargo/bin" >> "$GITHUB_PATH"
 
-      - name: 缓存 cargo 与 target
-        uses: actions/cache@v4
+      - name: 缓存 cargo 与 target（**只恢复，不保存**）
+        # ⚠️⚠️ **2026-12-01 改：拆成 restore / save 两步**。
+        #
+        #   原来用 `actions/cache@v4`（恢复 ＋ **post 步骤保存**）⇒ **run
+        #   被取消时，post 步骤照样会把半成品 target/ 存进缓存** ⇒
+        #   下一轮恢复它 ⇒ 编出来的是**坏东西**。
+        #   ⚠️ 这不是假设：2026-11-30 那天连着推了三笔（ca1e9ed / 3a1ec4e /
+        #   408e65d）⇒ `concurrency` 把前两轮**取消**了 ⇒ 它们的半成品
+        #   正好落在**同一个 cache key**（key 里带 Cargo.lock 的哈希，这三笔
+        #   的 Cargo.lock 一样）⇒ 最后一轮（amd64）恢复到半成品 ⇒
+        #   **挂在「编译（release）」**（exit 101）。
+        #   ⇒ 现在：**`cache/restore` 不会写缓存**；保存挪到下面的
+        #   「保存缓存」步骤，且 `if: success()` ⇒ **半成品永远进不了缓存**。
+        id: cache-restore
+        uses: actions/cache/restore@v4
         with:
           path: |
             /opt/rust/cargo/registry
@@ -103,11 +116,9 @@ jobs:
             target
           # ⚠️ 键里**必须带架构**：ARM 与 x86 的 target/ 里是不同架构的产物，
           #    共用一个缓存 key 会互相覆盖（偶尔会编出跑不起来的二进制）。
-          # ⚠️ **键尾的 v2 是 2026-11 加的**：上一轮 run 编译到一半被取消时，
-          #    "Post 缓存"照样把**半成品 target/** 存进了缓存 ⇒ 下一轮恢复它
-          #    之后跑的是坏掉的测试二进制 ⇒ 整个测试进程 abort（失败名单是空的，
-          #    看着像"玄学"）。换键 ⇒ 旧的那份污染缓存自然作废。
-          key: cargo-${{ runner.os }}-${{ matrix.arch }}-v2-${{ hashFiles('Cargo.lock') }}
+          # ⚠️ **键尾的 v3 是 2026-12-01 加的**：v2 那份**已经被半成品污染**
+          #    （见上）⇒ 换键 ⇒ 旧的那份自然作废。
+          key: cargo-${{ runner.os }}-${{ matrix.arch }}-v3-${{ hashFiles('Cargo.lock') }}
 
       - name: 装 Zig 0.17（编译 libghostty-vt 要用）
         # ⚠️ **ghostty 现在是默认特性**（阶段 4，用户拍板「Linux 默认就带
@@ -219,6 +230,22 @@ jobs:
           name: build-log-${{ matrix.arch }}
           path: /tmp/build.log
           if-no-files-found: warn
+
+      - name: 保存缓存（**只在这一步成功之后**）
+        # ⚠️ **必须放在编译之后**：依赖都在那一步编好了。
+        # ⚠️ **`if: success()`** 是这套改动的核心：编译失败 / run 被取消
+        #    ⇒ **不保存** ⇒ 下一轮不会拿到半成品（见上面那段注释）。
+        # ⚠️ **缓存命中时不重复保存**（`cache/save` 对已存在的 key 会报错）。
+        # ⚠️ `continue-on-error`：缓存只是省时间，**不该把 CI 拖红**。
+        if: steps.cache-restore.outputs.cache-hit != 'true' && success()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            /opt/rust/cargo/registry
+            /opt/rust/cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ matrix.arch }}-v3-${{ hashFiles('Cargo.lock') }}
 
       - name: 摘掉弱符号的 glibc 版本要求
         # ⚠️ Rust 的 std 弱引用了 pidfd_spawnp / pidfd_getpid（glibc 2.39 才有）。
