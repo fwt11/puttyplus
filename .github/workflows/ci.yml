@@ -184,7 +184,17 @@ jobs:
         #    才能下载，没注解的话网页上只有一句「Process completed with exit
         #    code 1」⇒ 等于什么都不知道（跟 ci-windows.yml 同款做法）。
         #    ⇒ **一条**多行注解（换行写 %0A、% 写 %25）⇒ 匿名可读。
+        #
+        # ⚠️⚠️ **2026-11-30 晚修（真凶）**：`set -e` **把这段逻辑整段跳过了**
+        #    —— GitHub 的默认 shell 是 **`bash -e`** ⇒ 脚本里
+        #    `cargo build | tee` 一失败就**当场退出**（退出码 = 管道状态）⇒
+        #    后面的 `::error::` **根本没机会执行** ⇒ 2026-11-30 那轮 CI
+        #    （amd64 exit 101 / arm64 exit 2）**一条注解都没有**（页面上只有
+        #    「Process completed with exit code N」）⇒ 等于白加。
+        #    ⇒ **先把 -e 关掉**：`set +e`（`-e` 是 GitHub 给的，不是我们要的）；
+        #    失败时由下面这段自己 `exit 1`。
         run: |
+          set +e
           set -uo pipefail
           cargo build --release --locked 2>&1 | tee /tmp/build.log
           rc=${PIPESTATUS[0]}
@@ -199,6 +209,16 @@ jobs:
             echo "::error::$msg"
             exit 1
           fi
+
+      - name: 上传编译日志（失败时）
+        # ⚠️ **注解可能被截断**（GitHub 对单条注解有长度上限）⇒ **再留一份
+        #    原始日志**当产物 ⇒ 匿名就能下载（run 级日志要 admin 才行）。
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-${{ matrix.arch }}
+          path: /tmp/build.log
+          if-no-files-found: warn
 
       - name: 摘掉弱符号的 glibc 版本要求
         # ⚠️ Rust 的 std 弱引用了 pidfd_spawnp / pidfd_getpid（glibc 2.39 才有）。
