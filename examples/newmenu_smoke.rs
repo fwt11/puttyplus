@@ -292,7 +292,7 @@ fn main() {
         //
         // ⚠️ **阶段 199**：页签栏右端那颗「＋」按钮**撤了**（用户 2026-11-28
         //   22:47 截图 ⇒ 「这按钮就不要了」）⇒ 菜单改从**右键**出来 ⇒
-        //   这里走的是**同一条路径**（`open_new_menu_for_test`）。
+        //   这里走的是**同一条路径**（`right_click_new_menu_for_test`）。
         //
         // ⚠️ 弹层要能 popup，控件必须在一个**真实窗口**里。
         let win = gtk::Window::new();
@@ -304,7 +304,38 @@ fn main() {
 
         let st = tabs.current_panel_state().expect("应当有会话状态");
         let sub = st.sub_tabs.borrow().clone().expect("连接页应当有子标签栏");
-        let opened = sub.open_new_menu_for_test();
+
+        // ---- 阶段 212：右键落在**工作区**里 ⇒ **不该**弹这个菜单 ----
+        //
+        // ⚠️ **为什么钉这一条**（用户 2026-11-30 报）：那个手势挂在**整个
+        //   notebook** 上 ⇒ 右键落在工作区里（容器工作台的镜像 / 卷表…）
+        //   也会**冒泡**上来 ⇒ 弹出「新建终端 / 新建数据库连接…」这种
+        //   跟当前界面毫不相干的全局菜单 ⇒ 现在只有**页签栏**上的右键算数。
+        {
+            let h = sub
+                .tab_bar_height_for_test()
+                .expect("连接页有页签 ⇒ 页签栏应当有高度");
+            check!(
+                "页签栏高度是 sane 的（20..=120）",
+                (20..=120).contains(&h),
+                format!("页签栏高 {h}px ⇒ 分界线不可信")
+            );
+            let opened = sub.right_click_new_menu_for_test(20.0, h as f64 + 80.0);
+            check!(
+                "**工作区**里右键**不弹**「新建页」菜单（阶段 212）",
+                !opened,
+                "它弹了（⇒ 右键落在工作区里也会冒泡到页签栏）"
+            );
+            check!(
+                "工作区里右键**没生成**弹层",
+                sub.new_popover().is_none(),
+                "弹层被创建了"
+            );
+        }
+
+        // ---- 页签栏上的右键 ⇒ 菜单照旧弹出来 ----
+        let h = sub.tab_bar_height_for_test().expect("页签栏高度");
+        let opened = sub.right_click_new_menu_for_test(20.0, (h / 2).max(1) as f64);
         check!(
             "页签栏**右键**能弹出「新建页」菜单（撤掉「＋」按钮后的入口）",
             opened,

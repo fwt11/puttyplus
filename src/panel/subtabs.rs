@@ -421,7 +421,7 @@ impl SubTabs {
         //   顶栏已经有「新建终端 / 新建数据库 / 容器」三颗直出按钮
         //   （阶段 193/194）⇒ 子标签栏那颗**纯属重复**，还把页签栏挤得
         //   很难看。
-        // ⇒ 「新建页」菜单改挂到**页签栏右键**（见 `open_new_menu`）⇒
+        // ⇒ 「新建页」菜单改挂到**页签栏右键**（见 `open_new_menu_at`）⇒
         //   功能一项没少，入口不再占地方。
         //
         // ⚠️ **这个 Overlay 还得留着**：拖放时的**蓝色插入符**与**落点高亮框**
@@ -551,15 +551,28 @@ impl SubTabs {
             drop_arrow: drop_arrow.clone(),
         });
 
-        // ---- 页签栏**右键** → 弹「新建页」菜单（阶段 199）----
+        // ---- 页签栏**右键** → 弹「新建页」菜单（阶段 199；阶段 212 收窄）----
         //
         // ⚠️ **为什么是右键**：那颗「＋」按钮撤了（顶栏已有三颗直出按钮）
         //   ⇒ 菜单改挂右键 ⇒ 功能一项不少，页签栏也不再被挤。
+        //
+        // ⚠️ **阶段 212（用户 2026-12-01 报）**：这个手势挂在**整个 notebook**
+        //   上 ⇒ 右键落在**工作区**里（容器工作台的镜像 / 卷表、数据库工作台…）
+        //   也会**冒泡**上来 ⇒ 弹出「新建终端 / 新建数据库连接…」这种
+        //   **跟当前界面毫不相干**的全局菜单（用户原话：「卷和镜像上的右键
+        //   菜单还是『创建终端』『创建数据库连接』这些」）⇒
+        //   ⇒ **只有右键落在页签栏那一行上**才算这个入口。
+        //   ⚠️ 阶段 210 加操作列时以为「不挂手势就没有菜单」⇒ **没堵住**
+        //   （菜单是从**祖先**冒泡来的，不是本页自己挂的）。
         {
             let s = Rc::clone(&sub);
             let click = gtk::GestureClick::new();
             click.set_button(3);
             click.connect_pressed(move |_g, _n, x, y| {
+                // ⚠️ 落在工作区里 ⇒ **不弹**（阶段 212）。
+                if !s.right_click_on_tab_bar(x, y) {
+                    return;
+                }
                 s.open_new_menu_at(&s.nb, Some((x, y)));
             });
             nb_gesture.add_controller(click);
@@ -599,13 +612,32 @@ impl SubTabs {
         }
     }
 
-    /// 打开「新建页」菜单（内容由上层给 ⇒ 挂在 `new_hook` 上）。
+    /// **页签栏有多高**（页签栏右侧就是工作区）。
     ///
-    /// ⚠️ **为什么是方法、不是按钮的回调**（阶段 199）：那颗「＋」撤了 ⇒
-    ///   入口改成**页签栏右键** ⇒ 菜单的弹出逻辑要能被**右键**和**冒烟**
-    ///   共用（⇒ 逻辑只有一份 ⇒ 两边不会走偏）。
-    fn open_new_menu(&self, anchor: &impl IsA<gtk::Widget>) -> bool {
-        self.open_new_menu_at(anchor, None)
+    /// ⚠️ **GTK4 没有公开 API** 拿页签栏那个控件 ⇒ 走「当前页的页签标签
+    ///   → 它的**宿主** → 高度」这条路（GTK4 把可点的页签包了一层 gizmo，
+    ///   标签只是里面的文字 ⇒ **宿主才是页签**）。
+    ///   ⚠️ **实测（GTK 4.18）**：Notebook 内部 = `[页签栏(gizmo) | 内容区(stack)]`，
+    ///   页签宿主的高度 **== 内容区的起始 y** ⇒ 用它当分界线正好。
+    fn tab_bar_height(&self) -> Option<i32> {
+        let idx = self.nb.current_page()?;
+        let page = self.nb.nth_page(Some(idx))?;
+        let label = self.nb.tab_label(&page)?;
+        let host = label.parent()?;
+        let h = host.height();
+        (h > 0).then_some(h)
+    }
+
+    /// 右键 (x, y) 落在**页签栏**上吗？（阶段 212 的判据）
+    ///
+    /// ⚠️ **拿不到页签栏就当「是」** ⇒ 菜单照旧能弹 ⇒ **绝不会**因为这个
+    ///   改动把「新建页」这个入口弄丢（**空格子没有页签栏** ⇒ 那时它是
+    ///   唯一的入口）。
+    fn right_click_on_tab_bar(&self, _x: f64, y: f64) -> bool {
+        match self.tab_bar_height() {
+            Some(h) => (y as i32) < h,
+            None => true,
+        }
     }
 
     /// 同上，但**弹在鼠标位置**（右键用；`None` ⇒ 弹在锚点下方）。
@@ -634,13 +666,24 @@ impl SubTabs {
         true
     }
 
-    /// 打开「新建页」菜单（**测试钩子**：走**跟用户右键同一条路径**）。
+    /// **测试钩子**：模拟「在 (x, y) 处右键」⇒ 走**跟用户右键同一条路**
+    /// （含阶段 212 的「只认页签栏」那道闸）。
+    ///
+    /// 返回 `true` = 菜单弹了；`false` = **不在页签栏上**（⇒ 不弹）。
     ///
     /// ⚠️ **为什么留这个钩子**：阶段 199 把页签栏右端那颗「＋」撤了 ⇒
     ///   菜单改从**右键**出来 ⇒ 冒烟仍然要能验「菜单里有哪些项」「点
     ///   「容器…」⇒ 容器页真的挂上」⇒ 留一个同路径的入口。
-    pub fn open_new_menu_for_test(&self) -> bool {
-        self.open_new_menu(&self.nb)
+    pub fn right_click_new_menu_for_test(&self, x: f64, y: f64) -> bool {
+        if !self.right_click_on_tab_bar(x, y) {
+            return false;
+        }
+        self.open_new_menu_at(&self.nb, Some((x, y)))
+    }
+
+    /// **测试钩子**：页签栏的高度（冒烟要拿它当分界线）。
+    pub fn tab_bar_height_for_test(&self) -> Option<i32> {
+        self.tab_bar_height()
     }
 
     /// 「+」的弹层（**测试钩子**）：上一次点「+」弹出来的那个。
