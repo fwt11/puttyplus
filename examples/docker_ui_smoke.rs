@@ -2642,9 +2642,14 @@ fn main() {
             !vols.is_empty(),
             format!("等了 {waited2} 次还是空的")
         );
+        // ⚠️ **阶段 213**：卷行现在是「**原始名 ＋ 使用情况**」
+        //   （原来的「驱动」列没了 ⇒ 换成 Davish 那套列）。
         check!(
-            "⑳ 卷行的名字与驱动不是空的",
-            vols.iter().any(|r| !r.0.trim().is_empty() && !r.1.trim().is_empty()),
+            "⑳ 卷行的名字与使用情况不是空的",
+            vols.iter().any(|r| {
+                !r.0.trim().is_empty()
+                    && (r.1.trim() == "—" || r.1.starts_with('●') || r.1.starts_with('○'))
+            }),
             format!("{vols:?}")
         );
 
@@ -3840,19 +3845,34 @@ fn main() {
             format!("提示={vhint:?}")
         );
 
-        // ---- 阶段 198：**卷页的概览卡** ----
+        // ---- 阶段 198：**卷页的概览卡**（阶段 213 改成 Davish 的口径）----
+        //
+        // ⚠️ **断言是相对的**（不写死个数）：本机卷数会变 ⇒ 只断言
+        //   「卡上的**大小**是大小（带单位）」「卷数对得上」「没被使用的
+        //   不会比总数多」⇒ 与环境无关。
         {
             let vrows = dockerui::volumes_rows_for_test(&panel2.st);
             let vcards = dockerui::volumes_cards_for_test(&panel2.st).unwrap_or_default();
+            let vov = dockerui::volumes_overview_for_test(&panel2.st).unwrap_or_default();
             check!(
-                "㉚ 卷页**概览卡**的卷数 == 表里的行数",
-                vcards.0 == vrows.len().to_string(),
-                format!("卡上写 {:?}，表里 {} 行", vcards.0, vrows.len())
+                "㉚ 卷页**概览卡**的第一张写的是**总大小**（带单位）",
+                vcards.0.ends_with('B') && !vcards.0.is_empty(),
+                format!("卡上写 {:?}", vcards.0)
             );
             check!(
-                "㉚ 卷页概览卡写出了**驱动名**（不是空）",
-                !vcards.1.is_empty() && vcards.1 != "—",
+                "㉚ 卷页概览卡的第二张写的是**没有容器使用的空间**（带单位）",
+                vcards.1.ends_with('B') && !vcards.1.is_empty(),
                 format!("卡上写 {:?}", vcards.1)
+            );
+            check!(
+                "㉚ 卷页概览的**卷数** == 表里的行数",
+                vov.total == vrows.len(),
+                format!("概览 {} 个，表里 {} 行", vov.total, vrows.len())
+            );
+            check!(
+                "㉚ 「没有容器使用」的卷数不会比总数多",
+                vov.unused <= vov.total,
+                format!("没被使用 {} 个，总共 {} 个", vov.unused, vov.total)
             );
         }
         if let Ok(base) = std::env::var("PP_DOCKER_SHOT") {

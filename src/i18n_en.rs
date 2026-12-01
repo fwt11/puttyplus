@@ -13,7 +13,7 @@
 //! ```
 
 /// （中文原文, 英文译文）—— 按中文原文排序，供二分查找。
-pub static EN: [(&str, &str); 2288] = [
+pub static EN: [(&str, &str); 2296] = [
     ("\n\n⚠ 有规则没能写进 PuTTY 会话（该格式表达不了），仍留在 PuTTYPlus 里：\n{v0}", "\n\n⚠ Some rules could not be written into the PuTTY session (that format cannot express them); they stay in PuTTYPlus:\n{v0}"),
     ("\n\n失败：\n{v0}", "\n\nFailed:\n{v0}"),
     ("\n\n当前会话没有保存在连接列表里——不影响使用：从这个会话打开工作台就能看到这条连接。它跟着当前会话走，当前会话不保存，它也不会进连接列表。", "\n\nThis session is not saved in the connection list — that does not affect anything: opening the workbench from this session shows the connection. It follows the current session; if the session is not saved, it is not added to the connection list either."),
@@ -166,6 +166,7 @@ pub static EN: [(&str, &str); 2288] = [
     ("{n} 个容器", "{n} containers"),
     ("{n} 个容器合计", "{n} containers in total"),
     ("{n} 个悬空镜像", "{n} dangling images"),
+    ("{n} 个数据卷", "{n} volumes"),
     ("{n} 个条目", "{n} entries"),
     ("{n} 个自定义", "{n} custom"),
     ("{n} 个镜像", "{n} images"),
@@ -247,6 +248,8 @@ pub static EN: [(&str, &str); 2288] = [
     ("⏮ 重播", "⏮ Replay"),
     ("⏸ 暂停", "⏸ Pause"),
     ("▶ 播放", "▶ Play"),
+    ("○ 空闲", "○ Idle"),
+    ("● 使用中", "● In use"),
     ("● 已解锁（主密码保护） · 库内 {n} 条凭据", "● Unlocked (protected by the master password) · {n} credentials in the vault"),
     ("● 已解锁（未加密，明文保存） · 库内 {n} 条凭据", "● Unlocked (not encrypted, stored as plain text) · {n} credentials in the vault"),
     ("● 已锁定 —— 要看库里的内容，得先解锁。", "● Locked — you have to unlock it before you can see what is inside."),
@@ -395,6 +398,7 @@ pub static EN: [(&str, &str); 2288] = [
     ("传输队列 — PuTTYPlus", "Transfer queue — PuTTYPlus"),
     ("传输队列…", "Transfer queue…"),
     ("传输队列（{x}）", "Transfer queue ({x})"),
+    ("使用情况", "Usage"),
     ("例程", "Routine"),
     ("侧栏", "Sidebar"),
     ("侧栏宽度", "Sidebar width"),
@@ -1264,6 +1268,7 @@ pub static EN: [(&str, &str); 2288] = [
     ("数据", "Data"),
     ("数据位", "Data bits"),
     ("数据位：5–8", "Data bits: 5–8"),
+    ("数据卷大小", "Volume size"),
     ("数据库", "Database"),
     ("数据库 · {n}", "Database · {n}"),
     ("数据库…", "Database…"),
@@ -1571,6 +1576,7 @@ pub static EN: [(&str, &str); 2288] = [
     ("没有可导出的数据", "There is no data to export"),
     ("没有可导出的连接（自定义连接为空）。", "There are no connections to export (the custom connections are empty)."),
     ("没有可用的目标", "No usable target"),
+    ("没有容器使用", "Not used by any container"),
     ("没有数据库工作台", "There is no database workbench"),
     ("没有映射任何字段，没法导入", "No fields were mapped, so it cannot be imported"),
     ("没有更多结果", "No more results"),
@@ -2252,6 +2258,7 @@ pub static EN: [(&str, &str); 2288] = [
     ("页面", "Page"),
     ("页面已经关了", "The page is already closed"),
     ("顶栏", "Top bar"),
+    ("项目", "Project"),
     ("项目正在运行，不用再启动（先「停止」才能启动）", "The project is running; no need to start it (stop it first)"),
     ("项目没有在运行，不用停（先「启动」才能停）", "The project is not running; no need to stop it (start it first)"),
     ("预检失败（退出码 {code}）", "The pre-check failed (exit code {code})"),
@@ -2276,6 +2283,7 @@ pub static EN: [(&str, &str); 2288] = [
     ("（ssh-agent 认证未通过）", "(the ssh-agent authentication did not pass)"),
     ("（不指定私钥）", "(no private key specified)"),
     ("（保存按钮保存的就是这份列表）", "(this is the list that the save button saves)"),
+    ("（匿名）", " (anonymous)"),
     ("（字段内容没有改动，但列的顺序改了：数据库的 ALTER 改不了已有列的物理顺序，要改得重建表——新加的字段仍按这个顺序添加）", "(The field contents did not change, but the column order did: the database's ALTER cannot change the physical order of existing columns — that needs a table rebuild; newly added fields are still added in this order)"),
     ("（字段没有改动）", "(the field was not changed)"),
     ("（密码/密钥均未通过）", "(neither the password nor the key passed)"),

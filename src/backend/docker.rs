@@ -1809,6 +1809,40 @@ pub fn volumes_cmd() -> String {
     "docker volume ls --format '{{.Name}}|{{.Driver}}' 2>&1".to_string()
 }
 
+/// 卷的**详情**命令（**项目 ＋ 创建时间**）—— `docker volume inspect`。
+///
+/// ⚠️ **为什么不能用 `docker volume ls --format`**（阶段 213 实测）：
+///   `docker volume ls` 的模板上下文里**没有 `.CreatedAt`** ⇒
+///   `template parsing error: can't evaluate field CreatedAt` ⇒ 只能
+///   另跑一次 `docker volume inspect`。
+///
+/// ⚠️ **一次查全部**（把名字都列上）⇒ 远端只跑**一条**命令（本机实测
+///   46 个卷 **0.05 秒**）⇒ 不逐卷去问。
+///
+/// ⚠️ **项目名从标签里取**：卷的标签是 map ⇒ 用 `index` 取值；
+///   `{{if .Labels}}` 兜住「这卷压根没标签」（`index` 对 nil 会报错）。
+pub fn volume_details_cmd(names: &[String]) -> String {
+    let args: Vec<String> = names
+        .iter()
+        .map(|n| crate::backend::checksum::sh_quote(n))
+        .collect();
+    format!(
+        "docker volume inspect --format '{{{{.Name}}}}|{{{{.CreatedAt}}}}|{{{{if .Labels}}}}{{{{index .Labels \"com.docker.compose.project\"}}}}{{{{end}}}}' {} 2>&1",
+        args.join(" ")
+    )
+}
+
+/// 卷的**大小与使用情况**命令 —— `docker system df -v`（阶段 213）。
+///
+/// ⚠️ **这条命令慢**（它要**逐个卷**量大小）⇒ 本机 46 个卷 **1.2 秒** ⇒
+///   **只��手动刷新 / 首次加载时跑**，自动刷新（7 秒一轮）**沿用上一次的结果**。
+///
+/// ⚠️ **老 docker 没有 `-v`**（19.03 才有）⇒ 命令会失败 ⇒
+///   **降级**：大小与使用情况留空（表格里显示「–」）⇒ 页面照常用。
+pub fn volume_usage_cmd() -> String {
+    "docker system df -v 2>&1".to_string()
+}
+
 /// 网络列表命令。
 ///
 /// ⚠️ **会把默认网络也列出来**（`bridge` / `host` / `none`）⇒ 这是
@@ -2132,7 +2166,38 @@ pub struct VolumeInfo {
     /// 卷名。
     pub name: String,
     /// 驱动（如 `local`）。
+    ///
+    /// ⚠️ **阶段 213：表格里不再显示这一列**（参照 Davish ⇒ 列改成
+    ///   名称 / 项目 / 创建时间 / 大小）⇒ 但**后端照样带上来**（详情里用得上）。
     pub driver: String,
+    /// **compose 项目名**（不在 compose 里就是空）。
+    ///
+    /// ⚠️ 来自卷的标签 `com.docker.compose.project`（阶段 213）。
+    pub project: String,
+    /// **创建时间**（**已经排好版**，如 `2026/5/25`；取不到就是空）。
+    ///
+    /// ⚠️ **docker 自己的时区**（不转本地时区）⇒ 说的是「远端那天建的」。
+    pub created: String,
+    /// **大小**（docker 的原文，如 `516.5MB`；取不到就是空）。
+    ///
+    /// ⚠️ 阶段 213：来自 `docker system df -v`（**慢** ⇒ 只在手动刷新时取）。
+    pub size: String,
+    /// **被几个容器用着**（`0` ＝ 没有容器使用 ⇒ 这卷占着地方没人要）。
+    pub links: usize,
+    /// 是不是**匿名卷**（docker 自动建的 ⇒ 名字是 64 位十六进制）。
+    pub anonymous: bool,
+}
+
+/// 一个卷的**占用与使用情况**（阶段 213）。
+///
+/// ⚠️ **单独一个结构**（而不是塞进 `VolumeInfo`）⇒ 因为它来自**另一条命令**
+///   （`docker system df -v`，**慢**）⇒ 需要能**单独缓存**（自动刷新时别重算）。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VolumeUsage {
+    /// 大小（docker 的原文，如 `516.5MB`）。
+    pub size: String,
+    /// **被几个容器用着**（`0` ＝ 没有容器使用）。
+    pub links: usize,
 }
 
 /// 一个网络（阶段 115）。
@@ -2190,9 +2255,114 @@ pub fn parse_volumes(out: &str) -> Vec<VolumeInfo> {
         v.push(VolumeInfo {
             name: f[0].trim().to_string(),
             driver: f[1].trim().to_string(),
+            ..Default::default()
         });
     }
     v
+}
+
+/// 解析 `docker volume inspect --format` 的输出 ⇒ **创建时间 ＋ 项目**。
+///
+/// ⚠️ **按卷名对上**（不靠顺序）⇒ 卷在中间被删掉也不会**串列**。
+/// ⚠️ **报错行自动跳过**：命令里带了 `2>&1` ⇒ stderr 的「Error: …」也会
+///   混进来 ⇒ 但那些行**没有 `|`** ⇒ 字段数不够 ⇒ 丢掉 ✓。
+pub fn parse_volume_details(out: &str) -> HashMap<String, (String, String)> {
+    let mut map = HashMap::new();
+    for line in out.lines() {
+        let line = line.trim_end_matches('\r');
+        if line.trim().is_empty() {
+            continue;
+        }
+        let f: Vec<&str> = line.split(SEP).collect();
+        if f.len() < 3 {
+            continue;
+        }
+        let name = f[0].trim().to_string();
+        if name.is_empty() {
+            continue;
+        }
+        map.insert(name, (f[1].trim().to_string(), f[2].trim().to_string()));
+    }
+    map
+}
+
+/// 解析 `docker system df -v` 的**卷段** ⇒ 每个卷的大小与使用情况。
+///
+/// ⚠️ **只认「Local Volumes space usage」那一段**：前面还有镜像段与容器段
+///   （字段完全不一样）⇒ 别混进来。
+/// ⚠️ **表头行**（`VOLUME NAME  LINKS  SIZE`）跳过；**空行跳过**
+///   （段标题后面就有一个空行）。
+/// ⚠️ **按空白切**：卷名里**不可能有空格**（docker 的卷名只允许
+///   `[a-zA-Z0-9][a-zA-Z0-9_.-]*`）⇒ `split_whitespace` 安全 ✓。
+pub fn parse_volume_usage(out: &str) -> HashMap<String, VolumeUsage> {
+    let mut map = HashMap::new();
+    let mut in_volumes = false;
+    for line in out.lines() {
+        let t = line.trim();
+        if t.is_empty() {
+            continue;
+        }
+        if t.starts_with("Local Volumes space usage") {
+            in_volumes = true;
+            continue;
+        }
+        if t.starts_with("Images space usage")
+            || t.starts_with("Containers space usage")
+            || t.starts_with("Build cache usage")
+        {
+            in_volumes = false;
+            continue;
+        }
+        if !in_volumes || t.starts_with("VOLUME NAME") {
+            continue;
+        }
+        let f: Vec<&str> = t.split_whitespace().collect();
+        if f.len() < 3 {
+            continue;
+        }
+        let links = f[1].parse::<usize>().unwrap_or(0);
+        map.insert(
+            f[0].to_string(),
+            VolumeUsage {
+                size: f[2].to_string(),
+                links,
+            },
+        );
+    }
+    map
+}
+
+/// 把 docker 的时间戳排成 **`2026/5/25`**（Davish 的写法，阶段 213）。
+///
+/// ⚠️ **不转时区**：docker 给的是**远端**的偏移（如 `+08:00`）⇒
+///   直接取日期部分 ⇒ 说的是「远端那天建的」✓。
+/// ⚠️ **不补零**（`5` 而不是 `05`）⇒ 跟 Davish 一致。
+pub fn format_volume_created(raw: &str) -> String {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return String::new();
+    }
+    let head = raw.split(['T', ' ']).next().unwrap_or("");
+    let mut it = head.split('-');
+    let y = it.next().unwrap_or("").trim();
+    let m = it.next().unwrap_or("").trim();
+    let d = it.next().unwrap_or("").trim();
+    let (Ok(m), Ok(d)) = (m.parse::<u32>(), d.parse::<u32>()) else {
+        return raw.to_string();
+    };
+    if y.is_empty() || m == 0 || d == 0 {
+        return raw.to_string();
+    }
+    format!("{y}/{m}/{d}")
+}
+
+/// 是不是**匿名卷**（docker 自动建的 ⇒ 名字是 64 位十六进制）。
+///
+/// ⚠️ **判据是名字的形状**（不是标签）⇒ 因为匿名卷的标签值是**空串**
+///   （`com.docker.volume.anonymous:`）⇒ 靠标签的**值**判不出来。
+pub fn is_anonymous_volume(name: &str) -> bool {
+    let n = name.trim();
+    n.len() == 64 && n.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 /// 解析 `docker network ls` 的输出 ⇒ 网络列表（**纯函数**）。
@@ -2240,13 +2410,62 @@ pub async fn image_layers(
     Ok(parse_image_layers(&out))
 }
 
-/// 取**卷列表**（阶段 115）。
-pub async fn list_volumes(session: &Handle<HostKeyHandler>) -> BackendResult<Vec<VolumeInfo>> {
+/// 取**卷列表**（阶段 115；阶段 213 追加**项目 / 创建时间 / 大小 / 使用情况**）。
+///
+/// ⚠️ **三条命令，各管一段**：
+///   ① `docker volume ls` —— 清单（名字 + 驱动）⇒ **每次刷新都跑**（很快）；
+///   ② `docker volume inspect` —— **项目 + 创建时间** ⇒ 一次查全部 ⇒ 也很快
+///      （本机 46 个卷 0.05 秒）；
+///   ③ `docker system df -v` —— **大小 + 使用情况** ⇒ **慢**（要逐个卷量大小，
+///      本机 1.2 秒）⇒ 只在 `want_usage` 为真时跑 ⇒ 自动刷新（7 秒一轮）
+///      **沿用上次的**（`cached`）⇒ 不把远端跑满。
+///
+/// ⚠️ **② ③ 失败都不该让整页挂掉** ⇒ 拿不到就留空（表格显示「–」）。
+pub async fn list_volumes(
+    session: &Handle<HostKeyHandler>,
+    want_usage: bool,
+    cached: &HashMap<String, VolumeUsage>,
+) -> BackendResult<Vec<VolumeInfo>> {
     let (code, out) = run_cmd(session, &volumes_cmd()).await?;
     if code != 0 {
         return Err(BackendError(classify_failure(&out)));
     }
-    Ok(parse_volumes(&out))
+    let mut list = parse_volumes(&out);
+    if list.is_empty() {
+        return Ok(list);
+    }
+    // ---- ② 项目 + 创建时间（一次查全部）----
+    let names: Vec<String> = list.iter().map(|v| v.name.clone()).collect();
+    let details_out = match run_cmd(session, &volume_details_cmd(&names)).await {
+        Ok((_, o)) => o,
+        // ⚠️ **个别卷查不到**（比如刚被删）⇒ 不该让整页挂掉 ⇒ 拿不到就空着。
+        Err(_) => String::new(),
+    };
+    let details = parse_volume_details(&details_out);
+    for v in list.iter_mut() {
+        v.anonymous = is_anonymous_volume(&v.name);
+        if let Some((created, project)) = details.get(&v.name) {
+            v.created = format_volume_created(created);
+            v.project = project.clone();
+        }
+    }
+    // ---- ③ 大小 + 使用情况（慢 ⇒ 按需）----
+    let usage = if want_usage {
+        match run_cmd(session, &volume_usage_cmd()).await {
+            Ok((0, o)) => parse_volume_usage(&o),
+            // ⚠️ **老 docker 没有 `system df -v`**（19.03 才有）⇒ 降级。
+            _ => HashMap::new(),
+        }
+    } else {
+        cached.clone()
+    };
+    for v in list.iter_mut() {
+        if let Some(u) = usage.get(&v.name) {
+            v.size = u.size.clone();
+            v.links = u.links;
+        }
+    }
+    Ok(list)
 }
 
 /// 取**网络列表**（阶段 115）。
@@ -3910,6 +4129,83 @@ mod tests {
         assert!(vols.is_empty(), "字段不够的行不该被当成卷：{vols:?}");
         let nets = super::parse_networks("a|b\n");
         assert!(nets.is_empty(), "字段不够的行不该被当成网络：{nets:?}");
+    }
+
+    /* ---------------- 阶段 213：卷的项目 / 创建时间 / 大小 ---------------- */
+
+    #[test]
+    fn 卷的详情能解析() {
+        // ⚠️ 真实输出长这样（`docker volume inspect --format`）：
+        //   名字|创建时间|compose 项目（没有项目就是空）
+        let out = "myproj_pgdata|2026-05-25T10:11:12.131415+08:00|myproj\nplain|2026-01-02T03:04:05Z|\n";
+        let m = super::parse_volume_details(out);
+        assert_eq!(m.len(), 2);
+        assert_eq!(
+            m.get("myproj_pgdata").map(|x| x.1.clone()),
+            Some("myproj".to_string()),
+            "compose 项目名取得到"
+        );
+        assert_eq!(
+            m.get("plain").map(|x| x.1.clone()),
+            Some(String::new()),
+            "不在 compose 里 ⇒ 项目是空"
+        );
+    }
+
+    #[test]
+    fn 卷详情里的报错行丢掉() {
+        // ⚠️ 命令里带了 `2>&1` ⇒ stderr 的报错会混进来 ⇒ 那些行没有
+        //   分隔符 ⇒ 必须丢掉（不然会造出一个假卷）。
+        let out = "Error: No such volume: gone\nok|2026-05-25T10:11:12Z|proj\n";
+        let m = super::parse_volume_details(out);
+        assert_eq!(m.len(), 1, "只该认得 ok 那个卷：{m:?}");
+        assert!(m.contains_key("ok"));
+    }
+
+    #[test]
+    fn 卷的大小与使用情况能解析() {
+        // ⚠️ 这是 `docker system df -v` 的**真格式**（卷段在最后）。
+        let out = "Images space usage:\nREPOSITORY   TAG   IMAGE ID   SIZE\nfoo   latest   abc   1GB\n\nLocal Volumes space usage:\n\nVOLUME NAME   LINKS   SIZE\nmyvol   1   516.5MB\nlonely   0   48.88MB\n";
+        let m = super::parse_volume_usage(out);
+        assert_eq!(m.len(), 2, "只该认卷段那两行：{m:?}");
+        let u = m.get("myvol").expect("myvol");
+        assert_eq!(u.size, "516.5MB");
+        assert_eq!(u.links, 1, "有一个容器用着");
+        let u = m.get("lonely").expect("lonely");
+        assert_eq!(u.links, 0, "没有容器用着 ⇒ 可回收");
+    }
+
+    #[test]
+    fn 卷的创建时间排成Davish的样子() {
+        assert_eq!(super::format_volume_created("2026-05-25T10:11:12Z"), "2026/5/25");
+        assert_eq!(
+            super::format_volume_created("2026-11-15T22:41:52+08:00"),
+            "2026/11/15"
+        );
+        assert_eq!(super::format_volume_created(""), "");
+        assert_eq!(super::format_volume_created("看不懂"), "看不懂", "认不出就原样还回去");
+    }
+
+    #[test]
+    fn 匿名卷认得出() {
+        // ⚠️ 匿名卷的名字是 **64 位十六进制**（docker 自己起的）。
+        let anon = "3e5d7419836cca16c016c9360bdfb927d106545786b1c05cf209e775a6492e33";
+        assert!(super::is_anonymous_volume(anon));
+        assert!(!super::is_anonymous_volume("myproj_pgdata"));
+        assert!(!super::is_anonymous_volume(&anon[..63]), "少一位就不算");
+    }
+
+    #[test]
+    fn 卷详情命令用模板不用json() {
+        let cmd = super::volume_details_cmd(&["a".to_string(), "b".to_string()]);
+        assert!(cmd.contains("docker volume inspect"), "{cmd}");
+        assert!(cmd.contains("{{.CreatedAt}}"), "要拿创建时间：{cmd}");
+        assert!(
+            cmd.contains("com.docker.compose.project"),
+            "要拿 compose 项目：{cmd}"
+        );
+        assert!(!cmd.contains("--format json"), "仓库里没有 serde_json ⇒ 不用 json");
+        assert!(cmd.contains("'a' 'b'"), "卷名要被引号包住：{cmd}");
     }
 
     /* ---------------- 阶段 210：镜像的层 ---------------- */

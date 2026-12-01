@@ -341,6 +341,15 @@ fn main() {
         });
         dockerui::dispatch_image_action_for_test(&st, &image_name, "run");
         // ⚠️ **等终端真的起来**（要建 SSH 会话 ⇒ 有延迟）。
+        //
+        // ⚠️ **要等「整条命令都回显完」**（2026-12-01 实测踩到）：
+        //   远端是**逐字回显**的 ⇒ 屏幕上先出现命令的**前半截**
+        //   （`docker run --rm -it --entrypoint /bin/sh 'mysq`）⇒
+        //   只等前半截就收手 ⇒ 后面的镜像名还没到 ⇒ 断言「命令里没有
+        //   这个镜像」⇒ **假红**。
+        //   ⇒ 改成：**等到镜像名也出现**为止（或者超时）。
+        //   ⇒ 而且**比对时去掉所有空白** ⇒ 命令太长被终端**换行**
+        //   （屏幕窄 ⇒ 折到下一行）也不算少。
         let mut text = String::new();
         for _ in 0..300 {
             pump(100);
@@ -356,12 +365,15 @@ fn main() {
             if let Some(tp) = tp {
                 if let Some(t) = tp.terminal().visible_text() {
                     text = t;
-                    if text.contains("docker run --rm -it --entrypoint /bin/sh") {
+                    let flat: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+                    if flat.contains(&image_name.replace(char::is_whitespace, "")) {
                         break;
                     }
                 }
             }
         }
+        // ⚠️ **去掉空白再比**（终端换行 ⇒ 屏幕上是断开的）。
+        let flat: String = text.chars().filter(|c| !c.is_whitespace()).collect();
         let after_pages = {
             let tabs = live.tabs.borrow();
             let t = tabs
@@ -382,7 +394,7 @@ fn main() {
         );
         check!(
             "④ 命令里带着这个镜像",
-            text.contains(&image_name),
+            flat.contains(&image_name.replace(char::is_whitespace, "")),
             format!("终端文本={text:?}")
         );
         // ⚠️ **命令只是「摆在那儿」**：没带回车 ⇒ **不该执行** ⇒

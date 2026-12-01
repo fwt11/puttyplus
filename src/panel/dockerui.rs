@@ -950,19 +950,36 @@ pub fn images_overview(rows: &[docker::ImageInfo]) -> ImagesOverview {
 pub struct VolumesOverview {
     /// 卷总数。
     pub total: usize,
-    /// **驱动**种类数（`local` / `nfs` / …）。
-    pub drivers: usize,
+    /// **总大小**（字节；大小没采到的按 0 算）。
+    pub bytes: u64,
+    /// **没有容器使用**的卷数。
+    pub unused: usize,
+    /// **没有容器使用**的卷占掉的字节（⇒ **能回收的空间**）。
+    pub unused_bytes: u64,
 }
 
 /// 算**卷页的概览**（纯函数 ⇒ 可单测；不碰 GTK）。
+///
+/// ⚠️ **口径照 Davish**（阶段 213）：
+///   · 第一张卡＝**全部卷的总大小** ＋ 卷数；
+///   · 第二张卡＝**没有容器使用的那些卷**的个数 ＋ 它们占掉的空间
+///     （⇒ 用户一眼看出「能回收多少」）。
+///
+/// ⚠️ **大小没采到就不算「没被使用」**（老 docker 没有 `system df -v`
+///   ⇒ 大小与使用情况**都是空的**）⇒ 别把「不知道」当成「没人用」。
 pub fn volumes_overview(rows: &[docker::VolumeInfo]) -> VolumesOverview {
     let mut ov = VolumesOverview::default();
-    let mut drivers: std::collections::HashSet<&str> = std::collections::HashSet::new();
     for r in rows {
         ov.total += 1;
-        drivers.insert(r.driver.as_str());
+        // ⚠️ **解析不了就当 0**（docker 的原文偶有怪格式 ⇒ 不能因为一个
+        //   卷的大小不认识就把整个合计算崩）。
+        let bytes = docker::parse_size_bytes(&r.size).unwrap_or(0);
+        ov.bytes = ov.bytes.saturating_add(bytes);
+        if r.links == 0 && !r.size.is_empty() {
+            ov.unused += 1;
+            ov.unused_bytes = ov.unused_bytes.saturating_add(bytes);
+        }
     }
-    ov.drivers = drivers.len();
     ov
 }
 
@@ -1052,10 +1069,10 @@ pub struct ImagesCards {
 pub struct VolumesCards {
     /// 卡片那一排（塞进页面顶部）。
     pub row: gtk::Box,
-    /// 「卷 N 个」。
-    pub total: crate::uikit::StatCard,
-    /// 「驱动」。
-    pub drivers: crate::uikit::StatCard,
+    /// 「数据卷大小」（**总量**；副标题是卷数）。
+    pub size: crate::uikit::StatCard,
+    /// 「没有容器使用」（**能回收的空间**；副标题是卷数）。
+    pub unused: crate::uikit::StatCard,
 }
 
 /// 阶段 198：**网络页的概览卡**。
@@ -1575,6 +1592,12 @@ pub struct DockerUi {
     ///   **一点筛选都没有** ⇒ 本机 44 个镜像里 30 个是同一个 tag 的重复。
     images_all: RefCell<Vec<docker::ImageInfo>>,
     volumes_all: RefCell<Vec<docker::VolumeInfo>>,
+    /// **卷的大小与使用情况**的缓存（阶段 213）。
+    ///
+    /// ⚠️ **为什么缓存**：`docker system df -v` **要逐个卷量大小**（本机
+    ///   46 个卷 1.2 秒）⇒ 自动刷新（7 秒一轮）**不该每次都跑** ⇒
+    ///   自动刷新时**沿用上一次的结果**，用户**主动刷新**时才重量。
+    volumes_usage: RefCell<std::collections::HashMap<String, docker::VolumeUsage>>,
     networks_all: RefCell<Vec<docker::NetInfo>>,
     /// **卷页的操作条**（阶段 167：搜索框 ＋ 删除按钮 ＋ 提示）。
     volumes_bar: gtk::Box,
@@ -2880,34 +2903,20 @@ impl DockerUi {
     fn sync_volumes_cards(&self) {
         let rows = self.volumes_all.borrow();
         let ov = volumes_overview(&rows);
-        self.volumes_cards.total.set_value(&ov.total.to_string());
+        // ⚠️ **阶段 213：口径照 Davish**（用户 2026-12-01 给了截图）：
+        //   · 第一张＝**总大小** ＋ 卷数；
+        //   · 第二张＝**没有容器使用的那些**占掉的空间 ＋ 卷数
+        //     （⇒ 用户一眼看出「能回收多少」）。
+        self.volumes_cards.size.set_value(&human_size_si(ov.bytes));
         self.volumes_cards
-            .total
-            .set_sub(&trf!("{n} 种驱动", n = ov.drivers));
-        // ⚠️ **「最常见的驱动」**：卷表里驱动是**一列** ⇒ 用户一眼就能看到
-        //   自己有几种存储；卡上写最常见的那种 ＋ 用它的卷数。
-        //   ⚠️ **并列时要定一个顺序**（否则每次刷新可能换来换去）⇒ 按名字
-        //   倒序取第一个（`max_by` 在并列时取最后一个 ⇒ 这里显式反着比）。
-        let mut counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-        for v in rows.iter() {
-            *counts.entry(v.driver.as_str()).or_insert(0) += 1;
-        }
-        let top = counts
-            .iter()
-            .max_by(|a, b| a.1.cmp(b.1).then_with(|| b.0.cmp(a.0)))
-            .map(|(name, n)| (name.to_string(), *n));
-        match top {
-            Some((name, n)) => {
-                self.volumes_cards.drivers.set_value(&name);
-                self.volumes_cards
-                    .drivers
-                    .set_sub(&trf!("{n} 个卷用它", n = n));
-            }
-            None => {
-                self.volumes_cards.drivers.set_value("—");
-                self.volumes_cards.drivers.set_sub(&trf!("{n} 个卷用它", n = 0));
-            }
-        }
+            .size
+            .set_sub(&trf!("{n} 个数据卷", n = ov.total));
+        self.volumes_cards
+            .unused
+            .set_value(&human_size_si(ov.unused_bytes));
+        self.volumes_cards
+            .unused
+            .set_sub(&trf!("{n} 个数据卷", n = ov.unused));
     }
 
     /// 阶段 198：把**网络页的概览卡**刷成最新数字。
@@ -4226,20 +4235,78 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
         });
     }
     let (volumes_store, volumes_view, volumes_action_col) = flat_table_with_actions(
-        &[tr("名称"), tr("驱动")],
-        &[260, 140],
-        // ⚠️ **两列都展开** ⇒ 富余平分 ⇒ 「驱动」不会孤零零地被推到最右边。
-        &[0, 1],
-        &[ColStyle::Normal; 2],
+        // ⚠️ **阶段 213：列照 Davish**（用户 2026-12-01 给了截图）：
+        //   名称 / 项目 / 创建时间 / 大小 ⇒ 外加一列「**使用情况**」
+        //   （Davish 那个绿点＝**有没有容器用着** ⇒ 这里写成
+        //   「● 使用中 / ○ 空闲」两档 ⇒ **能看字**比只看点清楚）。
+        //   ⚠️ **最后一列是隐藏的「原始卷名」**：名称列要显示「名字（匿名）」
+        //   （Davish 的匿名标记）⇒ 而**操作列**（删除 / 在文件夹打开）要的
+        //   是**原始名** ⇒ 另存一份在隐藏列里 ⇒ 操作列读它。
+        &[
+            tr("名称"),
+            tr("使用情况"),
+            tr("项目"),
+            tr("创建时间"),
+            tr("大小"),
+            "",
+        ],
+        &[260, 96, 140, 110, 100, 0],
+        // ⚠️ **名称与项目一起展开** ⇒ 富余平分 ⇒ 右边不会出空谷。
+        &[0, 2],
+        &[ColStyle::Normal; 6],
         // ⚠️ **阶段 210：一颗图标**（📂 在文件夹打开 ⇒ 看卷里的内容）。
         VOLUME_ACTIONS,
     );
+    // ---- 「使用情况」那一列**带色**（阶段 213）----
+    //
+    // ⚠️ **颜色走主题**（项目硬规矩：语义色不许写死 RGB）：
+    //   绿＝**有容器用着**（跟容器页「运行中」一个口径）；
+    //   灰＝**没有容器使用**（不是错误，只是没人要）。
+    {
+        let col = volumes_view
+            .column(1)
+            .expect("卷表应当有第 2 列（使用情况）");
+        // ⚠️ **拿这一列的渲染器**：`CellLayoutExt::cells()`（gtk4 没有
+        //   `cell_renderer(n)`）⇒ 取第一个。
+        if let Some(r) = col.cells().first().cloned() {
+            col.set_cell_data_func(&r, |_col, cell, model, iter| {
+                let text: String = model.get(iter, 1);
+                let Some(t) = cell.downcast_ref::<gtk::CellRendererText>() else {
+                    return;
+                };
+                // ⚠️ **只给那个点上色**（Davish 那个观感：点是信号，字是说明）。
+                let mut ch = text.chars();
+                let dot = ch.next().map(|c| c.to_string()).unwrap_or_default();
+                let rest: String = ch.collect();
+                let hex = if dot == "●" {
+                    crate::theme::status_text_hex(crate::theme::State::Ok)
+                } else {
+                    crate::theme::dim_hex()
+                };
+                // ⚠️ **走 markup**（不是 `foreground` 属性）：GTK4 的
+                //   `CellRendererText` **同时有 text 与 markup 两个属性**，
+                //   markup 当原文解释 ⇒ 能带 `<span foreground=…>`。
+                //   ⇒ 文字里的 `&` / `<` 要先转义。
+                let markup = format!(
+                    "<span foreground=\"{hex}\">{}</span>{}",
+                    escape_markup_text(&dot),
+                    escape_markup_text(&rest)
+                );
+                t.set_markup(Some(&markup));
+            });
+        }
+    }
+    // ⚠️ **隐藏「原始卷名」那一列**（阶段 213）：它在第 6 列（**下标 5**）。
+    if let Some(c) = volumes_view.column(5) {
+        c.set_visible(false);
+    }
     // ---- 卷操作列的**图标**（每行不一样 ⇒ 走 `cell_data_func`）----
     {
         let renderer = crate::panel::actioncell::ActionCellRenderer::new();
         volumes_action_col.pack_start(&renderer, false);
         volumes_action_col.set_cell_data_func(&renderer, move |_col, cell, model, iter| {
-            let name: String = model.get(iter, 0);
+            // ⚠️ **读隐藏列的原始名**（不是显示用的那个 ⇒ 带「（匿名）」）。
+            let name: String = model.get(iter, 5);
             let r = cell
                 .downcast_ref::<crate::panel::actioncell::ActionCellRenderer>()
                 .expect("操作列的渲染器必须是 ActionCellRenderer");
@@ -4363,17 +4430,24 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
         images_card_dangling.root.clone(),
     ]);
 
-    let volumes_card_total =
-        crate::uikit::stat_card(tr("卷"), "0", &trf!("{n} 种驱动", n = 0), None);
-    let volumes_card_driver = crate::uikit::stat_card(
-        tr("驱动"),
-        "—",
-        &trf!("{n} 个卷用它", n = 0),
+    // ⚠️ **阶段 213：两张卡照 Davish 的口径**（用户 2026-12-01 给了截图）：
+    //   · 「数据卷大小」＝**总量**，副标题是卷数；
+    //   · 「没有容器使用」＝**能回收的空间**，副标题是卷数。
+    let volumes_card_size = crate::uikit::stat_card(
+        tr("数据卷大小"),
+        "0",
+        &trf!("{n} 个数据卷", n = 0),
+        None,
+    );
+    let volumes_card_unused = crate::uikit::stat_card(
+        tr("没有容器使用"),
+        "0",
+        &trf!("{n} 个数据卷", n = 0),
         None,
     );
     let volumes_cards_row = cards_row(&[
-        volumes_card_total.root.clone(),
-        volumes_card_driver.root.clone(),
+        volumes_card_size.root.clone(),
+        volumes_card_unused.root.clone(),
     ]);
 
     let networks_card_total =
@@ -5309,6 +5383,7 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
         images_op_msg: RefCell::new(String::new()),
         images_all: RefCell::new(Vec::new()),
         volumes_all: RefCell::new(Vec::new()),
+        volumes_usage: RefCell::new(std::collections::HashMap::new()),
         networks_all: RefCell::new(Vec::new()),
         volumes_bar: volumes_bar.clone(),
         networks_bar: networks_bar.clone(),
@@ -5324,8 +5399,8 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
         },
         volumes_cards: VolumesCards {
             row: volumes_cards_row.clone(),
-            total: volumes_card_total,
-            drivers: volumes_card_driver,
+            size: volumes_card_size,
+            unused: volumes_card_unused,
         },
         networks_cards: NetworksCards {
             row: networks_cards_row.clone(),
@@ -5829,7 +5904,7 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
                         if u.volumes_pending.get() {
                             u.volumes_pending.set(false);
                             if let Some(st) = stw.upgrade() {
-                                refresh_volumes(&st, &u);
+                                refresh_volumes(&st, &u, false);
                             }
                         } else {
                             // ⚠️ **阶段 166**：把删除结果贴回去（刷新那条
@@ -5846,7 +5921,7 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
                         if u.volumes_pending.get() {
                             u.volumes_pending.set(false);
                             if let Some(st) = stw.upgrade() {
-                                refresh_volumes(&st, &u);
+                                refresh_volumes(&st, &u, false);
                             }
                         }
                         u.seg_failed(stw.upgrade().as_ref(), SEG_VOLUMES, &msg);
@@ -5972,7 +6047,7 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
                         // ⚠️ **操作完了重新列一遍**（远端已经变了）。
                         if let Some(st) = stw.upgrade() {
                             match seg {
-                                SEG_VOLUMES => refresh_volumes(&st, &u),
+                                SEG_VOLUMES => refresh_volumes(&st, &u, true),
                                 SEG_NETWORKS => refresh_networks(&st, &u),
                                 _ => {}
                             }
@@ -6644,7 +6719,7 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
             };
             match u.seg_current.get() {
                 SEG_IMAGES => refresh_images(&st, &u),
-                SEG_VOLUMES => refresh_volumes(&st, &u),
+                SEG_VOLUMES => refresh_volumes(&st, &u, true),
                 SEG_NETWORKS => refresh_networks(&st, &u),
                 _ => {}
             }
@@ -6819,7 +6894,7 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
                 };
                 match seg {
                     SEG_IMAGES => refresh_images(&st, &u),
-                    SEG_VOLUMES => refresh_volumes(&st, &u),
+                    SEG_VOLUMES => refresh_volumes(&st, &u, true),
                     _ => refresh_networks(&st, &u),
                 }
             });
@@ -7242,7 +7317,8 @@ fn hit_volumes_action_column(
     }
     let model = view.model()?;
     let it = model.iter(&path)?;
-    let name: String = model.get(&it, 0);
+    // ⚠️ **读隐藏列的原始名**（阶段 213；显示列带「（匿名）」⇒ 不能用）。
+    let name: String = model.get(&it, 5);
     let acts = volume_row_actions(&name);
     let cell_w = view.cell_area(Some(&path), Some(&ui.volumes_action_col)).width();
     let idx = crate::panel::actioncell::hit_index_at(cell_x, cell_w, acts.len())?;
@@ -8597,7 +8673,7 @@ fn refresh(st: &Rc<PanelState>, ui: &Rc<DockerUi>) {
     if !ui.all_loaded.get() {
         ui.all_loaded.set(true);
         refresh_images(st, ui);
-        refresh_volumes(st, ui);
+        refresh_volumes(st, ui, true);
         refresh_networks(st, ui);
     }
     // ⚠️ **loading 动画**（用户 2026-11-16）：开始取了 ⇒ 转起来。
@@ -8996,14 +9072,26 @@ pub fn images_cards_for_test(st: &Rc<PanelState>) -> Option<(String, String, Str
     ))
 }
 
-/// 测试钩子：**卷页概览卡**上的两个大数字（卷数 / 最常见的驱动）。
+/// 测试钩子：**卷页概览卡**上的两个大数字（**总大小** / **没有容器使用的**）。
 pub fn volumes_cards_for_test(st: &Rc<PanelState>) -> Option<(String, String)> {
     let slot = st.docker_ui.borrow();
     let ui = slot.as_ref()?;
     Some((
-        ui.volumes_cards.total.value.text().to_string(),
-        ui.volumes_cards.drivers.value.text().to_string(),
+        ui.volumes_cards.size.value.text().to_string(),
+        ui.volumes_cards.unused.value.text().to_string(),
     ))
+}
+
+/// 测试钩子：**卷页的概览数字**（**总卷数** / 总字节 / 没被使用的卷数 / 它们的字节）。
+///
+/// ⚠️ **为什么单开一个钩子**：卡上写的是**排好版的文字**（`2.10GB`）⇒
+///   冒烟没法从里面抠出数字来比 ⇒ 这里给**原始数字**（跟库里那个纯函数
+///   [`volumes_overview`] 同源 ⇒ 冒烟验的是真数字，不是自己重算的）。
+pub fn volumes_overview_for_test(st: &Rc<PanelState>) -> Option<VolumesOverview> {
+    let slot = st.docker_ui.borrow();
+    let ui = slot.as_ref()?;
+    let rows = ui.volumes_all.borrow();
+    Some(volumes_overview(&rows))
 }
 
 /// 测试钩子：**网络页概览卡**上的两个大数字（网络数 / 默认网络）。
@@ -10536,27 +10624,70 @@ mod tests {
         assert_eq!(ov.bytes, 12_000_000);
     }
 
-    /// 阶段 198：卷页的概览（总数 / 驱动种类数）。
+    /// 阶段 213：卷页的概览（**总大小** / **没有容器使用的**）。
     #[test]
     fn 卷概览的数() {
         let rows = vec![
             docker::VolumeInfo {
                 name: "a".into(),
                 driver: "local".into(),
+                size: "10MB".into(),
+                links: 1,
+                ..Default::default()
             },
             docker::VolumeInfo {
                 name: "b".into(),
                 driver: "local".into(),
+                size: "20MB".into(),
+                links: 0,
+                ..Default::default()
             },
+            // ⚠️ **大小没采到** ⇒ 「有没有容器用着」也不知道 ⇒ **不算**
+            //   「没被使用」（别把「不知道」当成「没人用」）。
             docker::VolumeInfo {
                 name: "c".into(),
                 driver: "nfs".into(),
+                ..Default::default()
             },
         ];
         let ov = volumes_overview(&rows);
         assert_eq!(ov.total, 3);
-        assert_eq!(ov.drivers, 2, "local ＋ nfs ＝ 2 种驱动");
-        assert_eq!(volumes_overview(&[]).drivers, 0);
+        assert_eq!(ov.bytes, 30_000_000, "10MB ＋ 20MB（SI）");
+        assert_eq!(ov.unused, 1, "只有 b 没有容器用着");
+        assert_eq!(ov.unused_bytes, 20_000_000);
+        assert_eq!(volumes_overview(&[]).total, 0);
+    }
+
+    /// 阶段 213：「使用情况」那一格（**两档 ＋ 不知道**）。
+    #[test]
+    fn 卷的使用情况那一格() {
+        let mut v = docker::VolumeInfo {
+            name: "v".into(),
+            size: "10MB".into(),
+            ..Default::default()
+        };
+        assert_eq!(volume_usage_cell(&v), "○ 空闲", "没人用着");
+        v.links = 2;
+        assert_eq!(volume_usage_cell(&v), "● 使用中", "有容器用着");
+        // ⚠️ **大小没采到** ⇒ 不知道 ⇒ 不给点（别撒谎）。
+        v.size = String::new();
+        assert_eq!(volume_usage_cell(&v), "—");
+    }
+
+    /// 阶段 213：匿名卷的名字带「（匿名）」。
+    #[test]
+    fn 卷名那一格带匿名标记() {
+        let v = docker::VolumeInfo {
+            name: "abc".into(),
+            ..Default::default()
+        };
+        assert_eq!(volume_name_cell(&v), "abc");
+        let a = docker::VolumeInfo {
+            name: "abc".into(),
+            anonymous: true,
+            ..Default::default()
+        };
+        assert_eq!(volume_name_cell(&a), "abc（匿名）");
     }
 
     /// 阶段 198：网络页的概览（总数 / 自定义 / 默认）。
@@ -12160,7 +12291,7 @@ fn nav_goto(u: &Rc<DockerUi>, st: &Rc<PanelState>, seg: &'static str) {
 fn refresh_segment(st: &Rc<PanelState>, ui: &Rc<DockerUi>) {
     match ui.seg_current.get() {
         SEG_IMAGES => refresh_images(st, ui),
-        SEG_VOLUMES => refresh_volumes(st, ui),
+        SEG_VOLUMES => refresh_volumes(st, ui, want_volume_usage(ui, false)),
         SEG_NETWORKS => refresh_networks(st, ui),
         _ => refresh(st, ui),
     }
@@ -12186,8 +12317,22 @@ fn refresh_images(st: &Rc<PanelState>, ui: &Rc<DockerUi>) {
     });
 }
 
-/// 刷新**卷**（阶段 115）。
-fn refresh_volumes(st: &Rc<PanelState>, ui: &Rc<DockerUi>) {
+/// 该不该**重新量**卷的大小（`docker system df -v` **慢** ⇒ 别乱跑）。
+///
+/// ⚠️ **规则**（阶段 213）：
+///   · 用户**主动**刷新（`forced`）⇒ **要量**；
+///   · **自动刷新**（7 秒一轮）⇒ **不量**（沿用上次的）；
+///   · **还没量过**（缓存是空的）⇒ **量一次**（否则「大小」列一直空着）。
+fn want_volume_usage(ui: &Rc<DockerUi>, forced: bool) -> bool {
+    forced || ui.volumes_usage.borrow().is_empty()
+}
+
+/// 刷新**卷**（阶段 115；阶段 213 追加 `want_usage`）。
+///
+/// ⚠️ **`want_usage`**：要不要**重新量大小**（`docker system df -v`，慢）⇒
+///   · 用户**主动**刷新（刷新按钮 / 空态重试 / 操作完）⇒ **要量**；
+///   · **自动刷新**（7 秒一轮）⇒ **不量**（沿用上次的）。
+fn refresh_volumes(st: &Rc<PanelState>, ui: &Rc<DockerUi>, want_usage: bool) {
     if ui.volumes_busy.get() {
         // ⚠️ **阶段 161**：同上 ⇒ 记一笔，待会儿再刷一次。
         ui.volumes_pending.set(true);
@@ -12199,9 +12344,11 @@ fn refresh_volumes(st: &Rc<PanelState>, ui: &Rc<DockerUi>) {
     let opts = st.opts.clone();
     let pw = st.pw.borrow().as_ref().map(|p| p.to_string());
     let tx = ui.tx.clone();
+    // ⚠️ **用量缓存**要**先在主线程拷出来**（`RefCell` 不能跨线程借）。
+    let cached = ui.volumes_usage.borrow().clone();
     let rt = crate::backend::hub::runtime();
     rt.spawn(async move {
-        let r = fetch_volumes(&opts, pw).await;
+        let r = fetch_volumes(&opts, pw, want_usage, cached).await;
         let _ = tx.send_blocking(Msg::Volumes(r));
     });
 }
@@ -12236,12 +12383,19 @@ async fn fetch_images(
 }
 
 /// 后台取**卷列表**（走**共享连接**）。
+///
+/// ⚠️ **阶段 213**：`want_usage` 决定要不要**重新量大小**；`cached` 是
+///   上一次的用量（自动刷新时沿用 ⇒ 不重跑那条慢命令）。
 async fn fetch_volumes(
     opts: &crate::args::ConnOptions,
     pw: Option<String>,
+    want_usage: bool,
+    cached: std::collections::HashMap<String, docker::VolumeUsage>,
 ) -> Result<Vec<docker::VolumeInfo>, String> {
     let session = shared_session(opts, pw).await?;
-    docker::list_volumes(&session).await.map_err(|e| e.0)
+    docker::list_volumes(&session, want_usage, &cached)
+        .await
+        .map_err(|e| e.0)
 }
 
 /// 后台取**网络列表**（走**共享连接**）。
@@ -12455,9 +12609,73 @@ fn shell_quote_image(image: &str) -> String {
     format!("'{}'", image.replace('\'', "'\\''"))
 }
 
+/// **「使用情况」那一格**的文字（阶段 213）。
+///
+/// ⚠️ **两档**（跟 Davish 那个绿点一个意思）：
+///   · `● 使用中` ＝**有容器用着**；
+///   · `○ 空闲`   ＝**没有容器使用**（⇒ 这卷占着地方没人要 ⇒ 可回收）。
+///
+/// ⚠️ **大小没采到就不带点**（老 docker 没有 `system df -v` ⇒ 连
+///   「有没有容器用着」都不知道）⇒ 别把「不知道」画成「没人用」。
+fn volume_usage_cell(v: &docker::VolumeInfo) -> String {
+    if v.size.is_empty() {
+        return "—".to_string();
+    }
+    if v.links > 0 {
+        tr("● 使用中").to_string()
+    } else {
+        tr("○ 空闲").to_string()
+    }
+}
+
+/// **markup 里的一段普通文字**转义（`&` / `<` / `>`）。
+///
+/// ⚠️ **为什么需要**：markup 里的 `&` 与 `<` 会被当成标签语法 ⇒
+///   碰到就整格画崩（GTK 会打一条 `GLib-GObject-WARNING`）。
+fn escape_markup_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// **卷名那一格**的文字（阶段 213）。
+///
+/// ⚠️ **匿名卷**（docker 自动建的 ⇒ 名字是 64 位十六进制）⇒ 名字后面
+///   加「（匿名）」⇒ 用户知道这卷不是自己起的名字（**别手贱删**）。
+fn volume_name_cell(v: &docker::VolumeInfo) -> String {
+    if v.anonymous {
+        format!("{}{}", v.name, tr("（匿名）"))
+    } else {
+        v.name.clone()
+    }
+}
+
 /// 填**卷表** ＋ 更新状态行（阶段 115）。
 fn apply_volumes(ui: &Rc<DockerUi>, v: &[docker::VolumeInfo]) {
     *ui.volumes_all.borrow_mut() = v.to_vec();
+    // ⚠️ **阶段 213：把用量缓存下来** ⇒ 下次**自动刷新**时不用重跑
+    //   `docker system df -v`（慢）⇒ 直接沿用这次的。
+    //   ⚠️ **大小是空的就是没量到**（老 docker 没有 `df -v`）⇒ 别缓存。
+    let mut cache = ui.volumes_usage.borrow_mut();
+    cache.clear();
+    for x in v {
+        if !x.size.is_empty() {
+            cache.insert(
+                x.name.clone(),
+                docker::VolumeUsage {
+                    size: x.size.clone(),
+                    links: x.links,
+                },
+            );
+        }
+    }
     refilter_volumes(ui);
 }
 
@@ -12478,14 +12696,46 @@ fn refilter_volumes(ui: &Rc<DockerUi>) {
     for x in all.iter() {
         if !q.is_empty() {
             let hit = x.name.to_ascii_lowercase().contains(&q)
-                || x.driver.to_ascii_lowercase().contains(&q);
+                || x.driver.to_ascii_lowercase().contains(&q)
+                // ⚠️ **阶段 213：新的几列也能搜**（项目 / 创建时间 / 大小）。
+                || x.project.to_ascii_lowercase().contains(&q)
+                || x.created.to_ascii_lowercase().contains(&q)
+                || x.size.to_ascii_lowercase().contains(&q);
             if !hit {
                 continue;
             }
         }
         shown += 1;
         let row = ui.volumes_store.append(None);
-        ui.volumes_store.set(&row, &[(0u32, &x.name), (1u32, &x.driver)]);
+        // ⚠️ **阶段 213： Davish 的口径** ⇒ 没项目 / 没创建时间 / 没大小
+        //   一律显示「–」（**不是空白** ⇒ 看得出「是没有」还是「没采到」）。
+        let project = if x.project.is_empty() {
+            "–".to_string()
+        } else {
+            x.project.clone()
+        };
+        let created = if x.created.is_empty() {
+            "–".to_string()
+        } else {
+            x.created.clone()
+        };
+        let size = if x.size.is_empty() {
+            "–".to_string()
+        } else {
+            x.size.clone()
+        };
+        ui.volumes_store.set(
+            &row,
+            &[
+                (0u32, &volume_name_cell(x)),
+                (1u32, &volume_usage_cell(x)),
+                (2u32, &project),
+                (3u32, &created),
+                (4u32, &size),
+                // ⚠️ **隐藏列存原始名**（阶段 213）⇒ 操作列与选中都用它。
+                (5u32, &x.name),
+            ],
+        );
         if !keep.is_empty() && x.name == keep {
             found = Some(row);
         }
@@ -13872,7 +14122,8 @@ fn on_volumes_cursor_changed(ui: &Rc<DockerUi>, view: &gtk::TreeView) {
     }
     let mut name = String::new();
     if let Some((model, iter)) = view.selection().selected() {
-        let n: String = model.get(&iter, 0);
+        // ⚠️ **读隐藏列的原始名**（阶段 213；显示列带「（匿名）」）。
+        let n: String = model.get(&iter, 5);
         if !n.is_empty() {
             name = n;
         }
@@ -14121,7 +14372,8 @@ pub fn select_volume_for_test(st: &Rc<PanelState>, name: &str) -> bool {
     let model = ui.volumes_store.clone();
     let mut it = model.iter_first();
     while let Some(mut iter) = it {
-        let n: String = model.get(&iter, 0);
+        // ⚠️ **读隐藏列的原始名**（阶段 213）⇒ 冒烟按原始名找行。
+        let n: String = model.get(&iter, 5);
         if n == name {
             let path = model.path(&iter);
             gtk::prelude::TreeViewExt::set_cursor(&ui.volumes_view, &path, None, false);
@@ -14218,7 +14470,9 @@ pub fn images_rows_for_test(st: &Rc<PanelState>) -> Vec<(String, String, String,
     out
 }
 
-/// 测试钩子：**卷表**的行（阶段 115）。
+/// 测试钩子：**卷表**的行（阶段 115；阶段 213 改成「原始名 ＋ 使用情况」）。
+///
+/// ⚠️ **返回原始名**（隐藏列那份 ⇒ 不带「（匿名）」）⇒ 冒烟能按名字找行。
 pub fn volumes_rows_for_test(st: &Rc<PanelState>) -> Vec<(String, String)> {
     let slot = st.docker_ui.borrow();
     let Some(ui) = slot.as_ref() else { return Vec::new() };
@@ -14227,7 +14481,8 @@ pub fn volumes_rows_for_test(st: &Rc<PanelState>) -> Vec<(String, String)> {
     if let Some(mut iter) = model.iter_first() {
         loop {
             let g = |c: i32| -> String { model.get(&iter, c) };
-            out.push((g(0), g(1)));
+            // ⚠️ **第 5 列是隐藏的原始名**（阶段 213）⇒ 返回它（不带「（匿名）」）。
+            out.push((g(5), g(1)));
             if !model.iter_next(&mut iter) {
                 break;
             }
