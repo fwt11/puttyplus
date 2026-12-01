@@ -14,6 +14,10 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
+  # ⚠️ **下载要扛住抖动**（2026-12-01 加）：cargo 自己默认只重试 3 次就放弃
+  #    ⇒ runner 上一次网络抖动就够让整轮编译挂掉 ⇒ 这里加到 10 次。
+  CARGO_NET_RETRY: 10
+  CARGO_HTTP_TIMEOUT: 60
 
 jobs:
   build:
@@ -94,31 +98,84 @@ jobs:
           echo "CARGO_HOME=/opt/rust/cargo" >> "$GITHUB_ENV"
           echo "/opt/rust/cargo/bin" >> "$GITHUB_PATH"
 
-      - name: 缓存 cargo 与 target（**只恢复，不保存**）
-        # ⚠️⚠️ **2026-12-01 改：拆成 restore / save 两步**。
-        #
-        #   原来用 `actions/cache@v4`（恢复 ＋ **post 步骤保存**）⇒ **run
-        #   被取消时，post 步骤照样会把半成品 target/ 存进缓存** ⇒
-        #   下一轮恢复它 ⇒ 编出来的是**坏东西**。
-        #   ⚠️ 这不是假设：2026-11-30 那天连着推了三笔（ca1e9ed / 3a1ec4e /
-        #   408e65d）⇒ `concurrency` 把前两轮**取消**了 ⇒ 它们的半成品
-        #   正好落在**同一个 cache key**（key 里带 Cargo.lock 的哈希，这三笔
-        #   的 Cargo.lock 一样）⇒ 最后一轮（amd64）恢复到半成品 ⇒
-        #   **挂在「编译（release）」**（exit 101）。
-        #   ⇒ 现在：**`cache/restore` 不会写缓存**；保存挪到下面的
-        #   「保存缓存」步骤，且 `if: success()` ⇒ **半成品永远进不了缓存**。
-        id: cache-restore
+      - name: 算依赖哈希（**改版本号不该让缓存作废**）
+        # ⚠️ **2026-12-01 加**：缓存键原来用 `hashFiles('Cargo.lock')` ⇒
+        #    **每次发版改版本号**，Cargo.lock 就变 ⇒ **整份缓存作废** ⇒
+        #    每次发版都是「全冷编译」（重下 ~400 个 crate ＋ 全量重建）
+        #    ⇒ 又慢、又容易在网络上翻车（run 169–172 就这么连环挂的：
+        #    v0.9.8 那笔只改了本包的 `version`，**依赖一个都没动**）。
+        # ⇒ 改成「**依赖图**的哈希」（`tools/dep_cache_key.py`）：
+        #    · 改依赖 ⇒ 哈希变 ⇒ 缓存失效（正确）；
+        #    · 只改本包版本号 ⇒ 哈希不变 ⇒ 缓存继续命中（我们要的）。
+        #    实测：0.9.7 与 0.9.8 的依赖哈希**完全相同**。
+        run: |
+          set -eux
+          key="$(python3 tools/dep_cache_key.py)"
+          [ -n "$key" ] || { echo "::error::依赖哈希是空的（tools/dep_cache_key.py 挂了？）"; exit 1; }
+          echo "依赖哈希：$key"
+          echo "DEP_CACHE_KEY=$key" >> "$GITHUB_ENV"
+
+      - name: 恢复缓存：cargo registry（下载好的 crate）
+        # ⚠️ **registry 与 target 分开缓存**（2026-12-01 改）：
+        #    · registry = **下载好的 .crate**（只读数据，**存了不会坏**）
+        #      ⇒ 哪怕编译失败也照样保存 ⇒ 下轮不用重下；
+        #    · target = **编好的产物**（半成品可能有害）
+        #      ⇒ 只在编译成功后保存（见下面「保存 target 缓存」那一步）。
+        # ⚠️ **键里必须带架构**：ARM 与 x86 的产物不同架构。
+        id: cache-registry
         uses: actions/cache/restore@v4
         with:
           path: |
             /opt/rust/cargo/registry
             /opt/rust/cargo/git
-            target
-          # ⚠️ 键里**必须带架构**：ARM 与 x86 的 target/ 里是不同架构的产物，
-          #    共用一个缓存 key 会互相覆盖（偶尔会编出跑不起来的二进制）。
-          # ⚠️ **键尾的 v3 是 2026-12-01 加的**：v2 那份**已经被半成品污染**
-          #    （见上）⇒ 换键 ⇒ 旧的那份自然作废。
-          key: cargo-${{ runner.os }}-${{ matrix.arch }}-v3-${{ hashFiles('Cargo.lock') }}
+          key: cargo-registry-${{ runner.os }}-${{ matrix.arch }}-v4-${{ env.DEP_CACHE_KEY }}
+
+      - name: 恢复缓存：target（编好的产物）
+        # ⚠️ 只恢复、**不保存**（保存另开一步，且只在成功后）。
+        id: cache-target
+        uses: actions/cache/restore@v4
+        with:
+          path: target
+          key: cargo-target-${{ runner.os }}-${{ matrix.arch }}-v4-${{ env.DEP_CACHE_KEY }}
+
+      - name: 下载依赖（cargo fetch · 失败重试 3 次）
+        # ⚠️ **为什么单独拉出来**（2026-12-01 加）：冷缓存时要重下 ~400 个
+        #    crate ⇒ 一次网络抖动就能让整轮编译挂掉 ⇒ 把「下载」单独拆成
+        #    一步：失败**看得见**（有注解）、能重试，而且**下载成功就立刻
+        #    把 registry 缓存存下来**（见下一步）⇒ 下一轮不用再下。
+        run: |
+          set -uo pipefail
+          ok=0
+          for i in 1 2 3; do
+            echo "=== cargo fetch（第 $i/3 次）==="
+            if cargo fetch --locked > /tmp/fetch.log 2>&1; then
+              ok=1
+              break
+            fi
+            echo "第 $i 次失败 ⇒ 日志尾部："
+            tail -20 /tmp/fetch.log
+            [ "$i" = 3 ] || sleep 15
+          done
+          if [ "$ok" != 1 ]; then
+            echo "::error::cargo fetch 失败（重试 3 次仍不成功）"
+            exit 1
+          fi
+          echo "依赖下载完成"
+
+      - name: 保存 registry 缓存（**失败也要保存**）
+        # ⚠️ **这是这次修复的关键**：下载好的 .crate 是**只读数据** ⇒
+        #    存了不会坏 ⇒ 哪怕后面编译失败、甚至 run 被取消，**也照样存** ⇒
+        #    下一轮直接命中 ⇒ 不用再冒网络抖动的风险。
+        # ⚠️ 命中时不重复保存（`cache/save` 对已存在的 key 会报错）⇒
+        #    `continue-on-error` 也兜一层（缓存不该把 CI 拖红）。
+        if: always() && steps.cache-registry.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            /opt/rust/cargo/registry
+            /opt/rust/cargo/git
+          key: cargo-registry-${{ runner.os }}-${{ matrix.arch }}-v4-${{ env.DEP_CACHE_KEY }}
 
       - name: 装 Zig 0.17（编译 libghostty-vt 要用）
         # ⚠️ **ghostty 现在是默认特性**（阶段 4，用户拍板「Linux 默认就带
@@ -204,22 +261,44 @@ jobs:
         #    「Process completed with exit code N」）⇒ 等于白加。
         #    ⇒ **先把 -e 关掉**：`set +e`（`-e` 是 GitHub 给的，不是我们要的）；
         #    失败时由下面这段自己 `exit 1`。
+        #
+        # ⚠️⚠️ **2026-12-01 再改（run 172 的教训）**：上面那套靠
+        #    `${PIPESTATUS[0]}` ＋ `if [ "$rc" -ne 0 ]` 判断 ⇒ **脚本一旦在
+        #    别处出问题，这段补救逻辑就整段跑不到** ⇒ run 172 两个架构都只
+        #    剩下「exit code 2」、**一条注解都没有**（2026-11-30 那轮的
+        #    101 / 2 也是同一类：注解机制根本没执行）。
+        # ⇒ 现在三条铁律：
+        #    ① **不用管道**：`cargo` 直接写日志文件 ⇒ 不依赖 `PIPESTATUS`；
+        #    ② **`trap ... EXIT`** ⇒ **无论怎么退出**（含意外）都发一条注解；
+        #    ③ 注解带**日志尾部 40 行**（不只 `^error` 那几行 ⇒ 「failed to
+        #    download」「zig 失败」这类也看得见），且**剥掉 ANSI 颜色**
+        #       （带控制字符的注解会被 GitHub 整条吃掉）。
         run: |
           set +e
           set -uo pipefail
-          cargo build --release --locked 2>&1 | tee /tmp/build.log
-          rc=${PIPESTATUS[0]}
+          log=/tmp/build.log
+          emit() {
+            # $1 = 说明，$2 = 退出码
+            body=$(grep -v '^[[:space:]]*$' "$log" 2>/dev/null \
+                   | tail -40 \
+                   | sed -e 's/\x1b\[[0-9;]*m//g' -e 's/\r//g' \
+                   | tr '\n' ' ' | cut -c1-1500)
+            body=${body//'%'/'%25'}
+            body=${body//::/%3A%3A}
+            echo "::error::${1}（退出码 ${2}）日志尾部: ${body}"
+          }
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then emit "编译失败" "$rc"; fi; exit $rc' EXIT
+
+          echo "开始编译（release）……"
+          cargo build --release --locked > "$log" 2>&1
+          rc=$?
+          echo "cargo 退出码：$rc"
+          # 日志也打到步骤日志里（注解可能被截断）
+          grep -v '^[[:space:]]*$' "$log" 2>/dev/null | tail -30
           if [ "$rc" -ne 0 ]; then
-            titles=$(grep -E "^error" /tmp/build.log | head -20 || true)
-            ctx=$(grep -E "^error" -A 12 /tmp/build.log | head -60 || true)
-            msg="编译失败（退出码 $rc）。${titles}
-          --- 上下文 ---
-          ${ctx}"
-            msg=${msg//'%'/'%25'}
-            msg=${msg//$'\n'/'%0A'}
-            echo "::error::$msg"
-            exit 1
+            exit "$rc"
           fi
+          echo "编译成功"
 
       - name: 上传编译日志（失败时）
         # ⚠️ **注解可能被截断**（GitHub 对单条注解有长度上限）⇒ **再留一份
@@ -231,21 +310,21 @@ jobs:
           path: /tmp/build.log
           if-no-files-found: warn
 
-      - name: 保存缓存（**只在这一步成功之后**）
+      - name: 保存 target 缓存（**只在这一步成功之后**）
         # ⚠️ **必须放在编译之后**：依赖都在那一步编好了。
         # ⚠️ **`if: success()`** 是这套改动的核心：编译失败 / run 被取消
-        #    ⇒ **不保存** ⇒ 下一轮不会拿到半成品（见上面那段注释）。
+        #    ⇒ **不保存** ⇒ 下一轮不会拿到半成品（2026-11-30 那次连环取消
+        #    就是这么把半成品 target/ 写进缓存的）。
+        # ⚠️ **只存 target/**：registry 已经在「保存 registry 缓存」那一步
+        #    存过了（**失败也存** ⇒ 下载不会白费）。
         # ⚠️ **缓存命中时不重复保存**（`cache/save` 对已存在的 key 会报错）。
         # ⚠️ `continue-on-error`：缓存只是省时间，**不该把 CI 拖红**。
-        if: steps.cache-restore.outputs.cache-hit != 'true' && success()
+        if: steps.cache-target.outputs.cache-hit != 'true' && success()
         continue-on-error: true
         uses: actions/cache/save@v4
         with:
-          path: |
-            /opt/rust/cargo/registry
-            /opt/rust/cargo/git
-            target
-          key: cargo-${{ runner.os }}-${{ matrix.arch }}-v3-${{ hashFiles('Cargo.lock') }}
+          path: target
+          key: cargo-target-${{ runner.os }}-${{ matrix.arch }}-v4-${{ env.DEP_CACHE_KEY }}
 
       - name: 摘掉弱符号的 glibc 版本要求
         # ⚠️ Rust 的 std 弱引用了 pidfd_spawnp / pidfd_getpid（glibc 2.39 才有）。

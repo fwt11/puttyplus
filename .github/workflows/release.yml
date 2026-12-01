@@ -71,16 +71,66 @@ jobs:
           echo "CARGO_HOME=/opt/rust/cargo" >> "$GITHUB_ENV"
           echo "/opt/rust/cargo/bin" >> "$GITHUB_PATH"
 
-      - name: 缓存 cargo 与 target
-        uses: actions/cache@v4
+      - name: 算依赖哈希（**改版本号不该让缓存作废**）
+        # ⚠️ 与 ci.yml 同一套（2026-12-01）：缓存键不再用
+        #    `hashFiles('Cargo.lock')`（那会让**每次发版都全冷编译** ⇒
+        #    重下 ~400 个 crate ＋ 全量重建 ⇒ 又慢又容易在网络上翻车），
+        #    改用「**依赖图**的哈希」⇒ 只改版本号时缓存继续命中。
+        run: |
+          set -eux
+          key="$(python3 tools/dep_cache_key.py)"
+          [ -n "$key" ] || { echo "::error::依赖哈希是空的（tools/dep_cache_key.py 挂了？）"; exit 1; }
+          echo "依赖哈希：$key"
+          echo "DEP_CACHE_KEY=$key" >> "$GITHUB_ENV"
+
+      - name: 恢复缓存：cargo registry（下载好的 crate）
+        # ⚠️ **registry 与 target 分开缓存**：registry 是**只读数据**
+        #    （存了不会坏 ⇒ 失败也存）⇒ 下载不会白费；target 是**产物**
+        #    （半成品可能有害 ⇒ 只在编译成功后存）。
+        id: cache-registry
+        uses: actions/cache/restore@v4
         with:
           path: |
             /opt/rust/cargo/registry
             /opt/rust/cargo/git
-            target
-          # ⚠️ 键尾的 v2：见 ci.yml 里的说明（被取消的 run 会把半成品 target/
-          #    存进缓存，下一轮恢复后跑的是坏掉的二进制）。
-          key: cargo-${{ runner.os }}-${{ matrix.arch }}-v2-${{ hashFiles('Cargo.lock') }}
+          key: cargo-registry-${{ runner.os }}-${{ matrix.arch }}-v4-${{ env.DEP_CACHE_KEY }}
+
+      - name: 恢复缓存：target（编好的产物）
+        id: cache-target
+        uses: actions/cache/restore@v4
+        with:
+          path: target
+          key: cargo-target-${{ runner.os }}-${{ matrix.arch }}-v4-${{ env.DEP_CACHE_KEY }}
+
+      - name: 下载依赖（cargo fetch · 失败重试 3 次）
+        run: |
+          set -uo pipefail
+          ok=0
+          for i in 1 2 3; do
+            echo "=== cargo fetch（第 $i/3 次）==="
+            if cargo fetch --locked > /tmp/fetch.log 2>&1; then
+              ok=1
+              break
+            fi
+            echo "第 $i 次失败 ⇒ 日志尾部："
+            tail -20 /tmp/fetch.log
+            [ "$i" = 3 ] || sleep 15
+          done
+          if [ "$ok" != 1 ]; then
+            echo "::error::cargo fetch 失败（重试 3 次仍不成功）"
+            exit 1
+          fi
+          echo "依赖下载完成"
+
+      - name: 保存 registry 缓存（**失败也要保存**）
+        if: always() && steps.cache-registry.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            /opt/rust/cargo/registry
+            /opt/rust/cargo/git
+          key: cargo-registry-${{ runner.os }}-${{ matrix.arch }}-v4-${{ env.DEP_CACHE_KEY }}
 
       - name: 装 Zig 0.17（编译 libghostty-vt 要用）
         # ⚠️ **这段是从 ci.yml 抄来的，修的就是「Release 发不出来」那件事**
@@ -145,6 +195,17 @@ jobs:
 
       - name: 编译（release）
         run: cargo build --release --locked
+
+      - name: 保存 target 缓存（**只在这一步成功之后**）
+        # ⚠️ 与 ci.yml 同一套：target/ 是**产物** ⇒ 半成品可能有害
+        #    ⇒ 只在编译成功后保存（run 被取消 ⇒ 不保存 ⇒ 下一轮不会拿到
+        #    坏东西）。registry 已经在前面单独存过了（失败也存）。
+        if: steps.cache-target.outputs.cache-hit != 'true' && success()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: target
+          key: cargo-target-${{ runner.os }}-${{ matrix.arch }}-v4-${{ env.DEP_CACHE_KEY }}
 
       - name: 摘掉弱符号的 glibc 版本要求
         # ⚠️ 见 ci.yml 同名步骤的注释：Rust 的 std 弱引用了 glibc 2.39 才有的
