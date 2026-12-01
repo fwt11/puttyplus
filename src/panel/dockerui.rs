@@ -4325,6 +4325,8 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
         &[260, 140, 110],
         &[0, 1, 2],
         &[ColStyle::Normal; 3],
+        // ⚠️ **主表** ⇒ 行高跟容器页同一量级（阶段 214）。
+        crate::density::table_row_padding(),
     );
 
     // ---- 阶段 120：镜像的**操作条**（推送 / 导出 / 打标签 / 删除）----
@@ -8978,12 +8980,41 @@ pub fn nav_rail_heights_for_test(st: &Rc<PanelState>) -> (i32, i32, i32) {
     (ui.nav_rail.height(), min_h, nat_h)
 }
 
-/// 测试钩子：侧栏**导航项**的「**分配高 / 最小高 / 自然高**」（阶段 211）。
+/// 测试钩子：**卷表一行**的行高（像素；阶段 214）。
+///
+/// ⚠️ **为什么要有**：镜像 / 卷 / 网络三页的行高以前是**普通文字渲染器**
+///   的自然高（24px）⇒ 比容器页（48px）**差着一倍** ⇒ 用户看着像
+///   两个程序（用户 2026-12-02 报的「风格与容器界面不同」）。
+///   ⇒ 冒烟要能读**真实表格**的行高 ⇒ 钉住「不许再退回 24px」。
+pub fn volumes_row_height_for_test(st: &Rc<PanelState>) -> Option<i32> {
+    let slot = st.docker_ui.borrow();
+    let ui = slot.as_ref()?;
+    let model = ui.volumes_store.clone();
+    let it = model.iter_first()?;
+    let path = model.path(&it);
+    // ⚠️ GTK4 的 `cell_area` **返回矩形**（不是 Option）⇒ 行不可见时
+    //   返回**零高**的矩形 ⇒ 这里当「量不到」处理。
+    let area = ui.volumes_view.cell_area(Some(&path), None);
+    if area.height() <= 0 {
+        return None;
+    }
+    Some(area.height())
+}
+
+/// 测试钩子：侧栏**导航项**的高度（阶段 211 创建，阶段 214 扩成六元组）。
+///
+/// 返回 `(项名, 按钮分配高, 按钮最小高, 按钮自然高, 文字分配高, 文字自然高)`。
 ///
 /// ⚠️ **为什么要有**：窗口矮的时候侧栏装不下 ⇒ GTK4 会**压缩**导航项 ⇒
 ///   **文字被裁**（用户 2026-11-30 报「字没显示全」）⇒
 ///   分配高 < 自然高 ⇒ 就是「被压扁了」。
-pub fn nav_item_heights_for_test(st: &Rc<PanelState>) -> Vec<(String, i32, i32, i32)> {
+///
+/// ⚠️ **「文字」那两列才是判据**（阶段 214 实测）：
+///   · 按钮的「自然高」**含 CSS 内边距**，而「分配高」是**边框盒** ⇒
+///     两者永远差一个内边距 ⇒ **不能直接比**；
+///   · 真正要看的是**文字标签**：它的分配高（= 按钮分给内容的那份）
+///     必须 **≥ 自己的自然高** ⇒ 字没被压扁。
+pub fn nav_item_heights_for_test(st: &Rc<PanelState>) -> Vec<(String, i32, i32, i32, i32, i32)> {
     let slot = st.docker_ui.borrow();
     let Some(ui) = slot.as_ref() else { return Vec::new() };
     let mut out = Vec::new();
@@ -8996,7 +9027,17 @@ pub fn nav_item_heights_for_test(st: &Rc<PanelState>) -> Vec<(String, i32, i32, 
         for it in group.iter() {
             let (min_h, nat_h, _, _) =
                 it.root.measure(gtk::Orientation::Vertical, it.root.width());
-            out.push((it.label.clone(), it.root.height(), min_h, nat_h));
+            // ⚠️ **文字标签的自然高**＝Pango 那一行字有多高（不靠窗口高度猜）。
+            let (_, text_nat, _, _) =
+                it.text_label.measure(gtk::Orientation::Vertical, -1);
+            out.push((
+                it.label.clone(),
+                it.root.height(),
+                min_h,
+                nat_h,
+                it.text_label.height(),
+                text_nat,
+            ));
         }
     }
     out
@@ -11920,6 +11961,7 @@ fn flat_table(
     widths: &[i32],
     expand_cols: &[usize],
     styles: &[ColStyle],
+    row_pad: i32,
 ) -> (gtk::TreeStore, gtk::TreeView) {
     let types: Vec<glib::Type> = titles.iter().map(|_| glib::Type::STRING).collect();
     let store = gtk::TreeStore::new(&types);
@@ -11932,6 +11974,17 @@ fn flat_table(
     for (i, t) in titles.iter().enumerate() {
         let r = gtk::CellRendererText::new();
         r.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        // ⚠️ **阶段 214：行高跟容器页对齐**（用户 2026-12-02 报的
+        //   「镜像、数据卷页面的风格似乎与容器界面不同，行高之类的并不一样」）。
+        //   ⇒ GTK4 的行高**只由单元格渲染器决定**（CSS 的
+        //   `treeview.view cell` 那个节点压根不存在 ⇒ 压不动）⇒
+        //   这里给渲染器**每边**留 `row_pad` ⇒ 主表标准档行高
+        //   20 + 24 = **44px**（容器页双行是 48px ⇒ 同一量级）。
+        //   ⇒ **用留白而不是写死行高** ⇒ 跟着字号缩放，不会把字裁掉。
+        // ⚠️ **文件类的小表传 `density::row_padding()`**（30px 上下）⇒
+        //   跟**主文件面板**（`NameCellRenderer`，30px）对齐 ⇒ 别让
+        //   「卷里的文件」比主文件列表还空。
+        r.set_padding(0, row_pad);
         let col = gtk::TreeViewColumn::new();
         col.set_title(t);
         col.set_resizable(true);
@@ -11987,7 +12040,14 @@ fn flat_table_with_actions(
     styles: &[ColStyle],
     n_actions: usize,
 ) -> (gtk::TreeStore, gtk::TreeView, gtk::TreeViewColumn) {
-    let (store, view) = flat_table(titles, widths, expand_cols, styles);
+    // ⚠️ **主表（镜像 / 卷）用 `table_row_padding()`** ⇒ 行高跟容器页同一量级。
+    let (store, view) = flat_table(
+        titles,
+        widths,
+        expand_cols,
+        styles,
+        crate::density::table_row_padding(),
+    );
     let action_col = add_action_col(&view, n_actions);
     (store, view, action_col)
 }
@@ -12106,6 +12166,10 @@ fn volume_files_table() -> (gtk::TreeStore, gtk::TreeView) {
             ColStyle::Mono,
             ColStyle::Normal,
         ],
+        // ⚠️ **这是「文件类的小表」** ⇒ 行高走 `row_padding()`（≈30px）
+        //   ⇒ 跟**主文件面板**（`NameCellRenderer`）一致 ⇒ 别让
+        //   「卷里的文件」比主文件列表还空（阶段 214）。
+        crate::density::row_padding(),
     )
 }
 

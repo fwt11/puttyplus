@@ -1252,8 +1252,18 @@ const COMPONENTS: &str = r#"
   border: none;
   box-shadow: none;
   border-radius: 6px;
-  padding: 3px 8px;
-  min-height: 26px;
+  /* ⚠️ **高度一律用 `em`**（别写死 px）—— 阶段 60/214 的老教训：
+     写死 px 的 min-height 会把**中文**削掉底下一横（中文 fallback 字体
+     的 ascent/descent 比西文大 ⇒ 分配高度=自然高度时正好压在绘制边界上
+     ⇒ 被裁；用户 2026-12-02 截图里「已停止」的「止」就少了那一横）。
+     ⇒ 用 em ⇒ 跟着字号走 ⇒ 任何字号都不会削字。
+     ⚠️ **数值不能低于 2.1em**（阶段 214 实测）：本机 10.5pt 字（1em=14px）
+     ⇒ 分配高 24px(1.8em) / 26px(1.9em) / 27px(2.0em) **全都削字**，
+     29px(2.1em) 才完整 ⇒ **2.1em 是下限**。
+     ⇒ 这里取 **2.4em**（≈34px）：既在下限之上（留 5px 余量），
+     又满足用户 2026-12-02 的「这部分的行高也放一下，现在有点挤」。 */
+  padding: 0.2em 8px;
+  min-height: 2.4em;
 }
 .pp-nav-item:hover { background-color: @pp_hover; }
 /* ⚠️ **必须带 `button.` 前缀**：Adwaita 给 `GtkToggleButton` 的默认样式类里
@@ -2483,6 +2493,58 @@ mod tests {
         assert_ne!(fg, bg);
         assert_eq!(fg, "#ffffff");
         assert_eq!(bg, "#000000");
+    }
+
+    /// **阶段 214：侧栏导航项（`.pp-nav-item`）的高度必须用 `em` 且 ≥ 2.1em**。
+    ///
+    /// ⚠️ **为什么钉这两条**：
+    ///   ① 写死 px 的 `min-height` 会把**中文**削掉底下一横（中文 fallback
+    ///      字体的 ascent/descent 比西文大 ⇒ 分配高度正好压在绘制边界上
+    ///      ⇒ 被裁；用户 2026-12-02 截图里「已停止」的「止」就少了那一横）
+    ///      ⇒ 高度一律用 **em** 才跟得住字号；
+    ///   ② **2.1em 是实测下限**（阶段 214 本机 10.5pt 字、1em=14px）：
+    ///      分配高 24px(1.8em) / 26px(1.9em) / 27px(2.0em) **全都削字**，
+    ///      29px(2.1em) 才完整 ⇒ 低于 2.1em 就会把字削掉。
+    ///
+    /// ⚠️ **只查 `min-height`**：水平方向的 `padding` 用 px 没问题（那不是
+    ///   文字被裁的根因），别把这条单测写得太宽。
+    #[test]
+    fn 侧栏导航项高度用_em_且不低于_2_1em() {
+        // ⚠️ **按 ".pp-nav-item {" 切**（不是 ".pp-nav-item"）—— 注释里
+        //   出现过 `.pp-nav-item:checked` ⇒ 按后者切会切到注释里去。
+        let seg = COMPONENTS
+            .split(".pp-nav-item {")
+            .nth(1)
+            .unwrap_or_default()
+            .split('}')
+            .next()
+            .unwrap_or_default();
+        assert!(
+            seg.contains("min-height:"),
+            "`.pp-nav-item` 规则里没有 min-height：{:?}",
+            seg
+        );
+        let mh = seg
+            .split("min-height:")
+            .nth(1)
+            .unwrap_or_default()
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .trim();
+        assert!(
+            mh.ends_with("em"),
+            "`.pp-nav-item` 的 min-height 写成了 {:?} ⇒ 应当用 em（写死 px 会削中文）",
+            mh
+        );
+        let v: f64 = mh
+            .trim_end_matches("em")
+            .parse()
+            .unwrap_or_else(|_| panic!("`.pp-nav-item` 的 min-height {:?} 不是数字", mh));
+        assert!(
+            v >= 2.1,
+            "`.pp-nav-item` 的 min-height 是 {v}em ⇒ 低于 2.1em 会把中文削掉底下一横"
+        );
     }
 
     /// CSS 写错时 GTK 只在 stderr 打一行警告，界面照样起得来——

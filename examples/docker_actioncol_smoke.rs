@@ -220,6 +220,36 @@ fn main() {
         "❌ 名称格的第二行本来会被切：溢出 {overflow}px ⇒ 行高量小了"
     );
 
+    // ---- 阶段 214：**左侧导航项不许把字裁掉** ----
+    //
+    // ⚠️ **用户 2026-12-02 截图里的「已停止」少了底下一横** ⇒ 那是
+    //   「按钮给内容的那份高度不够」⇒ 中文的墨迹比西文高 ⇒ 被裁掉。
+    //   ⇒ 阶段 214 实测（10.5pt 字、1em=14px）：分配高 24/26/27px **全都削字**，
+    //     **29px（2.1em）才完整** ⇒ 高度必须 ≥ 2.1em。
+    //
+    // ⚠️ **钩子是阶段 211 就有的 `nav_item_heights_for_test`，一直没人用**
+    //   ⇒ 以前削字没人抓得到 ⇒ 这条把它钉上。
+    //
+    // ⇒ 判据两条：
+    //   ① **文字没被压扁**：文字标签的分配高 ≥ 它自己的自然高；
+    //   ② **留白够**：按钮分配高 ≥ 文字自然高 × 1.25（2.0em ⇒ 1.23 倍
+    //      ⇒ 会被挡在外面；2.1em ⇒ 1.32 倍 ⇒ 放行）。
+    let navs = dockerui::nav_item_heights_for_test(&panel.st);
+    assert!(!navs.is_empty(), "侧栏导航项一个都没有 ⇒ 断言没有意义");
+    for (label, alloc, min_h, nat_h, text_alloc, text_nat) in &navs {
+        println!(
+            "[信息] 导航项 {label:?}：按钮 分配 {alloc}px｜最小 {min_h}px｜自然 {nat_h}px｜文字 分配 {text_alloc}px｜自然 {text_nat}px"
+        );
+        assert!(
+            *text_alloc >= *text_nat,
+            "❌ 侧栏导航项「{label}」的文字被压扁了：分配 {text_alloc}px < 自然 {text_nat}px ⇒ 字会被裁掉"
+        );
+        assert!(
+            *alloc * 4 >= *text_nat * 5,
+            "❌ 侧栏导航项「{label}」太挤了：分配 {alloc}px 不到文字自然高 {text_nat}px 的 1.25 倍 ⇒ 中文底下一横会被削掉"
+        );
+    }
+
     // ---- ⓪ 真实分配宽度：窄窗与宽窗都必须完整显示操作列 ----
     //
     // ⚠️ **判据是「按表格的实际分配宽度」的**，不是写死一组列名：

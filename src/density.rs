@@ -161,6 +161,17 @@ const COMPACT_CSS: &str = r#"
   min-height: 24px;
 }
 
+/* ⚠️ **侧栏导航项要单独一条**（阶段 214）：上面那条通用的
+   `.pp-compact button { min-height: 24px; }` 特异度 (0,1,1) **比**
+   `.pp-nav-item`（0,1,0）更具体 ⇒ 会赢 ⇒ 紧凑档又变回**写死 px**
+   ⇒ **中文又会被削掉底下一横**（用户 2026-12-02 截图里的「已停止」）。
+   ⇒ 这里用 **em** 单独覆盖 ⇒ 任何密度都不削字。
+   ⚠️ **同样不许低于 2.1em**（实测下限，见 theme.rs 的说明）。 */
+.pp-compact button.pp-nav-item {
+  padding: 0.1em 6px;
+  min-height: 2.2em;
+}
+
 /* ⚠️ **文件列表的行高不在 CSS 里**（阶段 142 实测）：
    GTK 4.18 的 TreeView **行高由单元格渲染器自己的 padding 决定**，
    而 `treeview.view cell` 这个 **CSS 节点压根不存在**
@@ -311,6 +322,14 @@ const COMPACT_CSS: &str = r#"
 /// `pp-xcompact` 与 `pp-compact` **同时**挂在窗口上 ⇒
 /// 紧凑的规则自动生效，这里只覆盖最要紧的几条。
 const XCOMPACT_CSS: &str = r#"
+/* ⚠️ **侧栏导航项**（阶段 214）：同样要**用 em**（写死 px ⇒ 削中文），
+   且**不许低于 2.1em**（实测下限）⇒ 超紧凑档靠**内边距**变紧，
+   不靠压高度（压高度就削字了）。 */
+.pp-xcompact button.pp-nav-item {
+  padding: 0.05em 4px;
+  min-height: 2.1em;
+}
+
 .pp-xcompact button,
 .pp-xcompact .circular,
 .pp-xcompact .flat,
@@ -558,6 +577,33 @@ pub fn pick(normal: i32, compact: i32, xcompact: i32) -> i32 {
 ///   但不再挤成一条线。
 pub fn row_padding() -> i32 {
     row_padding_for(current())
+}
+
+/// **平表（镜像 / 卷 / 网络页）的**每边**留白**（阶段 214）。
+///
+/// ⚠️ **为什么单独一个值**（用户 2026-12-02 报的「镜像、数据卷页面的
+///   风格似乎与容器界面不同，行高之类的并不一样」）：
+///   · 容器页的名称格是**自绘双行**（名字 ＋ 镜像 tag）⇒ 行高 **48px**；
+///   · 镜像 / 卷 / 网络页走的是**普通文字渲染器** ⇒ 行高只有 **24px**
+///     ⇒ **差着一倍** ⇒ 一屏挤得密密麻麻，跟容器页完全不像一个程序。
+///   ⇒ 这里给平表**每边**留 [`table_row_padding`] ⇒ 标准档行高
+///     **20 + 24 = 44px**（跟容器页同一量级）⇒ 风格对上了。
+///
+/// ⚠️ **为什么用「留白」而不是写死行高**：GTK4 的 `CellRenderer`
+///   有 `padding`（**每边**）⇒ 行高 = 文字自然高 ＋ 2 × 留白 ⇒
+///   **跟着字号缩放**（用户放大字体时不会被裁）⇒ 比 `set_height(44)`
+///   这种绝对像素稳。
+pub fn table_row_padding() -> i32 {
+    table_row_padding_for(current())
+}
+
+/// [`table_row_padding`] 的纯函数版（单测直接测它，不依赖当前档位）。
+fn table_row_padding_for(d: Density) -> i32 {
+    match d {
+        Density::Normal => 12,
+        Density::Compact => 8,
+        Density::ExtraCompact => 4,
+    }
 }
 
 /// [`row_padding`] 的纯函数版（单测直接测它，不依赖当前档位）。
@@ -938,5 +984,73 @@ mod tests {
         // ⚠️ **逐档递减**（紧凑档的意义就是这个）。
         assert!(row_padding_for(Density::Compact) < row_padding_for(Density::Normal));
         assert!(row_padding_for(Density::ExtraCompact) < row_padding_for(Density::Compact));
+    }
+
+    /// **阶段 214：平表（镜像 / 卷 / 网络）的行高留白**。
+    ///
+    /// ⚠️ **为什么单独钉**：容器页的名称格是**自绘双行**（行高 48px），
+    ///   镜像 / 卷 / 网络三页走**普通文字渲染器** ⇒ 以前行高只有 **24px**
+    ///   ⇒ **差着一倍**（用户 2026-12-02 报的「风格与容器界面不同」）。
+    ///   ⇒ 现在标准档每边留 12px ⇒ 行高 20 + 24 = **44px**（同一量级）。
+    #[test]
+    fn 平表行高留白跟容器页同一量级() {
+        assert_eq!(table_row_padding_for(Density::Normal), 12);
+        assert_eq!(table_row_padding_for(Density::Compact), 8);
+        assert_eq!(table_row_padding_for(Density::ExtraCompact), 4);
+        // ⚠️ **逐档递减**（紧凑档的意义就是这个）。
+        assert!(table_row_padding_for(Density::Compact) < table_row_padding_for(Density::Normal));
+        assert!(table_row_padding_for(Density::ExtraCompact) < table_row_padding_for(Density::Compact));
+        // ⚠️ **平表必须比文件列表更松**（文件列表是双行格，本来就高）。
+        assert!(table_row_padding_for(Density::Normal) > row_padding_for(Density::Normal));
+    }
+
+    /// **阶段 214：侧栏导航项的高度必须用 `em` 且 ≥ 2.1em**（不许写死 px）。
+    ///
+    /// ⚠️ **为什么**：写死 px 的 `min-height` 会把**中文**削掉底下一横
+    ///   （中文 fallback 字体的 ascent/descent 比西文大 ⇒ 分配高度
+    ///   正好压在绘制边界上 ⇒ 被裁；用户 2026-12-02 截图里「已停止」的
+    ///   「止」就少了那一横）⇒ 用 `em` 才跟得住字号。
+    ///
+    /// ⚠️ **2.1em 是实测下限**（阶段 214：分配高 24/26/27px 全都削字，
+    ///   29px 才完整）⇒ 紧凑 / 超紧凑档**也不许低于它** ⇒ 变紧靠内边距，
+    ///   不靠压高度。
+    #[test]
+    fn 侧栏导航项高度用_em_且不低于_2_1em() {
+        for css in [COMPACT_CSS, XCOMPACT_CSS] {
+            assert!(
+                css.contains("button.pp-nav-item"),
+                "密度 CSS 里没有 .pp-nav-item 的规则 ⇒ 紧凑档会退回写死 px"
+            );
+            // ⚠️ **取 .pp-nav-item 那条规则**（到下一个大括号为止）⇒ 里面的
+            //   min-height 必须是 **em** 且不低于 2.1em。
+            let seg = css
+                .split("button.pp-nav-item {")
+                .nth(1)
+                .unwrap_or_default()
+                .split('}')
+                .next()
+                .unwrap_or_default();
+            let mh = seg
+                .split("min-height:")
+                .nth(1)
+                .unwrap_or_default()
+                .split(';')
+                .next()
+                .unwrap_or_default()
+                .trim();
+            assert!(
+                mh.ends_with("em"),
+                "紧凑档的 .pp-nav-item 的 min-height 写成了 {:?} ⇒ 应当用 em",
+                mh
+            );
+            let v: f64 = mh
+                .trim_end_matches("em")
+                .parse()
+                .unwrap_or_else(|_| panic!("紧凑档的 min-height {:?} 不是数字", mh));
+            assert!(
+                v >= 2.1,
+                "紧凑档的 .pp-nav-item 的 min-height 是 {v}em ⇒ 低于 2.1em 会把中文削掉底下一横"
+            );
+        }
     }
 }

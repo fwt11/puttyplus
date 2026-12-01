@@ -3874,6 +3874,22 @@ fn main() {
                 vov.unused <= vov.total,
                 format!("没被使用 {} 个，总共 {} 个", vov.unused, vov.total)
             );
+
+            // ---- 阶段 214：**卷页的行高**跟容器页同一量级 ----
+            //
+            // ⚠️ 用户 2026-12-02：「镜像、数据卷页面的风格似乎与容器界面不同，
+            //   行高之类的并不一样」⇒ 以前卷 / 镜像 / 网络三页走**普通文字
+            //   渲染器** ⇒ 行高只有 **24px**，容器页是 **48px** ⇒ 差着一倍。
+            // ⇒ 现在给渲染器**每边**留白 ⇒ 标准档 **44px**。
+            // ⇒ 判据：卷表第一行的行高 ≥ 40px（容器页 48px ⇒ 同一量级）。
+            let vh = dockerui::volumes_row_height_for_test(&panel2.st)
+                .expect("应当能量到卷表的行高（卷页正在显示）");
+            println!("[信息] 卷表行高 = {vh}px");
+            check!(
+                "㉚ 卷页行高跟容器页同一量级（不许退回 24px）",
+                vh >= 40,
+                format!("卷表行高只有 {vh}px（容器页是 48px）")
+            );
         }
         if let Ok(base) = std::env::var("PP_DOCKER_SHOT") {
             // ⚠️ **先 pump 一下**（GTK 的重绘是异步的 ⇒ 不 pump 就截 ⇒
