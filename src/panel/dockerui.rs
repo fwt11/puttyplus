@@ -10687,7 +10687,7 @@ mod tests {
             anonymous: true,
             ..Default::default()
         };
-        assert_eq!(volume_name_cell(&a), "abc（匿名）");
+        assert_eq!(volume_name_cell(&a), "（匿名）abc", "标记放在前面（名字长 ⇒ 末尾会被省略号吃掉）");
     }
 
     /// 阶段 198：网络页的概览（总数 / 自定义 / 默认）。
@@ -12647,11 +12647,16 @@ fn escape_markup_text(s: &str) -> String {
 
 /// **卷名那一格**的文字（阶段 213）。
 ///
-/// ⚠️ **匿名卷**（docker 自动建的 ⇒ 名字是 64 位十六进制）⇒ 名字后面
+/// ⚠️ **匿名卷**（docker 自动建的 ⇒ 名字是 64 位十六进制）⇒ 名字**前面**
 ///   加「（匿名）」⇒ 用户知道这卷不是自己起的名字（**别手贱删**）。
+///
+/// ⚠️ **为什么标记放前面**（2026-12-01 截图实测）：匿名卷的名字是
+///   **64 位十六进制** ⇒ 名字**又长又没信息** ⇒ 列一窄就被**省略号**
+///   截掉 ⇒ 标记若在**末尾** ⇒ **永远看不见**（截掉了）⇒ 放**前面**
+///   ⇒ 名字再长，标记都还在。
 fn volume_name_cell(v: &docker::VolumeInfo) -> String {
     if v.anonymous {
-        format!("{}{}", v.name, tr("（匿名）"))
+        format!("{}{}", tr("（匿名）"), v.name)
     } else {
         v.name.clone()
     }

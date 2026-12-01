@@ -2283,7 +2283,7 @@ pub static EN: [(&str, &str); 2296] = [
     ("（ssh-agent 认证未通过）", "(the ssh-agent authentication did not pass)"),
     ("（不指定私钥）", "(no private key specified)"),
     ("（保存按钮保存的就是这份列表）", "(this is the list that the save button saves)"),
-    ("（匿名）", " (anonymous)"),
+    ("（匿名）", "(anonymous) "),
     ("（字段内容没有改动，但列的顺序改了：数据库的 ALTER 改不了已有列的物理顺序，要改得重建表——新加的字段仍按这个顺序添加）", "(The field contents did not change, but the column order did: the database's ALTER cannot change the physical order of existing columns — that needs a table rebuild; newly added fields are still added in this order)"),
     ("（字段没有改动）", "(the field was not changed)"),
     ("（密码/密钥均未通过）", "(neither the password nor the key passed)"),
