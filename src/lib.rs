@@ -12,6 +12,7 @@ pub mod connmgr;
 pub mod density;
 pub mod emptystate;
 pub mod findbar;
+pub mod fontfix;
 pub mod fwdtable;
 pub mod i18n;
 pub mod i18n_en;

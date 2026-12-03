@@ -96,6 +96,13 @@ fn main() {
     // 就把文案定下来的 ⇒ 之后改语言要重启，见 settingsui 的「界面语言」）
     puttyplus::i18n::set_lang(settings::language());
 
+    // ⚠️ **阶段 216：必须在 GTK 初始化之前**装 fontconfig 覆盖
+    //   （只给「含中日韩字形」的字体关掉 hinting）——
+    //   否则 12～13px 的中文**细横画会被 hinting 对齐舍成 0**（整条横画消失，
+    //   看着像"字被从高度方向砍了一刀"）。
+    //   ⚠️ fontconfig 只在进程里读一次配置 ⇒ 晚了就白装。
+    puttyplus::fontfix::install();
+
     let app = gtk::Application::builder()
         .application_id("org.puttyplus.PuttyPlus")
         // C 版（GTK3 gtk_init）没有单实例语义：堡垒机每次拉起
