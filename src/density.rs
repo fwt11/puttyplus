@@ -166,10 +166,15 @@ const COMPACT_CSS: &str = r#"
    `.pp-nav-item`（0,1,0）更具体 ⇒ 会赢 ⇒ 紧凑档又变回**写死 px**
    ⇒ **中文又会被削掉底下一横**（用户 2026-12-02 截图里的「已停止」）。
    ⇒ 这里用 **em** 单独覆盖 ⇒ 任何密度都不削字。
-   ⚠️ **同样不许低于 2.1em**（实测下限，见 theme.rs 的说明）。 */
+   ⚠️ **阶段 215：统一取 2.4em**（原来 2.2em）：实测下限 2.1em 是
+   「刚好不削」的临界值，而 GTK 实际分配给按钮的高度比 min-height
+   还少约 2px ⇒ 小字号时余量只剩 1.30 倍（低于 1.32 的放行线）
+   ⇒ 字形已经**贴在裁切边界上**，换个字体（fallback 的 ascent/descent
+   更大）就会被削掉最后一横。
+   ⇒ 与 theme.rs 基准同为 2.4em，密度差异只留在 padding。 */
 .pp-compact button.pp-nav-item {
   padding: 0.1em 6px;
-  min-height: 2.2em;
+  min-height: 2.4em;
 }
 
 /* ⚠️ **文件列表的行高不在 CSS 里**（阶段 142 实测）：
@@ -322,12 +327,14 @@ const COMPACT_CSS: &str = r#"
 /// `pp-xcompact` 与 `pp-compact` **同时**挂在窗口上 ⇒
 /// 紧凑的规则自动生效，这里只覆盖最要紧的几条。
 const XCOMPACT_CSS: &str = r#"
-/* ⚠️ **侧栏导航项**（阶段 214）：同样要**用 em**（写死 px ⇒ 削中文），
-   且**不许低于 2.1em**（实测下限）⇒ 超紧凑档靠**内边距**变紧，
-   不靠压高度（压高度就削字了）。 */
+/* ⚠️ **侧栏导航项**（阶段 214／215）：同样要**用 em**（写死 px ⇒ 削中文），
+   且**与标准档同取 2.4em**（原来 2.1em 正好压在实测下限上，
+   「小字号 × 超紧凑」实测余量只有 1.30 倍 ⇒ 字形贴着裁切边界，
+   换个字体就会被削掉最后一横）。
+   ⇒ 超紧凑档靠**内边距**变紧，不靠压高度（压高度就削字了）。 */
 .pp-xcompact button.pp-nav-item {
   padding: 0.05em 4px;
-  min-height: 2.1em;
+  min-height: 2.4em;
 }
 
 .pp-xcompact button,
@@ -1004,18 +1011,21 @@ mod tests {
         assert!(table_row_padding_for(Density::Normal) > row_padding_for(Density::Normal));
     }
 
-    /// **阶段 214：侧栏导航项的高度必须用 `em` 且 ≥ 2.1em**（不许写死 px）。
+    /// **阶段 214／215：侧栏导航项的高度必须用 `em` 且 ≥ 2.4em**（不许写死 px）。
     ///
     /// ⚠️ **为什么**：写死 px 的 `min-height` 会把**中文**削掉底下一横
     ///   （中文 fallback 字体的 ascent/descent 比西文大 ⇒ 分配高度
     ///   正好压在绘制边界上 ⇒ 被裁；用户 2026-12-02 截图里「已停止」的
     ///   「止」就少了那一横）⇒ 用 `em` 才跟得住字号。
     ///
-    /// ⚠️ **2.1em 是实测下限**（阶段 214：分配高 24/26/27px 全都削字，
-    ///   29px 才完整）⇒ 紧凑 / 超紧凑档**也不许低于它** ⇒ 变紧靠内边距，
-    ///   不靠压高度。
+    /// ⚠️ **2.1em 只是「刚好不削」的临界值**（阶段 214：分配高 24/26/27px
+    ///   全都削字，29px 才完整）。阶段 215 逐档实测发现 GTK 实际分配
+    ///   比 min-height 少约 2px ⇒ 紧凑 2.2em／超紧凑 2.1em 在小字号下
+    ///   余量只有 1.30/1.32 倍（放行线是 1.32）⇒ 字形已经贴着裁切边界
+    ///   ⇒ 用户本机「小字号 × 超紧凑」那档最危险 ⇒ 三档统一取 **2.4em**，
+    ///   变紧只靠内边距。
     #[test]
-    fn 侧栏导航项高度用_em_且不低于_2_1em() {
+    fn 侧栏导航项高度用_em_且不低于_2_4em() {
         for css in [COMPACT_CSS, XCOMPACT_CSS] {
             assert!(
                 css.contains("button.pp-nav-item"),
@@ -1048,8 +1058,8 @@ mod tests {
                 .parse()
                 .unwrap_or_else(|_| panic!("紧凑档的 min-height {:?} 不是数字", mh));
             assert!(
-                v >= 2.1,
-                "紧凑档的 .pp-nav-item 的 min-height 是 {v}em ⇒ 低于 2.1em 会把中文削掉底下一横"
+                v >= 2.4,
+                "紧凑档的 .pp-nav-item 的 min-height 是 {v}em ⇒ 低于 2.4em 时中文会贴在裁切边界上（2.1em 只是临界值，没有余量）"
             );
         }
     }

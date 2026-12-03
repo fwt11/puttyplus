@@ -487,6 +487,17 @@ jobs:
           #     SQL 编辑区能**收起**（分隔条真的下移 ⇒ 空间还给结果区）＋
           #     底栏的「每页」标签 ＋「总行数」按钮统计后**显示结果**。
           #     ⚠️ 它**不连真库**（用 `make_test_result_tab` 造假数据）。
+          #   - `docker_nav_clip_smoke`：**阶段 215 的「削字」** ⇒ 左栏导航项
+          #     在**三档密度 × 三档界面字号**（9 个组合，含用户本机的
+          #     「小字号 × 超紧凑」）下**都不许把中文削掉底下一横**
+          #     ⇒ 断言「文字分配高 ≥ 文字自然高」＋「按钮分配高 ≥ 文字自然高
+          #     × 1.32」。⚠️ 阶段 214 的断言**只跑了标准密度**（它压根没调
+          #     `density::apply_density`）⇒ 紧凑/超紧凑两档**从没被断言过**
+          #     ⇒ 缺陷从缝里漏了过去。⚠️ **不连远端** ⇒ CI 跑得动。
+          #   - `text_clip_smoke`：**阶段 215 的「全树削字守门」** ⇒ 容器页
+          #     里**每一个**标签都量一遍「分配高 vs 墨迹底」⇒ 谁被从高度方向
+          #     裁掉就红（**不假设位置** ⇒ 分组标题/状态行/卡片/按钮都管）。
+          #     覆盖 3 档密度 × 3 档字号 × 3 种窗口高度。⚠️ **不连远端**。
           for ex in db_ui_smoke db_empty_smoke tree_panel_smoke fileedit_panel_smoke selfheal_smoke \
                      sidebar_rowmenu_pos_smoke dbedit_remember_smoke sidebar_menu_smoke \
                      docker_perm_smoke editor_dock_smoke compose_jump_smoke newmenu_smoke \
@@ -494,7 +505,8 @@ jobs:
                      editor_home_smoke ui_baseline_smoke \
                      welcome_semantics_smoke er_state_smoke db_workspace_empty_smoke \
                      queue_group_smoke perf_regress_smoke sidebar_tabs_smoke db_rowno_smoke \
-                     db_sqlheight_smoke topbar_actions_smoke; do
+                     db_sqlheight_smoke topbar_actions_smoke \
+                     docker_nav_clip_smoke text_clip_smoke; do
             echo "::group::$ex"
             # ⚠️⚠️ **先编，再直接跑二进制**（别用 `cargo run`）：2026-11-26 实测
             #    `cargo run` 会把**几百行编译警告**也混进同一个日志 ⇒ 失败时
