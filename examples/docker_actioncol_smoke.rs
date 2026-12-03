@@ -234,19 +234,38 @@ fn main() {
     //   ① **文字没被压扁**：文字标签的分配高 ≥ 它自己的自然高；
     //   ② **留白够**：按钮分配高 ≥ 文字自然高 × 1.25（2.0em ⇒ 1.23 倍
     //      ⇒ 会被挡在外面；2.1em ⇒ 1.32 倍 ⇒ 放行）。
+    // ⚠️ **阶段 215：判据改用「纯文字需要高」（墨迹法）**：
+    //   拿 measure() 的「自然高」当「文字需要多高」会**假红** ——
+    //   CSS 的 min-height 会**顶替**标签的自然高度（1.9em ⇒ 报 26px，
+    //   而纯文字只有 20px）⇒ 判据失真（阶段 215 踩过）。
     let navs = dockerui::nav_item_heights_for_test(&panel.st);
+    let fits = dockerui::nav_item_text_fit_for_test(&panel.st);
     assert!(!navs.is_empty(), "侧栏导航项一个都没有 ⇒ 断言没有意义");
-    for (label, alloc, min_h, nat_h, text_alloc, text_nat) in &navs {
+    assert_eq!(
+        navs.len(),
+        fits.len(),
+        "两个钩子返回的项数对不上 ⇒ 断言的前提坏了"
+    );
+    for ((label, alloc, min_h, nat_h, _text_alloc, _text_nat), (_, fit_alloc, need)) in
+        navs.iter().zip(fits.iter())
+    {
         println!(
-            "[信息] 导航项 {label:?}：按钮 分配 {alloc}px｜最小 {min_h}px｜自然 {nat_h}px｜文字 分配 {text_alloc}px｜自然 {text_nat}px"
+            "[信息] 导航项 {label:?}：按钮 分配 {alloc}px｜最小 {min_h}px｜自然 {nat_h}px｜文字 分配 {fit_alloc}px｜纯文字需要 {need}px｜余量 {}px",
+            fit_alloc - need
         );
         assert!(
-            *text_alloc >= *text_nat,
-            "❌ 侧栏导航项「{label}」的文字被压扁了：分配 {text_alloc}px < 自然 {text_nat}px ⇒ 字会被裁掉"
+            *fit_alloc >= *need,
+            "❌ 侧栏导航项「{label}」的文字被压扁了：分配 {fit_alloc}px < 纯文字需要 {need}px ⇒ 字会被裁掉"
+        );
+        // ⚠️ **要 2px 余量**（阶段 215：真实程序里差的就是那 0.7px）。
+        assert!(
+            *fit_alloc >= *need + 2,
+            "❌ 侧栏导航项「{label}」余量不足：分配 {fit_alloc}px 只比纯文字需要 {need}px 多 {}px（要 2px）",
+            fit_alloc - need
         );
         assert!(
-            *alloc * 4 >= *text_nat * 5,
-            "❌ 侧栏导航项「{label}」太挤了：分配 {alloc}px 不到文字自然高 {text_nat}px 的 1.25 倍 ⇒ 中文底下一横会被削掉"
+            *alloc * 4 >= *need * 5,
+            "❌ 侧栏导航项「{label}」太挤了：分配 {alloc}px 不到纯文字需要 {need}px 的 1.25 倍 ⇒ 中文底下一横会被削掉"
         );
     }
 

@@ -1875,16 +1875,35 @@ menubutton, notebook, treeview.view {
    （见 `examples/menu_fit_smoke.rs`：判定要用"同字号的对照 Label"
    才能量出纯文本高度）。 */
 .pp-menu-label {
-  min-height: 1.7em;
+  /* ⚠️ **阶段 215**：1.7em → 1.9em（同 button label 的那 0.7px 缺口：
+     最小高度比行盒还小 ⇒ 底下一横被切）。 */
+  min-height: 1.9em;
 }
 /* 原生 PopoverMenu 的菜单项文字（连接管理器 ⋯ 那种）——它们不是自绘的
    `.pp-menu-item`，得单独点名。 */
 popover.pp-menu modelbutton label {
-  min-height: 1.7em;
+  /* ⚠️ **阶段 215**：1.7em → 1.9em（同上）。 */
+  min-height: 1.9em;
 }
-/* 通用兜底：按钮里的文字（对话框「保存修改」、**顶栏菜单标题**、页签标题…） */
+/* 通用兜底：按钮里的文字（对话框「保存修改」、**顶栏菜单标题**、页签标题…）
+   ⚠️ **阶段 215：1.6em → 1.9em**（用户 2026-12-03：「这台电脑上文字总是被从
+   高度方向截断」⇒ 截图里左栏「全部」的「全」**少了底下一横**）。
+
+   ⚠️ **为什么 1.6em 不够（本机实测）**：
+   · GTK4 的 CSS min-height **顶替**控件的最小尺寸 ⇒ 标签的最小高度
+     就是 1.6em（本机 1em = 13.33px ⇒ **21.3px**）；
+   · 而**思源黑体**（本机 fontconfig 把 sans-serif 强制映射过去）的行盒
+     是 **≈22px（1.65em）** ⇒ 最小高度比文字的自然高度**还小 0.7px**；
+   · ⚠️ **GtkLabel 的 valign 默认是 0.5（居中）** ⇒ 它拿到的是**自己的
+     自然高度**（不是按钮内容区）⇒ 少掉的 0.7px 直接从**底部**切
+     ⇒ 凡是墨迹压到行盒下沿的字（「全」的底横、「止」的底横…）**都被削掉**；
+   · 微软雅黑那边行盒更矮（≈1.45em）⇒ 1.6em 有余量 ⇒ **公司电脑看不出来**。
+
+   ⇒ **余量必须盖过行盒**：1.9em（≈25.3px）比 1.65em 的行盒多出 ≈3px
+   ⇒ 换任何中文字体都削不到。⚠️ **别再往下调**（阶段 214 的「1.7em 足够」
+   那个结论是按 Noto Sans CJK 估的，本机实测不够）。 */
 button label {
-  min-height: 1.6em;
+  min-height: 1.9em;
 }
 
 /* GtkNotebook 的节点名是 notebook（类型选择器），`.notebook`（类选择器）
@@ -2497,6 +2516,73 @@ mod tests {
         assert_ne!(fg, bg);
         assert_eq!(fg, "#ffffff");
         assert_eq!(bg, "#000000");
+    }
+
+    /// **阶段 215：按钮里的文字（`button label` 等）的最小高度必须 ≥ 1.9em**。
+    ///
+    /// ⚠️ **为什么钉这条**（用户 2026-12-03 的「文字总是被从高度方向截断」）：
+    ///   ① GTK4 的 CSS `min-height` **顶替**控件的最小尺寸 ⇒ 标签的最小
+    ///      高度**就是这条值**（不是文字的自然高度）；
+    ///   ② 本机 1em = 13.33px ⇒ 1.6em = **21.3px**，而**思源黑体**的行盒
+    ///      ≈ **22px（1.65em）** ⇒ **最小高度比文字还矮 0.7px**；
+    ///   ③ **GtkLabel 的 `valign` 默认居中** ⇒ 它拿到的是**自己的自然
+    ///      高度**（不是按钮内容区）⇒ 少的 0.7px 直接从**底部**切
+    ///      ⇒ 凡是墨迹压到行盒下沿的字（「全」的底横）**都被削掉**；
+    ///   ④ 微软雅黑那边行盒更矮（≈1.45em）⇒ 1.6em 有余量
+    ///      ⇒ **公司电脑看不出来** ⇒ 本机才复现。
+    /// ⇒ **余量必须盖过行盒**：1.9em（≈25.3px）比 1.65em 多 ≈3px
+    /// ⇒ 换任何中文字体都削不到。
+    ///
+    /// ⚠️ **这条单测是本 bug 唯一的自动护栏**：冒烟**测不出来**
+    ///   （阶段 215 实测：xvfb 里标签总能拿到整块内容区 ⇒ 余量 17px
+    ///   ⇒ 把 CSS 调回 1.6em 冒烟**照样全绿** ⇒ 真实程序里却照样削字）
+    ///   ⇒ **只能把 CSS 值本身钉住**。
+    ///
+    /// ⚠️ **别再往下调**：阶段 214 的「1.7em 足够」是按 Noto Sans CJK 估的，
+    ///   本机实测（思源黑体）不够。
+    #[test]
+    fn 按钮文字的最小高度用_em_且不低于_1_9em() {
+        // ⚠️ **选择器必须行首锚定**（前面带 "\n"）：否则
+        //   "button label {" 会命中 **"modelbutton label {" 的子串**
+        //   ⇒ 测到的是**另一条规则** ⇒ 断言假绿（阶段 215 踩过）。
+        for (sel, name) in [
+            ("\nbutton label {", "button label"),
+            ("\n.pp-menu-label {", ".pp-menu-label"),
+            ("\npopover.pp-menu modelbutton label {", "popover 的 modelbutton label"),
+        ] {
+            // ⚠️ **这三条规则在 BASE 里**（不是 COMPONENTS）。
+            let seg = BASE
+                .split(sel)
+                .nth(1)
+                .unwrap_or_default()
+                .split('}')
+                .next()
+                .unwrap_or_default();
+            assert!(
+                seg.contains("min-height:"),
+                "{name} 规则里没有 min-height：{seg:?}"
+            );
+            let mh = seg
+                .split("min-height:")
+                .nth(1)
+                .unwrap_or_default()
+                .split(';')
+                .next()
+                .unwrap_or_default()
+                .trim();
+            assert!(
+                mh.ends_with("em"),
+                "{name} 的 min-height 写成了 {mh:?} ⇒ 应当用 em（写死 px 跟不住字号）"
+            );
+            let v: f64 = mh
+                .trim_end_matches("em")
+                .parse()
+                .unwrap_or_else(|_| panic!("{name} 的 min-height {mh:?} 不是数字"));
+            assert!(
+                v >= 1.9,
+                "{name} 的 min-height 是 {v}em ⇒ 低于 1.9em 时中文底下一横会被削掉                 （思源黑体的行盒 ≈1.65em，最小高度比它矮 ⇒ 从底部切）"
+            );
+        }
     }
 
     /// **阶段 214：侧栏导航项（`.pp-nav-item`）的高度必须用 `em` 且 ≥ 2.1em**。

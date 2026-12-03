@@ -8956,6 +8956,39 @@ pub fn nav_text_fit_for_test(st: &Rc<PanelState>) -> Vec<(String, i32, i32, bool
     out
 }
 
+/// 测试钩子：**左栏导航项**（不含分组标题）的「分配高 / 文字需要高」。
+///
+/// 返回 [(文字, 分配高, 文字需要高), …]。
+///
+/// ⚠️ **「文字需要高」必须用墨迹底**（`label_text_height`）⇒ 量的是**纯文字**：
+///   拿 `measure()` 的「自然高」去比会**假红** —— 阶段 215 踩过：
+///   CSS 的 `min-height` 会**顶替**标签的自然高度（1.9em ⇒ 23px），
+///   拿它当「文字需要多高」⇒ 判据失真。
+///
+/// ⚠️ **阶段 215：护栏判据是「分配高 ≥ 文字需要高 + 2」**（要 2px 余量）——
+///   真实程序里差的就是**那 0.7px**：行盒 22px ＋ 最小高度 21.3px ⇒
+///   底下一横被切 ⇒ **只判「≥ 文字需要高」会漏** ⇒ 必须留余量。
+pub fn nav_item_text_fit_for_test(st: &Rc<PanelState>) -> Vec<(String, i32, i32)> {
+    let slot = st.docker_ui.borrow();
+    let Some(ui) = slot.as_ref() else { return Vec::new() };
+    let mut out = Vec::new();
+    for group in [
+        &ui.nav_container_items[..],
+        &ui.nav_image_items[..],
+        &ui.nav_volume_items[..],
+        &ui.nav_network_items[..],
+    ] {
+        for it in group.iter() {
+            out.push((
+                it.label.clone(),
+                it.text_label.height(),
+                label_text_height(&it.text_label),
+            ));
+        }
+    }
+    out
+}
+
 /// 测试钩子：容器表「**双行名称格**」的绘制情况（阶段 211）。
 ///
 /// 返回 **(画过多少格, 最大溢出)**：

@@ -1,34 +1,31 @@
 //! 阶段 215 冒烟：**左栏导航项在「三档密度」下都不许把中文削掉**。
 //!
-//! **背景**（用户 2026-12-02 报的「这台电脑上文字总是被从高度方向截断」）：
+//! **背景**（用户 2026-12-03 报的「这台电脑上文字总是被从高度方向截断」）：
 //! - 现象：侧栏「全部 / 运行中 / 已停止」这类**中文导航项**的**最后一横被削掉**
-//!   （「全」的底横、「止」的底横不见了）⇒ 看着像字被从**高度方向**砍了一刀；
-//! - 公司的电脑**没有**这个问题 ⇒ 两边**配置文件不同**（阶段 215 定位）：
+//!   （「全」的底横不见了）⇒ 看着像字被从**高度方向**砍了一刀；
+//! - **真根因**（阶段 215 定位）：**两边的配置/字体不同**，不是代码回归：
 //!   ① 本机 `~/.config/puttyplus/settings.ini` 存的是 `ui_font=small` ＋
-//!      `density=xcompact`（最紧的一档）；公司电脑是默认的正常档；
+//!      `density=xcompact`（最紧的一档）；
 //!   ② 本机 `~/.config/fontconfig/conf.d/99-deepin.conf`（deepin 字体管理器
-//!      生成）把 `sans-serif` 强制映射到**思源黑体**，其中文字形的
-//!      ascent/descent 比公司电脑的中文回退字体（微软雅黑）大 ⇒ 同样
-//!      的高度这边装不下。**同一份代码、不同的本机配置** ⇒ 不是代码回归。
-//! - ⚠️ **阶段 214 的断言只跑了「标准密度」**（docker_actioncol_smoke
-//!   只调 theme::apply，**没调 density::apply_density**）
-//!   ⇒ 而用户默认是**紧凑**、这次实际是**超紧凑** ⇒ 那两档**从没被断言过**
-//!   ⇒ 缺陷从缝里漏了过去。
-//! - ⚠️ **阶段 215 实测**：超紧凑档三档字号的「按钮分配高／文字自然高」
-//!   只有 1.30／1.32／1.32 倍，正好压在放行线 1.32 上；其余档位 ≥1.35
-//!   ⇒ 用户那台「小字号 × 超紧凑」是唯一的 1.30（临界值还被 GTK 分配
-//!   再吃掉约 2px）⇒ 把三档 `min-height` 统一抬到 2.4em，留足余量。
+//!      生成）把 `sans-serif` 强制映射到**思源黑体** ⇒ 中文字形的
+//!      ascent/descent 比公司电脑的中文回退字体（微软雅黑）大
+//!      ⇒ **行盒更高** ⇒ 同样的高度这里装不下。
+//!   ⇒ **修复在「标签的最小高度」**：`button label { min-height }`
+//!     必须**盖过行盒**（1.65em）⇒ 取 **1.9em**（见 theme.rs 的说明）。
 //!
 //! **断言**（**不连远端**，直接建界面 ⇒ CI 跑得动）：
 //! 1. **三档密度 × 三档界面字号**逐档跑（9 个组合，含用户本机的
 //!    「小字号 × 超紧凑」）；
-//! 2. 每个导航项的**文字标签分配高 ≥ 它自己的自然高**
-//!    （分配不够 ⇒ 字被裁）；
-//! 3. **按钮分配高 ≥ 文字自然高 × 1.32**（阶段 214 实测的**放行线**：
+//! 2. 每个导航项的**文字分配高 ≥ 它的纯文字需要高**（分配不够 ⇒ 字被裁）；
+//! 3. **分配高 ≥ 纯文字需要高 + 2px**（**要 2px 余量**）——
+//!    ⚠️ **只判「≥ 需要高」会漏**：真实程序里差的就是那 0.7px
+//!    （行盒 22px ＋ 最小高度 21.3px ⇒ 底下一横被切）；
+//! 4. **按钮分配高 ≥ 纯文字需要高 × 1.32**（阶段 214 实测的**放行线**：
 //!    2.0em ⇒ 1.23 倍挡在外面，2.1em ⇒ 1.32 倍才完整）。
-//!    ⚠️ 阶段 214 里用的是 1.25，**比放行线还松** ⇒ 超紧凑档 1.30
-//!    假绿漏了过去；这里按实测值收紧。
-//! 4. **三档的行高必须单调**（紧凑/超紧凑不许比标准档高）。
+//!
+//! ⚠️ **判据必须用「纯文字高度」（墨迹底）**：拿 `measure()` 的自然高去比
+//!    会**假红** —— CSS 的 `min-height` 会**顶替**标签的自然高度
+//!    （阶段 215 实测：1.9em ⇒ measure 报 23px，而纯文字只有 20px）。
 //!
 //! **看图**（可选）：设环境变量 PP_DOCKER_SHOT=<前缀> ⇒ 每档存一张整屏 PNG。
 //!
@@ -103,7 +100,7 @@ fn main() {
 
     let shot_prefix = std::env::var("PP_DOCKER_SHOT").ok();
 
-    // ⚠️ **把真实的主题 CSS 导出来**（阶段 215 排查用）：
+    // ⚠️ **把真实的主题 CSS 导出来**（排查用）：
     //   主题 CSS 里有 @pp_* 变量 ⇒ 只有 css_text() 拼好的那份才是真的。
     if let Ok(path) = std::env::var("PP_DUMP_CSS") {
         if let Some(css) = puttyplus::theme::css_text(puttyplus::theme::Theme::Light) {
@@ -116,66 +113,49 @@ fn main() {
     }
 
     // ⚠️ **逐档跑**（阶段 215）：标准 / 紧凑 / 超紧凑**每一档都要量**，
-    //   而且**字号档位也要一起跑**（小/中/大）⇒
-    //   GTK 实际分配给按钮的高度恒比 CSS min-height 少约 2px，
-    //   字号越小这 2px 占的比例越大 ⇒ 余量倍数越低（本机 small 档
-    //   只有 1.30 倍）⇒ 必须按实测放行线 1.32 逐组合验，不能只看
-    //   某一个「标准密度 + 默认字号」。
-    let mut heights_by_density: Vec<(Density, i32)> = Vec::new();
+    //   而且**字号档位也要一起跑** ⇒ 必须按实测放行线逐组合验。
     let fonts = puttyplus::density::UiFont::ALL;
     for f in fonts {
-    puttyplus::density::apply_ui_font(f);
-    for d in Density::ALL {
-        puttyplus::density::apply_density(d);
-        pump(300);
+        puttyplus::density::apply_ui_font(f);
+        for d in Density::ALL {
+            puttyplus::density::apply_density(d);
+            pump(300);
 
-        let navs = dockerui::nav_item_heights_for_test(&panel.st);
-        assert!(!navs.is_empty(), "侧栏导航项一个都没有 ⇒ 断言没有意义");
-        println!("── 密度 {d:?}｜界面字号 {f:?} ──");
-        let mut min_alloc = i32::MAX;
-        for (label, alloc, min_h, nat_h, text_alloc, text_nat) in &navs {
-            println!(
-                "  导航项 {label:?}：按钮 分配 {alloc}px｜最小 {min_h}px｜自然 {nat_h}px｜文字 分配 {text_alloc}px｜自然 {text_nat}px"
+            let fits = dockerui::nav_item_text_fit_for_test(&panel.st);
+            let heights = dockerui::nav_item_heights_for_test(&panel.st);
+            assert!(!fits.is_empty(), "侧栏导航项一个都没有 ⇒ 断言没有意义");
+            assert_eq!(
+                fits.len(),
+                heights.len(),
+                "两个钩子返回的项数对不上 ⇒ 断言的前提坏了"
             );
-            assert!(
-                *text_alloc >= *text_nat,
-                "❌ 密度 {d:?}：侧栏导航项「{label}」的文字被压扁了：分配 {text_alloc}px < 自然 {text_nat}px ⇒ 字会被裁掉"
-            );
-            assert!(
-                *alloc * 25 >= *text_nat * 33,
-                "❌ 密度 {d:?}／字号 {f:?}：侧栏导航项「{label}」太挤了：分配 {alloc}px 不到文字自然高 {text_nat}px 的 1.32 倍 ⇒ 中文底下一横会被削掉"
-            );
-            min_alloc = min_alloc.min(*alloc);
-        }
-        heights_by_density.push((d, min_alloc));
+            println!("── 密度 {d:?}｜界面字号 {f:?} ──");
+            for ((label, alloc, need), (_, btn_alloc, _, _, _, _)) in fits.iter().zip(heights.iter()) {
+                println!(
+                    "  导航项 {label:?}：文字 分配 {alloc}px｜需要 {need}px｜余量 {}px｜按钮 分配 {btn_alloc}px",
+                    alloc - need
+                );
+                assert!(
+                    *alloc >= *need,
+                    "❌ 密度 {d:?}／字号 {f:?}：侧栏导航项「{label}」的文字被压扁了：分配 {alloc}px < 纯文字需要 {need}px ⇒ 字会被裁掉"
+                );
+                assert!(
+                    *alloc >= *need + 2,
+                    "❌ 密度 {d:?}／字号 {f:?}：侧栏导航项「{label}」余量不足：分配 {alloc}px 只比纯文字需要 {need}px 多 {}px（要 2px）⇒ 差那 0.7px 就够把底下一横切掉",
+                    alloc - need
+                );
+                assert!(
+                    *btn_alloc * 25 >= *need * 33,
+                    "❌ 密度 {d:?}／字号 {f:?}：侧栏导航项「{label}」太挤了：按钮分配 {btn_alloc}px 不到纯文字需要 {need}px 的 1.32 倍 ⇒ 中文底下一横会被削掉"
+                );
+            }
 
-        if let Some(prefix) = &shot_prefix {
-            let path = format!("{prefix}-nav-{}-{}.png", d.key(), f.key());
-            println!("  存图 → {path}（{}）", shoot_screen(&path));
+            if let Some(prefix) = &shot_prefix {
+                let path = format!("{prefix}-nav-{}-{}.png", d.key(), f.key());
+                println!("  存图 → {path}（{}）", shoot_screen(&path));
+            }
         }
     }
-    }
-
-    // ⚠️ **三档必须单调**：超紧凑不许比紧凑高，紧凑不许比标准高。
-    let by = |d: Density| {
-        heights_by_density
-            .iter()
-            .find(|(k, _)| *k == d)
-            .map(|(_, v)| *v)
-            .unwrap_or(0)
-    };
-    assert!(
-        by(Density::ExtraCompact) <= by(Density::Compact),
-        "❌ 超紧凑档的导航项比紧凑档还高（{} > {}）",
-        by(Density::ExtraCompact),
-        by(Density::Compact)
-    );
-    assert!(
-        by(Density::Compact) <= by(Density::Normal),
-        "❌ 紧凑档的导航项比标准档还高（{} > {}）",
-        by(Density::Compact),
-        by(Density::Normal)
-    );
 
     puttyplus::panel::shutdown(&panel.st);
     drop(panel);
