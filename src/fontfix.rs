@@ -82,22 +82,23 @@ pub fn install() -> Option<PathBuf> {
 /// ⚠️ 必须**原样 include 底配置** ⇒ 用户在 `~/.config/fontconfig/conf.d`
 /// 里的映射（比如把 sans-serif 绑到思源黑体）才不会被我们弄丢。
 pub fn base_config() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("FONTCONFIG_FILE") {
+    base_config_from(std::env::var_os("FONTCONFIG_FILE").as_deref()).filter(|p| p.is_file())
+}
+
+/// 底配置的**纯逻辑**（不碰文件系统）⇒ 可以直接单测。
+///
+/// ⚠️ 「文件存不存在」交给 base_config 那一层判（.filter(is_file)），
+///   这样这条逻辑在 **Windows 上也能测**（那儿根本没有 fontconfig）。
+pub fn base_config_from(env_fc: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    if let Some(p) = env_fc {
         let p = PathBuf::from(p);
-        if p.is_file() && !is_our_own(&p) {
-            return Some(p);
-        }
         if is_our_own(&p) {
             // 已经是自己写的（上次装过）⇒ 底配置就是它 include 的那份。
             return base_from_our_own(&p);
         }
+        return Some(p);
     }
-    let sys = PathBuf::from(SYSTEM_FONTCONFIG);
-    if sys.is_file() {
-        Some(sys)
-    } else {
-        None
-    }
+    Some(PathBuf::from(SYSTEM_FONTCONFIG))
 }
 
 /// 覆盖文件放哪儿：`$XDG_CACHE_HOME/puttyplus/`（放缓存目录，不污染配置）。
@@ -180,12 +181,28 @@ mod tests {
 
     #[test]
     fn 底配置优先用用户自己设的() {
-        // ⚠️ 进程级环境变量 ⇒ 只能测"读"的那一半：不改环境也能跑。
-        let base = base_config();
-        assert!(
-            base.is_some(),
-            "本机应当能找到 fontconfig 主配置（找不到就说明该整体退回原样）"
+        // ⚠️ **纯逻辑**（不碰文件系统）⇒ Windows 上也能测。
+        let mine = base_config_from(Some(std::ffi::OsStr::new("/tmp/my-fonts.conf")));
+        assert_eq!(
+            mine,
+            Some(PathBuf::from("/tmp/my-fonts.conf")),
+            "用户自己设的 FONTCONFIG_FILE 优先"
         );
+        // 没设 ⇒ 用系统那份
+        assert_eq!(
+            base_config_from(None),
+            Some(PathBuf::from(SYSTEM_FONTCONFIG)),
+            "没设 FONTCONFIG_FILE 时用系统主配置"
+        );
+    }
+
+    #[test]
+    fn 底配置要么没有_要么真实存在() {
+        // ⚠️ **Windows 上压根没有 fontconfig** ⇒ 只能是 None
+        //   ⇒ 这条断言不能写死「一定有」（阶段 216 踩过：那样写把 CI 弄红了）。
+        if let Some(p) = base_config() {
+            assert!(p.is_file(), "底配置必须真实存在：{p:?}");
+        }
     }
 
     #[test]
