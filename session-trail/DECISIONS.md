@@ -34,3 +34,9 @@
   ⇒ tools/cjk_stroke_check.sh（真实屏 + 真实字体 + 截图 + 逐字量墨迹）
   ⇒ **必须带负面对照**（PUTTYPLUS_CJK_HINTING=keep 跑同一脚本必须红），
   否则检查就是假绿。
+- 2026-12-04 阶段 216 补：**新写单测别假设「宿主机有某个系统文件」**——
+  fontfix 那条断言「base_config() 一定有值」在 Linux 绿、**Windows 红**
+  ⇒ 只有 CI 才发现 ⇒ 逻辑拆成**纯函数**（不碰文件系统）＋ 外层才判文件在不在。
+- 2026-12-04 阶段 216 补：**tag 推上去但 Release 没建出来时**（作业红了 ⇒
+  建 Release 那步被跳过）可以**删掉远程 tag 重打** ⇒ Release 重跑；
+  重打前先确认 GitHub 上**确实没有**那个 Release。

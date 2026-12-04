@@ -6034,3 +6034,14 @@ cargo build --release
 | `tools/cjk_stroke_check.sh`（**真实屏 :0**，带修复） | **全 PASS**（14 个探针）✅ |
 | 同一脚本 **负面对照**（`PUTTYPLUS_CJK_HINTING=keep`） | **FAIL**（「全」「全@13px」底横没了）✅ ⇒ 检查抓得住 |
 | **真实程序**截图逐行量墨迹（左栏「全部」的「全」） | 底横**回来了**（y=239 有一条 11px 宽的横画）✅ |
+
+### ⑤ 当晚的 CI 插曲（2026-12-04）
+
+- ⚠ **推完 tag 后 CI 红了**：**只有 Windows 作业**挂 ⇒ `fontfix` 的那条单测
+  断言了「`base_config()` 一定有值」⇒ **Windows 上没有 fontconfig** ⇒ 必红。
+- ⇒ **教训（新写单测的第一条规矩）**：**别假设宿主机有某个系统文件** ⇒
+  本机（Linux）绿、Windows 红 ⇒ **只有 CI 才发现** ⇒ 逻辑拆成**纯函数**
+  （不碰文件系统）＋ 外层才判「文件在不在」。
+- ⇒ **v0.9.9 的 Release 当时没建出来**（Windows 作业红 ⇒ 建 Release 那步被跳过）
+  ⇒ 修好后**删掉远程 tag 重打** ⇒ Release 重新跑通 ⇒
+  **GitHub 上已有 v0.9.9**（deb / tar.gz / Windows 安装包 / SHA256SUMS 齐全）。
