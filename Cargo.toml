@@ -102,6 +102,9 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_Pipes",
     "Win32_System_Threading",
     "Win32_System_SystemServices",
+    # ⚠️ 阶段 217：GUI 子系统下要把标准输出接回父进程的控制台
+    #    ⇒ 需要 `CreateFileW` 打开 `CONOUT$` / `CONIN$`。
+    "Win32_Storage_FileSystem",
 ] }
 
 # 终端内核冒烟（阶段 C2）：只有开了 `ghostty` 特性才编（需要 Zig 0.17）
@@ -128,4 +131,9 @@ required-features = ["ghostty"]
 # ghostty 自绘终端的**滚动历史**冒烟（阶段 117）：需要 `ghostty` 特性
 [[example]]
 name = "ghostty_scroll_smoke"
+required-features = ["ghostty"]
+
+# 阶段 217：终端「西文 + 汉字」两套字体的**像素级**冒烟（要 ghostty 特性）
+[[example]]
+name = "ghostty_cjk_font_smoke"
 required-features = ["ghostty"]

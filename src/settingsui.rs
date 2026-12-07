@@ -695,17 +695,22 @@ fn terminal_page(root: &gtk::Box) {
         sec.append(&section(tr("终端字体")));
 
         // ---- 字体名：本机装了的**等宽字体**（终端用等宽，比例字体没法对齐）----
+        //
+        // ⚠️ **第一项是「平台默认」**（阶段 217）：Windows 上 `Monospace`
+        //   在 Pango 的 Win32 后端里落到 **Courier New**（又宽又丑）
+        //   ⇒ 默认改成 **Consolas / Cascadia**（装了就用）。
+        let default_family = crate::termview::default_latin_family();
         let families = monospace_families();
-        let mut names: Vec<String> = vec!["Monospace".to_string()];
+        let mut names: Vec<String> = vec![default_family.clone()];
         for f in &families {
-            if f != "Monospace" && !names.contains(f) {
+            if !names.iter().any(|n| n.eq_ignore_ascii_case(f)) {
                 names.push(f.clone());
             }
         }
-        let cur_family = crate::settings::term_font_family().unwrap_or_else(|| "Monospace".into());
+        let cur_family = crate::settings::term_font_family().unwrap_or_else(|| default_family.clone());
         let cur_idx = names
             .iter()
-            .position(|n| n == &cur_family)
+            .position(|n| n.eq_ignore_ascii_case(&cur_family))
             .unwrap_or(0) as u32;
 
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
@@ -740,6 +745,41 @@ fn terminal_page(root: &gtk::Box) {
         row2.append(&spin);
         row2.append(&tip);
         sec.append(&row2);
+
+        // ---- 汉字字体：西文字体大多**没有汉字字形** ⇒ 单独一档（阶段 217）----
+        //
+        // 用户 2026-12-08：「win 版本默认的终端字体不好看，但如果选其他字体
+        // 可能不带汉字，导致汉字看不到」⇒ 汉字**固定**用一款中文字体画，
+        // 西文那档随便选。
+        let cjk_list = cjk_families();
+        let mut cjk_names: Vec<String> = vec![tr("（系统默认）").to_string()];
+        for f in &cjk_list {
+            if !cjk_names.iter().any(|n| n == f) {
+                cjk_names.push(f.clone());
+            }
+        }
+        let cur_cjk = crate::settings::term_font_cjk();
+        let cur_cjk_idx = cur_cjk
+            .as_ref()
+            .and_then(|c| cjk_names.iter().position(|n| n.eq_ignore_ascii_case(c)))
+            .unwrap_or(0) as u32;
+
+        let row3 = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        // ⚠️ **阶段 142：行距改由 CSS 类 `pp-setting-row` 控制**
+        row3.add_css_class("pp-setting-row");
+        let lbl3 = gtk::Label::new(Some(tr("汉字字体")));
+        lbl3.set_xalign(0.0);
+        row3.append(&lbl3);
+        let cjk_refs: Vec<&str> = cjk_names.iter().map(|s| s.as_str()).collect();
+        let dd_cjk = gtk::DropDown::from_strings(&cjk_refs);
+        dd_cjk.set_selected(cur_cjk_idx);
+        dd_cjk.set_hexpand(true);
+        dd_cjk.set_tooltip_text(Some(tr(
+            "西文字体大多不含汉字 ⇒ 汉字单独用这一款字体画（默认＝系统里最好的中文字体）",
+        )));
+        row3.append(&dd_cjk);
+        sec.append(&row3);
+
         root.append(&sec);
 
         // ⚠️ **实时生效**（用户 2026-11-09：「字体设置和字号修改后应该实时
@@ -760,6 +800,21 @@ fn terminal_page(root: &gtk::Box) {
         spin.connect_value_changed(move |s| {
             let v = s.value();
             crate::settings::set_term_font_size(Some(v));
+            crate::tabs::sync_term_fonts();
+        });
+        // 汉字字体改完也**立刻生效**（同西文那一档）。
+        let cjk_names2 = cjk_names.clone();
+        dd_cjk.connect_selected_notify(move |d| {
+            let i = d.selected();
+            let Some(name) = cjk_names2.get(i as usize) else {
+                return;
+            };
+            if i == 0 {
+                // 「（系统默认）」⇒ 交回平台默认（Windows = 微软雅黑）
+                crate::settings::set_term_font_cjk(None);
+            } else {
+                crate::settings::set_term_font_cjk(Some(name));
+            }
             crate::tabs::sync_term_fonts();
         });
     }
@@ -786,6 +841,34 @@ fn monospace_families() -> Vec<String> {
         .filter(|f| f.is_monospace())
         .map(|f| f.name().to_string())
         .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// 本机装了的、**含汉字字形**的字体（阶段 217）。
+///
+/// ⚠️ 判据是 `Font::has_char('中')`——**真的去问字体有没有那个字形**
+///   （不是靠名字猜：名字带「宋」「黑」「YaHei」的未必真含汉字，
+///   名字不带的也可能含）。
+fn cjk_families() -> Vec<String> {
+    if !gtk::is_initialized_main_thread() {
+        return Vec::new();
+    }
+    let probe = gtk::Label::new(None);
+    let ctx = probe.create_pango_context();
+    let mut out: Vec<String> = Vec::new();
+    for f in ctx.list_families() {
+        let name = f.name().to_string();
+        let desc = gtk::pango::FontDescription::from_string(&format!("{name} 12"));
+        let has_cjk = ctx
+            .load_font(&desc)
+            .map(|font| font.has_char('中'))
+            .unwrap_or(false);
+        if has_cjk {
+            out.push(name);
+        }
+    }
     out.sort();
     out.dedup();
     out

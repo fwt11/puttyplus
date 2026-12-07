@@ -6045,3 +6045,53 @@ cargo build --release
 - ⇒ **v0.9.9 的 Release 当时没建出来**（Windows 作业红 ⇒ 建 Release 那步被跳过）
   ⇒ 修好后**删掉远程 tag 重打** ⇒ Release 重新跑通 ⇒
   **GitHub 上已有 v0.9.9**（deb / tar.gz / Windows 安装包 / SHA256SUMS 齐全）。
+
+### 〇之二之一百七十七、Windows：启动黑窗口 ＋ 终端「西文 + 汉字」两套字体（阶段 217，2026-12-08）
+
+**用户报的两件事**（都在 Windows 版）：
+
+1. 「windows 版本打开会有个黑色命令行窗口先启动，不要让这个启动了」；
+2. 「win 版本默认的终端字体不好看，但如果选其他字体可能不带汉字，导致汉字
+   看不到，能否英文一种字体，汉字有个默认字体」。
+
+**① 黑色命令行窗口**
+
+- **根因**：Windows 默认是**控制台子系统** ⇒ 进程一启动就被**分配一个控制台**
+  ⇒ 双击启动时先弹一个黑框。
+- **修法**：`src/main.rs` 顶部 `#![cfg_attr(windows, windows_subsystem = "windows")]`
+  ⇒ GUI 子系统 ⇒ **不再分配控制台**。
+- **代价与补法**：进程没有控制台 ⇒ 命令行模式的 stdout 没去处 ⇒ 新增
+  `src/platform/console.rs`：标准输出句柄**无效时**才
+  `AttachConsole(ATTACH_PARENT_PROCESS)` ＋ 把 `CONOUT$`/`CONIN$` 绑到
+  标准句柄；**只在命令行模式下接**（GUI 模式接了 ⇒ 父进程 Ctrl+C 会连带
+  杀掉本程序）。
+- ⚠️ Windows 专属代码本机编不了 ⇒ 用只依赖 windows-sys 的临时 crate +
+  `cargo check --target x86_64-pc-windows-msvc` 单验（过了）。
+
+**② 终端字体：西文 + 汉字两套**
+
+- **根因**：西文等宽字体（Consolas 之类）没有汉字字形 ⇒ 汉字方框 / 看不见。
+- ⚠️ **关键发现**：**光在字体描述里追加中文字体没用** —— Pango 的 **Win32
+  后端只认字体族列表里第一个能匹配的族**（`pango_win32_font_map_load_font`
+  按逗号切开后取首个命中）⇒ 「Consolas, 微软雅黑」在 Windows 上仍是 Consolas。
+  Linux（fontconfig）没这问题 ⇒ **同一个 bug 只在 Windows 上出现**。
+- **修法**：① 规则层 `termview::font_description()` 出「西文, 汉字」列表 +
+  `cjk_font_description()`；② **渲染层**把一行里的**汉字段与西文段分开画**
+  （`Run` 的段带 `cjk` 标记）⇒ 汉字用「汉字字体」画，并**横向拉满**那 2 格。
+- **Windows 默认**：西文 = Consolas / Cascadia（不再用 `Monospace` ⇒ 它在
+  Win32 后端落到 Courier New，丑）＋ 汉字 = **微软雅黑**。
+- **设置界面**：首选项「终端」页多一栏「**汉字字体**」（下拉里只列本机
+  **真的含汉字字形**的字体，判据 = `Font::has_char('中')`）。
+- **新设置项**：`ui/term_font_cjk`。
+
+**③ 验证**
+
+| 项 | 结果 |
+|---|---|
+| `cargo test --lib` | **1097 条全过**（原 1085 ＋ 12）✅ |
+| `cargo check --examples` | 全过 ✅ |
+| `examples/ghostty_cjk_font_smoke.rs`（像素级） | 三条断言全过 ✅（汉字有墨迹 / 换字体像素变了 / 西文格没变） |
+| `tools/cli_contract_check.sh` | **PASS=73 FAIL=0** ✅ |
+| Windows 控制台模块（`cargo check --target x86_64-pc-windows-msvc`） | 通过 ✅ |
+| 渲染目视 | 「A中文」⇒ 西文用等宽字体、汉字用中文字体，各占整数格 ✅ |
+

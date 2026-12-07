@@ -1,6 +1,19 @@
 //! PuTTYPlus — PuTTY 兼容的 SSH 终端 + SFTP 图形客户端（Rust 版入口）。
 //! 主窗 = 会话侧边栏 + 多标签（每标签一套 SFTP 面板 + 终端）。
 
+// ⚠️⚠️ **Windows 上是 GUI 子系统**（阶段 217）
+//
+// 控制台子系统（默认）⇒ Windows 会给进程**分配一个控制台** ⇒ 双击启动时
+// **先弹一个黑色命令行窗口**（用户 2026-12-08 报：「windows 版本打开会有个
+// 黑色命令行窗口先启动，不要让这个启动了」）。
+//
+// ⇒ `windows_subsystem = "windows"` ⇒ **不再分配控制台** ⇒ 不弹那个窗口。
+//
+// ⚠️ 代价：命令行模式（`--print-config` / `--sftp-selftest` / `--askpass`）
+//   往标准输出写东西时**没去处** ⇒ 那几种模式先把标准输出**接回父进程的
+//   控制台**（见 `platform::console` 与下面的 `is_cli_mode`）。
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use std::rc::Rc;
 
 use puttyplus::{
@@ -21,6 +34,15 @@ const APP_TITLE: &str = "PuTTYPlus";
 
 fn main() {
     let argv: Vec<String> = std::env::args().collect();
+
+    // ⚠️ **Windows（GUI 子系统）没有控制台** ⇒ 命令行模式的输出要**自己接**
+    //   回父进程的控制台（父进程是 cmd.exe / 终端时才有）。
+    //
+    // ⚠️ **只在命令行模式下接**：GUI 模式也接的话 ⇒ 父进程里按 Ctrl+C 会把
+    //   本程序**一起**杀掉（Windows 的控制台把 Ctrl+C 广播给所有附着进程）。
+    if is_cli_mode(&argv) {
+        platform::console::ensure_stdout();
+    }
 
     // ⚠️ 程序名必须设（`g_set_prgname`）—— 不设的话**每开一个终端都会往
     // stderr 喷一条 GLib-CRITICAL**（VTE 0.80 的 systemd-scope 那条路要
@@ -139,6 +161,23 @@ fn main() {
     });
     // 不把 PuTTY 风格的命令行参数转交给 GTK 自行解析
     std::process::exit(i32::from(app.run_with_args::<&str>(&[])));
+}
+
+/// 这条命令行是不是「**命令行模式**」（要往标准输出写东西）。
+///
+/// ⚠️ 阶段 217：Windows 上本程序是 **GUI 子系统** ⇒ 没有控制台 ⇒ 这几种
+///   模式必须先把标准输出接回父进程的控制台，否则输出**丢了**。
+fn is_cli_mode(argv: &[String]) -> bool {
+    matches!(
+        argv.get(1).map(String::as_str),
+        Some(
+            "--print-config"
+                | "--sftp-selftest"
+                | "--askpass"
+                | "--bridge-telnet"
+                | "--bridge-serial"
+        )
+    )
 }
 
 fn build_main_window(app: &gtk::Application) -> (Rc<tabs::Tabs>, gtk::ApplicationWindow) {

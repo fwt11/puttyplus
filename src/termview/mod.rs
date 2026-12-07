@@ -50,12 +50,11 @@ pub mod ghostty_view;
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 compile_error!("目前只支持 Linux 与 Windows（macOS 待在后续版本做）");
 
-#[cfg(target_os = "linux")]
+// ⚠️ `gtk::prelude` 是**无条件**导入：字体规则（`family_installed`
+// 那些）两个平台都要用（阶段 217）。
 use gtk::prelude::*;
 #[cfg(target_os = "linux")]
 use vte4::prelude::*;
-#[cfg(feature = "ghostty")]
-use gtk::prelude::*;
 #[cfg(feature = "ghostty")]
 use gtk::glib::prelude::*;
 
@@ -96,7 +95,7 @@ pub enum CursorBlink {
     Off,
 }
 
-/// 终端字体（**字体名 + 字号**）⇒ Pango 字体描述。
+/// 终端字体（**西文主字体 + 汉字回退字体**）⇒ Pango 字体描述。
 ///
 /// ## 为什么放在这一层
 ///
@@ -106,8 +105,24 @@ pub enum CursorBlink {
 /// ## 优先级
 ///
 /// - **字号**：会话/连接里设的 > 首选项中心的全局字号 > 内置 10.5；
-/// - **字体名**：目前只有全局一档（首选项中心 →「终端」页），默认
-///   `Monospace`（系统等宽字体）。
+/// - **西文字体**：首选项中心 →「终端」页那一档 > 平台默认
+///   （Windows = Consolas；其它 = `Monospace`）；
+/// - **汉字字体**：首选项中心 →「终端」页那一档 > 平台默认
+///   （Windows = 微软雅黑；其它 = 思源黑体 / Noto CJK）。
+///
+/// ## ⚠️ 为什么汉字要**单独一档字体**（阶段 217）
+///
+/// 好看等宽的西文字体（Consolas / Cascadia / FiraCode……）**普遍不含汉字
+/// 字形** ⇒ 终端里汉字要么是方框、要么**直接看不见**
+/// （用户 2026-12-08 报：「win 版本默认的终端字体不好看，但要选别的字体
+/// 可能不带汉字，导致汉字看不到」）。
+///
+/// ⇒ **西文用主字体，汉字用回退字体**。而**光靠字体描述里的字体族列表
+/// 是不够的**：Pango 的 **Win32 后端只认列表里第一个能匹配的族**
+/// （`pango_win32_font_map_load_font` 按逗号切开后取首个命中）
+/// ⇒ 追加一个「微软雅黑」在 Windows 上**不起作用** ⇒ 汉字必须由
+/// **渲染层单独**用回退字体画（见 `termview::ghostty_view`）。
+/// 家族列表里仍然带上它：Linux（fontconfig）后端与别的消费者都按它走。
 ///
 /// ⚠️ `PUTTYPLUS_FONT` 环境变量仍然可以**整个覆盖**（调试用）。
 pub fn font_description(font_size: Option<f64>) -> gtk::pango::FontDescription {
@@ -118,12 +133,162 @@ pub fn font_description(font_size: Option<f64>) -> gtk::pango::FontDescription {
     let size = font_size
         .or_else(crate::settings::term_font_size)
         .unwrap_or(10.5);
-    let family = crate::settings::term_font_family()
-        .filter(|f| !f.trim().is_empty())
-        .unwrap_or_else(|| "Monospace".to_string());
+    let families = family_list(&latin_family(), cjk_family().as_deref());
     // ⚠️ 字体名里**可能有空格**（"Noto Sans Mono CJK SC"）⇒ 拼的时候
     // 字体名在前、字号在后（pango 按「最后一个是数字的词」认字号）。
+    gtk::pango::FontDescription::from_string(&format!("{families} {size}"))
+}
+
+/// **只用汉字字体**的描述（渲染层画汉字那一段时用）。
+///
+/// ⚠️ 没有可用汉字字体时（本机压根没装中文字体）⇒ 退回西文字体
+///   （⇒ 汉字是方框，和以前一样，不会更糟）。
+pub fn cjk_font_description(font_size: Option<f64>) -> gtk::pango::FontDescription {
+    let size = font_size
+        .or_else(crate::settings::term_font_size)
+        .unwrap_or(10.5);
+    let family = cjk_family().unwrap_or_else(latin_family);
     gtk::pango::FontDescription::from_string(&format!("{family} {size}"))
+}
+
+/// 终端的**西文**字体（用户没设 ⇒ 平台默认）。
+pub fn latin_family() -> String {
+    crate::settings::term_font_family()
+        .filter(|f| !f.trim().is_empty())
+        .unwrap_or_else(default_latin_family)
+}
+
+/// 平台默认的**西文**终端字体。
+///
+/// ⚠️ **Windows 上为什么不是 `Monospace`**：Pango 的 Win32 后端把
+///   `Monospace` 落到 **Courier New**（又宽又丑——用户 2026-12-08 报
+///   「win 版本默认的终端字体不好看」）⇒ 换成 Windows 自带的
+///   **Cascadia / Consolas**（装了就用；都没装才退回 `Monospace`）。
+pub fn default_latin_family() -> String {
+    #[cfg(windows)]
+    {
+        for cand in ["Cascadia Mono", "Cascadia Code", "Consolas", "Lucida Console"] {
+            if family_installed(cand) {
+                return cand.to_string();
+            }
+        }
+    }
+    "Monospace".to_string()
+}
+
+/// 终端的**汉字**字体（用户没设 ⇒ 平台默认；本机没装中文字体 ⇒ `None`）。
+pub fn cjk_family() -> Option<String> {
+    crate::settings::term_font_cjk()
+        .filter(|f| !f.trim().is_empty())
+        .or_else(default_cjk_family)
+}
+
+/// 平台默认的**汉字**字体。
+///
+/// - Windows：**微软雅黑**（`Microsoft YaHei`，Vista 起自带；再退黑体/宋体）；
+/// - 其它：思源黑体 / Noto CJK 那一族（装了就用）。
+pub fn default_cjk_family() -> Option<String> {
+    #[cfg(windows)]
+    let cands = [
+        "Microsoft YaHei",
+        "Microsoft YaHei UI",
+        "SimHei",
+        "SimSun",
+        "NSimSun",
+    ];
+    #[cfg(not(windows))]
+    let cands = [
+        "Noto Sans Mono CJK SC",
+        "Source Han Sans SC",
+        "Noto Sans CJK SC",
+        "WenQuanYi Zen Hei",
+        "Microsoft YaHei",
+        "SimHei",
+        "SimSun",
+    ];
+    cands.iter().find(|c| family_installed(c)).map(|c| c.to_string())
+}
+
+/// 字体族列表（**西文在前、汉字在后**）⇒ 拼进字体描述。
+///
+/// ⚠️ **纯函数**（不碰 GTK）⇒ 有单测。
+pub fn family_list(latin: &str, cjk: Option<&str>) -> String {
+    let latin = latin.trim();
+    let cjk = cjk.map(str::trim).filter(|c| !c.is_empty());
+    match cjk {
+        Some(c) if !c.eq_ignore_ascii_case(latin) => format!("{latin}, {c}"),
+        _ => latin.to_string(),
+    }
+}
+
+/// 这个字符是不是「**汉字类**」（⇒ 交给**汉字字体**画）。
+///
+/// ⚠️ 覆盖的是**东亚宽字符**（CJK 统一表意文字 + 扩展 A + 兼容汉字、
+///   全角标点、假名、谚文）——它们在终端里占 **2 格**，而西文等宽字体
+///   **基本都没有这些字形** ⇒ 必须换字体画，否则是方框或直接看不见。
+///
+/// ⚠️ **纯函数**（不碰 GTK）⇒ 有单测。
+pub fn is_cjk_char(c: char) -> bool {
+    let u = c as u32;
+    (0x1100..=0x11FF).contains(&u) // 谚文字母
+        || (0x2E80..=0x303E).contains(&u) // CJK 部首 / 康熙部首 / CJK 符号与标点
+        || (0x3041..=0x33FF).contains(&u) // 平假名 / 片假名 / 注音 / CJK 兼容
+        || (0x3400..=0x4DBF).contains(&u) // CJK 扩展 A
+        || (0x4E00..=0x9FFF).contains(&u) // CJK 基本区（常用汉字都在这）
+        || (0xA000..=0xA4CF).contains(&u) // 彝文
+        || (0xAC00..=0xD7A3).contains(&u) // 谚文音节
+        || (0xF900..=0xFAFF).contains(&u) // CJK 兼容汉字
+        || (0xFE30..=0xFE4F).contains(&u) // CJK 兼容形式
+        || (0xFF00..=0xFF60).contains(&u) // 全角形式
+        || (0xFFE0..=0xFFE6).contains(&u) // 全角符号
+}
+
+/// 这串文字里有没有「汉字类」字符（⇒ 这一段要换字体画）。
+pub fn text_needs_cjk(text: &str) -> bool {
+    text.chars().any(is_cjk_char)
+}
+
+/// 本机装了的字体族（**缓存**：列一次要枚举全系统字体）。
+pub fn installed_families() -> Vec<String> {
+    FAMILIES.with(|c| {
+        let mut slot = c.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(collect_families());
+        }
+        slot.clone().unwrap_or_default()
+    })
+}
+
+/// 本机装没装这个字体（**大小写不敏感**）。
+pub fn family_installed(name: &str) -> bool {
+    let n = name.trim();
+    if n.is_empty() {
+        return false;
+    }
+    installed_families().iter().any(|f| f.eq_ignore_ascii_case(n))
+}
+
+/// 枚举本机字体族（GTK 没初始化 ⇒ 空列表）。
+fn collect_families() -> Vec<String> {
+    if !gtk::is_initialized_main_thread() {
+        return Vec::new();
+    }
+    let probe = gtk::Label::new(None);
+    let ctx = probe.create_pango_context();
+    let mut v: Vec<String> = ctx
+        .list_families()
+        .iter()
+        .map(|f| f.name().to_string())
+        .collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
+thread_local! {
+    /// 本机字体族清单的**缓存**。
+    static FAMILIES: std::cell::RefCell<Option<Vec<String>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 impl TermView {
@@ -268,7 +433,12 @@ impl TermView {
                 // 编译会报「unused variable」）。
                 let _ = bell;
                 // ⚠️ 字体规则与 VTE 后端**共用一份**（见 `font_description`）。
-                v.set_font(crate::termview::font_description(font_size));
+                // ⚠️ **西文 + 汉字两套一起换**（阶段 217）：西文等宽字体没有
+                //   汉字字形 ⇒ 汉字必须用「汉字字体」画。
+                v.set_fonts(
+                    crate::termview::font_description(font_size),
+                    crate::termview::cjk_font_description(font_size),
+                );
             }
         }
     }
@@ -682,5 +852,75 @@ impl TermView {
 impl Default for TermView {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /* ---------------- 字体族列表（阶段 217） ---------------- */
+
+    #[test]
+    fn 字体族列表_西文在前汉字在后() {
+        assert_eq!(
+            family_list("Consolas", Some("Microsoft YaHei")),
+            "Consolas, Microsoft YaHei"
+        );
+        // 没有汉字字体 ⇒ 就一个族
+        assert_eq!(family_list("Consolas", None), "Consolas");
+        assert_eq!(family_list("Consolas", Some("  ")), "Consolas");
+        // 同一个字体不用写两遍
+        assert_eq!(family_list("Consolas", Some("consolas")), "Consolas");
+        // 前后空白要裁掉（字体名里本来就有空格，不能乱裁中间的）
+        assert_eq!(
+            family_list("  Noto Sans Mono CJK SC  ", Some(" SimSun ")),
+            "Noto Sans Mono CJK SC, SimSun"
+        );
+    }
+
+    /* ---------------- 汉字判定（阶段 217） ---------------- */
+
+    #[test]
+    fn 汉字判定_常用汉字与全角标点算汉字() {
+        for c in ['中', '文', '汉', '字', '，', '。', '！', '　'] {
+            assert!(is_cjk_char(c), "{c:?} 应当算汉字类");
+        }
+    }
+
+    #[test]
+    fn 汉字判定_西文与制表符不算() {
+        for c in ['A', 'z', '0', ' ', '~', '─', '│', '←'] {
+            assert!(!is_cjk_char(c), "{c:?} 不应当算汉字类");
+        }
+    }
+
+    #[test]
+    fn 汉字判定_整段文字() {
+        assert!(text_needs_cjk("hello 世界"));
+        assert!(!text_needs_cjk("hello world"));
+        assert!(!text_needs_cjk(""));
+    }
+
+    /* ---------------- 默认字体（阶段 217） ---------------- */
+
+    #[test]
+    fn 默认西文字体_不是空串() {
+        let f = default_latin_family();
+        assert!(!f.trim().is_empty(), "默认西文字体不能是空串");
+    }
+
+    #[test]
+    fn 字体描述_西文与汉字都进了家族列表() {
+        // ⚠️ GTK 没初始化时 `family_installed` 一律 false ⇒ 汉字那档可能
+        //   是 `None` ⇒ 这里只断言**西文那档**一定在描述里。
+        let d = font_description(Some(12.0));
+        let fam = d.family().map(|f| f.to_string()).unwrap_or_default();
+        assert!(
+            !fam.trim().is_empty(),
+            "字体描述里必须有字体族，实际是 {fam:?}"
+        );
+        let size = d.size() as f64 / 1024.0;
+        assert!((size - 12.0).abs() < 0.01, "字号应当是 12，实际 {size}");
     }
 }

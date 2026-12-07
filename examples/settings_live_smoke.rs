@@ -127,11 +127,18 @@ fn main() {
         let d1 = puttyplus::termview::font_description(None);
         let fam1 = d1.family().map(|f| f.to_string()).unwrap_or_default();
 
+        // ⚠️ 阶段 217：字体描述里是**字体族列表**（"西文, 汉字"）
+        //   ⇒ 断言只看**第一个族**（西文那套）。
+        let first = |s: &str| -> String {
+            s.split(',').next().unwrap_or("").trim().to_string()
+        };
         check!(
             "字体名改完立刻生效",
-            fam0.eq_ignore_ascii_case("monospace") && fam1.eq_ignore_ascii_case("DejaVu Sans Mono"),
+            first(&fam0).eq_ignore_ascii_case("monospace")
+                && first(&fam1).eq_ignore_ascii_case("DejaVu Sans Mono"),
             format!("改之前 {fam0:?}，改之后 {fam1:?}")
         );
+        println!("      字体族列表：{fam0:?} → {fam1:?}");
         settings::set_term_font_family(None);
     }
 

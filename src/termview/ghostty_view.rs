@@ -143,8 +143,13 @@ struct State {
     rows: RefCell<RowIterator>,
     /// 单元格迭代器。
     cells: RefCell<CellIterator>,
-    /// 字体。
+    /// 字体（**西文**那一套）。
     font: RefCell<gtk::pango::FontDescription>,
+    /// 字体（**汉字**那一套）——画汉字的那几段用它。
+    ///
+    /// ⚠️ **必须单独一套**（阶段 217）：西文等宽字体（Consolas 之类）
+    ///   **没有汉字字形** ⇒ 用它画汉字 ⇒ 方框 / 看不见。
+    cjk_font: RefCell<gtk::pango::FontDescription>,
     /// 单元格尺寸（像素）。
     cell: RefCell<(f64, f64)>,
     /// 每行共用的**基线**（行顶往下主字体的 ascent 处，像素）。
@@ -392,11 +397,11 @@ impl State {
 /// 一段连续的、样式相同的单元格（画的时候合成一次，省一堆 layout）。
 #[derive(Default)]
 struct Run {
-    /// 段：`(文字, 占几列)`。
+    /// 段（见 [Seg]）。
     ///
     /// ⚠️ **空格也要占位**：空单元格没有文字，若直接拼起来，
     /// 行首的缩进就整个丢了（"    marker" 被画成 "marker" 贴在左边）。
-    segs: Vec<(String, u16)>,
+    segs: Vec<Seg>,
     fg: Option<RgbColor>,
     bg: Option<RgbColor>,
     bold: bool,
@@ -406,6 +411,23 @@ struct Run {
     cols: u16,
 }
 
+/// 一段文字（**要么全是西文、要么全是汉字** ⇒ 一次 layout 画完）。
+#[derive(Default, Clone)]
+struct Seg {
+    /// 文字。
+    text: String,
+    /// 占几列（宽字符 1 个 = 2 列）。
+    cols: u16,
+    /// 这段是不是「**汉字段**」（⇒ 用**汉字字体**画）。
+    ///
+    /// ⚠️ **为什么要分段**（阶段 217）：Pango 的 **Win32 后端只认字体族
+    ///   列表里第一个能匹配的族**（`pango_win32_font_map_load_font`
+    ///   按逗号切开后取首个命中）⇒ 「Consolas, 微软雅黑」写在同一个
+    ///   描述里**汉字仍然没有字形**（用户报：「选别的字体可能不带汉字，
+    ///   导致汉字看不到」）⇒ 汉字必须**单独一段、单独一种字体**画。
+    cjk: bool,
+}
+
 impl Run {
     /// 加一个单元格（`text` 为空就是空格）。
     ///
@@ -413,20 +435,30 @@ impl Run {
     /// 合并文字时列数也要跟着加（漏了的话 x 会短一截）。
     ///
     /// ⚠️ `width` 是这个格子**占几列**：宽字符（中文）占 2 列。
-    fn push(&mut self, text: &str, width: u16) {
+    fn push(&mut self, text: &str, width: u16, cjk: bool) {
         if text.is_empty() {
             // 连续的空格合成一段
             match self.segs.last_mut() {
-                Some((t, n)) if t.is_empty() => *n += width,
-                _ => self.segs.push((String::new(), width)),
+                Some(s) if s.text.is_empty() => s.cols += width,
+                _ => self.segs.push(Seg {
+                    text: String::new(),
+                    cols: width,
+                    cjk,
+                }),
             }
         } else {
             match self.segs.last_mut() {
-                Some((t, n)) if !t.is_empty() => {
-                    t.push_str(text);
-                    *n += width;
+                // ⚠️ **只有同一种字体才合并**：西文段与汉字段不能并成一段
+                //   （并了就只能用一种字体画 ⇒ 汉字又没字形了）。
+                Some(s) if !s.text.is_empty() && s.cjk == cjk => {
+                    s.text.push_str(text);
+                    s.cols += width;
                 }
-                _ => self.segs.push((text.to_string(), width)),
+                _ => self.segs.push(Seg {
+                    text: text.to_string(),
+                    cols: width,
+                    cjk,
+                }),
             }
         }
         self.cols += width;
@@ -435,9 +467,9 @@ impl Run {
     /// 整段文字（空格补齐）。
     fn text(&self) -> String {
         let mut out = String::new();
-        for (t, n) in &self.segs {
-            out.push_str(t);
-            for _ in t.chars().count() as u16..*n {
+        for s in &self.segs {
+            out.push_str(&s.text);
+            for _ in s.text.chars().count() as u16..s.cols {
                 out.push(' ');
             }
         }
@@ -465,7 +497,10 @@ impl GhosttyView {
         let render = RenderState::new().expect("建渲染状态");
         let rows = RowIterator::new().expect("建行迭代器");
         let cells = CellIterator::new().expect("建单元格迭代器");
-        let font = gtk::pango::FontDescription::from_string("Monospace 10.5");
+        // ⚠️ 字体规则**只有一份**（在 `termview` 那层）⇒ 这里不再抄一份
+        //   "Monospace 10.5"（以前两边各抄一份 ⇒ 改一处就漂，阶段 217 收口）。
+        let font = crate::termview::font_description(None);
+        let cjk_font = crate::termview::cjk_font_description(None);
         let area = gtk::DrawingArea::new();
         area.set_focusable(true);
         area.set_can_focus(true);
@@ -483,6 +518,7 @@ impl GhosttyView {
             rows: RefCell::new(rows),
             cells: RefCell::new(cells),
             font: RefCell::new(font),
+            cjk_font: RefCell::new(cjk_font),
             cell: RefCell::new((0.0, 0.0)),
             baseline: Cell::new(0.0),
             out: RefCell::new(None),
@@ -580,9 +616,23 @@ impl GhosttyView {
         *self.state.out.borrow_mut() = Some(Rc::new(f));
     }
 
-    /// 换字体。
+    /// 换字体（**只换西文**那一套；汉字那套按当前设置另算）。
     pub fn set_font(&self, desc: gtk::pango::FontDescription) {
         *self.state.font.borrow_mut() = desc;
+        self.area.queue_draw();
+    }
+
+    /// 换字体（**西文 + 汉字两套**，阶段 217）。
+    ///
+    /// ⚠️ 两套必须**一起换**：字号变了而汉字那套没跟上 ⇒ 汉字大小
+    ///   与西文对不上（基线错位、行高跳）。
+    pub fn set_fonts(
+        &self,
+        latin: gtk::pango::FontDescription,
+        cjk: gtk::pango::FontDescription,
+    ) {
+        *self.state.font.borrow_mut() = latin;
+        *self.state.cjk_font.borrow_mut() = cjk;
         self.area.queue_draw();
     }
 
@@ -1408,7 +1458,10 @@ fn render_frame(state: &Rc<State>, cr: &gtk::cairo::Context, width: f64, height:
             run.bold = bold;
             run.underline = underline;
             run.selected = selected;
-            run.push(&text, cell_width);
+            // ⚠️ **汉字段要单独一种字体**（阶段 217）：西文等宽字体没有
+            //   汉字字形 ⇒ 这一段改用「汉字字体」画（见 draw_text）。
+            let cjk = crate::termview::text_needs_cjk(&text);
+            run.push(&text, cell_width, cjk);
             col += cell_width;
         }
         if run.cols > 0 {
@@ -1468,7 +1521,20 @@ fn render_frame(state: &Rc<State>, cr: &gtk::cairo::Context, width: f64, height:
     let preedit = state.preedit.borrow().clone();
     if !preedit.is_empty() {
         let (x, y) = cursor_pos.unwrap_or((0.0, 0.0));
-        draw_text(state, cr, &preedit, x, y, cell_w, cell_h, fg_default, false, true);
+        // ⚠️ 预编辑是**输入法还没上屏的拼音** ⇒ 西文 ⇒ 用西文那套字体，
+        //   也不拉伸（`grid_w = 0` ⇒ 不动它的宽度）。
+        draw_text(
+            state,
+            cr,
+            &preedit,
+            x,
+            y,
+            0.0,
+            fg_default,
+            false,
+            true,
+            false,
+        );
     }
 }
 
@@ -1523,26 +1589,30 @@ fn draw_run(
     let color = (fg.r as f64 / 255.0, fg.g as f64 / 255.0, fg.b as f64 / 255.0);
     // ⚠️ **按段画**：空格段也要往前挪（否则行首缩进会丢）。
     let mut seg_x = x;
-    for (text, cols) in &run.segs {
-        if !text.is_empty() {
+    for seg in &run.segs {
+        if !seg.text.is_empty() {
             draw_text(
                 state,
                 cr,
-                text,
+                &seg.text,
                 seg_x,
                 y,
-                cell_w,
-                cell_h,
+                // 这段在网格里占的宽度 ⇒ 汉字段要**正好填满**它（见 draw_text）
+                seg.cols as f64 * cell_w,
                 color,
                 run.bold,
                 run.underline,
+                seg.cjk,
             );
         }
-        seg_x += *cols as f64 * cell_w;
+        seg_x += seg.cols as f64 * cell_w;
     }
 }
 
 /// 画一串文字（pango 排版 + pangocairo 落笔）。
+///
+/// ⚠️ `cjk` = 这一段是不是**汉字**（⇒ 用「汉字字体」画，阶段 217）。
+/// ⚠️ `grid_w` = 这一段在网格里占的宽度（像素）⇒ 汉字段会被**横向拉满**。
 #[allow(clippy::too_many_arguments)]
 fn draw_text(
     state: &Rc<State>,
@@ -1550,15 +1620,22 @@ fn draw_text(
     text: &str,
     x: f64,
     y: f64,
-    _cell_w: f64,
-    _cell_h: f64,
+    grid_w: f64,
     color: (f64, f64, f64),
     bold: bool,
     underline: bool,
+    cjk: bool,
 ) {
     let ctx = pangocairo::context();
     let layout = gtk::pango::Layout::new(ctx);
-    layout.set_font_description(Some(&state.font.borrow()));
+    // ⚠️ **汉字段用「汉字字体」画**（阶段 217）：西文等宽字体（Consolas
+    //   之类）**没有汉字字形** ⇒ 用它画 ⇒ 方框 / 直接看不见。
+    let desc = if cjk {
+        state.cjk_font.borrow().clone()
+    } else {
+        state.font.borrow().clone()
+    };
+    layout.set_font_description(Some(&desc));
     layout.set_text(text);
     // 粗体 / 下划线：pango 的属性
     if bold || underline {
@@ -1570,6 +1647,28 @@ fn draw_text(
             attrs.insert(gtk::pango::AttrInt::new_underline(gtk::pango::Underline::Single));
         }
         layout.set_attributes(Some(&attrs));
+    }
+    // ⚠️ **横向拉伸**（阶段 217）：汉字段要**正好填满**它在网格里那几格。
+    //
+    // 原因：中文字体的字宽是 **1em**，而西文等宽字体的格子只有 **0.5em**
+    // 左右 ⇒ 不拉的话**每个汉字都比它的格子窄** ⇒ 一行汉字下来，文字比
+    // 光标短一大截（远端画的表格对不齐）。
+    //
+    // ⇒ 只在**汉字段**上拉（西文那套本来就是等宽的，天然对齐 ⇒ 不动）。
+    let natural_w = layout.pixel_size().0 as f64;
+    let scale = if cjk && natural_w > 0.0 && grid_w > 0.0 {
+        grid_w / natural_w
+    } else {
+        1.0
+    };
+    cr.save();
+    let mut draw_x = x;
+    if (scale - 1.0).abs() > 0.001 {
+        // ⚠️ **只缩放 x**（y 不动）：字高保持在字体的自然高度 ⇒ 不会顶到
+        //   上一行 / 下一行（上下都留白）。
+        cr.translate(x, 0.0);
+        cr.scale(scale, 1.0);
+        draw_x = 0.0;
     }
     unsafe { pangocairo::update_layout(cr, &layout) };
     cr.set_source_rgb(color.0, color.1, color.2);
@@ -1584,8 +1683,9 @@ fn draw_text(
     // 视觉上像「光标跑到了上一行」（用户 2026-11-08 报的现象；网格与
     // 光标都是对的，只有字画歪了）。
     let line_baseline = layout.baseline() as f64 / f64::from(gtk::pango::SCALE);
-    cr.move_to(x, y + state.baseline.get() - line_baseline);
+    cr.move_to(draw_x, y + state.baseline.get() - line_baseline);
     unsafe { pangocairo::show_layout(cr, &layout) };
+    cr.restore();
 }
 
 /// 画光标（按内核给的形状：块 / 竖条 / 下划线——DECSCUSR 1~6）。
@@ -2108,15 +2208,50 @@ mod tests {
         // ⚠️ 网格里**一个格子一个 grapheme** ⇒ marker 是 6 个格子。
         let mut run = Run::default();
         for _ in 0..4 {
-            run.push("", 1);
+            run.push("", 1, false);
         }
         for c in "marker".chars() {
-            run.push(&c.to_string(), 1);
+            run.push(&c.to_string(), 1, false);
         }
         assert_eq!(run.cols, 10);
         assert_eq!(run.text(), "    marker");
         assert_eq!(run.segs.len(), 2);
-        assert_eq!(run.segs[0], (String::new(), 4));
-        assert_eq!(run.segs[1], ("marker".to_string(), 6));
+        assert_eq!(run.segs[0].text, "");
+        assert_eq!(run.segs[0].cols, 4);
+        assert_eq!(run.segs[1].text, "marker");
+        assert_eq!(run.segs[1].cols, 6);
+    }
+
+    /// 阶段 217：**汉字段与西文段必须分开**（否则汉字只能用西文字体画
+    /// ⇒ 方框 / 看不见）。
+    #[test]
+    fn 汉字段与西文段分开() {
+        let mut run = Run::default();
+        run.push("A", 1, false);
+        run.push("中", 2, true); // 宽字符占 2 列
+        run.push("B", 1, false);
+        assert_eq!(run.cols, 4);
+        assert_eq!(run.segs.len(), 3, "西文/汉字/西文 ⇒ 三段");
+        assert!(!run.segs[0].cjk);
+        assert!(run.segs[1].cjk, "汉字那一段必须标成汉字段");
+        assert_eq!(run.segs[1].text, "中");
+        assert_eq!(run.segs[1].cols, 2);
+        assert!(!run.segs[2].cjk);
+    }
+
+    /// 阶段 217：**连续的汉字合成一段**（省 layout），
+    /// 但**不与西文合并**。
+    #[test]
+    fn 连续汉字合成一段() {
+        let mut run = Run::default();
+        run.push("中", 2, true);
+        run.push("文", 2, true);
+        run.push("x", 1, false);
+        assert_eq!(run.segs.len(), 2);
+        assert_eq!(run.segs[0].text, "中文");
+        assert_eq!(run.segs[0].cols, 4);
+        assert!(run.segs[0].cjk);
+        assert_eq!(run.segs[1].text, "x");
+        assert!(!run.segs[1].cjk);
     }
 }

@@ -868,6 +868,38 @@ pub fn set_term_font_family(v: Option<&str>) {
     }
 }
 
+/// 全局终端**汉字字体**（`None` = 用平台默认的汉字字体）。
+///
+/// ⚠️ **为什么要单独一档**（阶段 217）：
+///
+/// **西文与汉字是两套字体**——好看等宽的西文字体（Consolas / Cascadia /
+/// FiraCode……）**普遍不含汉字字形** ⇒ 终端里汉字要么是方框、要么直接
+/// **看不见**（用户 2026-12-08 报：「win 版本默认的终端字体不好看，但要选
+/// 别的字体可能不带汉字，导致汉字看不到」）。
+///
+/// ⇒ 西文用「终端字体」那一档（[`term_font_family`]），
+///   汉字用这一档（缺省 = 平台默认的中文字体，Windows 上是**微软雅黑**）。
+///
+/// ⚠️ 这一档**只影响终端**，不影响界面字体（界面走 CSS 的 `sans-serif`，
+///   由 Pango 自己回退）。
+pub fn term_font_cjk() -> Option<String> {
+    let s = get_str("ui", "term_font_cjk");
+    let s = s.trim();
+    if s.is_empty() {
+        None
+    } else {
+        Some(s.to_string())
+    }
+}
+
+/// 设全局终端**汉字字体**（`None` = 恢复默认）。
+pub fn set_term_font_cjk(v: Option<&str>) {
+    match v {
+        Some(f) if !f.trim().is_empty() => set_str("ui", "term_font_cjk", f.trim()),
+        _ => remove_str("ui", "term_font_cjk"),
+    }
+}
+
 /* ---------------- 终端渲染后端（2026-11-10） ---------------- */
 
 /// 终端**渲染后端**的名字。

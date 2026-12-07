@@ -498,6 +498,12 @@ jobs:
           #     里**每一个**标签都量一遍「分配高 vs 墨迹底」⇒ 谁被从高度方向
           #     裁掉就红（**不假设位置** ⇒ 分组标题/状态行/卡片/按钮都管）。
           #     覆盖 3 档密度 × 3 档字号 × 3 种窗口高度。⚠️ **不连远端**。
+          #   - `ghostty_cjk_font_smoke`：**阶段 217 的「西文 + 汉字两套字体」**
+          #     ⇒ 终端里汉字必须**用汉字字体画**（西文等宽字体没有汉字字形
+          #     ⇒ 方框 / 看不见，用户 2026-12-08 报的就是这个）⇒ 断言：
+          #     ① 汉字那几格**有墨迹**；② 换一款中文字体 ⇒ 那几格**像素变了**
+          #     （证明确实用了「汉字字体」那一档，不是碰巧画出来了）；
+          #     ③ 西文那格**像素完全没变**。⚠️ 容器里没装中文字体 ⇒ 自行跳过。
           for ex in db_ui_smoke db_empty_smoke tree_panel_smoke fileedit_panel_smoke selfheal_smoke \
                      sidebar_rowmenu_pos_smoke dbedit_remember_smoke sidebar_menu_smoke \
                      docker_perm_smoke editor_dock_smoke compose_jump_smoke newmenu_smoke \
@@ -506,7 +512,7 @@ jobs:
                      welcome_semantics_smoke er_state_smoke db_workspace_empty_smoke \
                      queue_group_smoke perf_regress_smoke sidebar_tabs_smoke db_rowno_smoke \
                      db_sqlheight_smoke topbar_actions_smoke \
-                     docker_nav_clip_smoke text_clip_smoke; do
+                     docker_nav_clip_smoke text_clip_smoke ghostty_cjk_font_smoke; do
             echo "::group::$ex"
             # ⚠️⚠️ **先编，再直接跑二进制**（别用 `cargo run`）：2026-11-26 实测
             #    `cargo run` 会把**几百行编译警告**也混进同一个日志 ⇒ 失败时

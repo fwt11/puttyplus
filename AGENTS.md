@@ -1532,6 +1532,72 @@ docker_ui_smoke` ⇒ `/tmp/x-expanded.png`），不满意就再改。
   `hit_index_at`（**`n` 用「这一行」的图标数** ⇒ 不能用渲染器里存着的那个
   ⇒ 那是**最后绘制的那一行**的 ⇒ 拿它算会错位）。
 
+## Windows：启动不再弹黑色命令行窗口 ＋ 终端「西文 + 汉字」两套字体（阶段 217 记，2026-12-08）
+
+用户 2026-12-08 报了两件事（都在 Windows 版上）：
+
+1. 「打开会有个黑色命令行窗口先启动」⇒ **不要**那个窗口；
+2. 「默认的终端字体不好看，但如果选其他字体可能不带汉字，导致汉字看不到」
+   ⇒ 想要**英文一种字体、汉字一个默认字体**。
+
+### ① 启动的黑色命令行窗口
+
+- **根因**：Windows 上默认是**控制台子系统** ⇒ 进程一启动，Windows 就给它
+  **分配一个控制台** ⇒ 双击启动时**先弹一个黑框**（GUI 起来之前那一下）。
+- **修法**：`src/main.rs` 顶部加
+  `#![cfg_attr(windows, windows_subsystem = "windows")]` ⇒ **GUI 子系统**
+  ⇒ Windows **不再分配控制台** ⇒ 不弹黑框。
+- ⚠️ **代价**：进程**没有控制台** ⇒ 命令行模式（`--print-config` /
+  `--sftp-selftest` / `--askpass` / `--bridge-*`）往 stdout 写东西时
+  **没去处** ⇒ 新增 `src/platform/console.rs`：
+  **标准输出句柄无效时**才 `AttachConsole(ATTACH_PARENT_PROCESS)` 接上
+  父进程的控制台，再把 `CONOUT$` / `CONIN$` 绑到标准句柄上。
+- ⚠️ **只在命令行模式下接**（`main.rs` 的 `is_cli_mode`）：GUI 模式也接的话
+  ⇒ 父进程里按 Ctrl+C 会把本程序**一起**杀掉（Windows 的控制台把 Ctrl+C
+  广播给所有附着进程）。
+- ⚠️ askpass 助手是 ssh 给它**一根管道** ⇒ 标准输出句柄**本来就有效**
+  ⇒ 什么都不做（密码照旧写进那根管道）。
+- ⚠️ **Windows 专属代码没法在本机编译验证** ⇒ 用一个**只依赖 windows-sys 的
+  临时 crate** + `cargo check --target x86_64-pc-windows-msvc` 单验那一段
+  （本机的 msvc target 是装好的）。
+
+### ② 终端的「西文 + 汉字」两套字体
+
+- **根因**：好看等宽的西文字体（Consolas / Cascadia / FiraCode……）
+  **普遍不含汉字字形** ⇒ 终端里汉字是方框、或**直接看不见**。
+- ⚠️ **光在字体描述里追加一个中文字体是没用**（本阶段最关键的发现）：
+  **Pango 的 Win32 后端只认字体族列表里第一个能匹配的族**
+  （`pango_win32_font_map_load_font` 按逗号切开后取首个命中）
+  ⇒ 「Consolas, 微软雅黑」在 Windows 上**仍然是 Consolas** ⇒ 汉字仍无字形。
+  （Linux 的 fontconfig 后端没这个问题 ⇒ **同一个 bug 只在 Windows 上出现**
+  ⇒ 在 Linux 上**根本复现不了** ⇒ 护栏不能只靠「画出来了」。）
+- **修法（两层）**：
+  1. **规则层**（`src/termview/mod.rs`）：`font_description()` 出
+     「西文, 汉字」的家族列表；新增 `cjk_font_description()`（只带汉字字体）。
+     平台默认：Windows = **Consolas / Cascadia**（不再用 `Monospace`
+     ⇒ 它在 Win32 后端落到 **Courier New**，丑）＋ **微软雅黑**；
+     其它 = `Monospace` ＋ 思源黑体 / Noto CJK。
+  2. **渲染层**（`src/termview/ghostty_view.rs`）：一行里的**汉字段与西文段
+     分开画**（`Run` 的每一段带一个 `cjk` 标记）⇒ 汉字用「汉字字体」画。
+     汉字段再**横向拉满**它那 2 格（中文字宽是 1em，西文格子只有 0.5em
+     左右 ⇒ 不拉的话一行汉字下来文字比光标短一大截）。
+- **设置界面**：首选项「终端」页多一栏「**汉字字体**」⇒ 下拉里只列
+  **本机真的含汉字字形**的字体（判据 = `Font::has_char('中')`，不靠名字猜）。
+- **新设置项**：`ui/term_font_cjk`（`settings::term_font_cjk()` /
+  `set_term_font_cjk()`）。
+- ⚠️ **别把这两件事混为一谈**：「界面字体」走 CSS 的 `sans-serif`，
+  由 Pango 自己回退 ⇒ **不用改**。
+
+### ③ 护栏
+
+- `examples/ghostty_cjk_font_smoke.rs`（**像素级**，已登记进 CI）：
+  ① 汉字那几格**有墨迹**；② 换一款中文字体 ⇒ 那几格**像素变了**
+  （证明确实用了「汉字字体」那一档，不是碰巧画出来了）；
+  ③ 西文那格**像素完全没变**。
+  ⚠️ 容器里没装中文字体 ⇒ 自行跳过（不算失败）。
+- 单测：`termview::tests`（字体族列表 / 汉字判定）＋ `ghostty_view::tests`
+  （汉字段与西文段分开、连续汉字合成一段）。
+
 ## 核心规则（改代码前必读）
 
 1. **Rust 主线开发，C 版不再维护**（用户 2026-11-01：「我们现在不需要 c 版本

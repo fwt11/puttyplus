@@ -17,6 +17,8 @@
 //!   桌面通知走「状态栏兜底」（见 [`notify`]）；PTY 与终端引擎见阶段 C2–C4。
 
 pub mod clipboard;
+/// Windows 的控制台接管（GUI 子系统下把标准输出接回父进程的控制台）。
+pub mod console;
 pub mod exe;
 pub mod locale;
 pub mod localpath;

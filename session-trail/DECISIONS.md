@@ -40,3 +40,21 @@
 - 2026-12-04 阶段 216 补：**tag 推上去但 Release 没建出来时**（作业红了 ⇒
   建 Release 那步被跳过）可以**删掉远程 tag 重打** ⇒ Release 重跑；
   重打前先确认 GitHub 上**确实没有**那个 Release。
+
+- 2026-12-08 阶段 217：**Windows 上改成 GUI 子系统**（main.rs 顶部
+  cfg_attr(windows, windows_subsystem = "windows")）⇒ 启动不再弹**黑色命令行
+  窗口**。⇒ 代价（没有控制台 ⇒ CLI 模式的 stdout 没去处）⇒ 新增
+  platform::console：**标准输出句柄无效时**才 AttachConsole(父进程)
+  ＋ 绑 CONOUT$/CONIN$；**只在命令行模式下接**（GUI 模式接了 ⇒
+  父进程 Ctrl+C 会连带杀掉本程序）。
+- 2026-12-08 阶段 217：**终端字体分两档**（西文 + 汉字）⇒ 新设置项
+  ui/term_font_cjk；Windows 默认西文 = Consolas/Cascadia（不再用
+  Monospace ⇒ 它在 Win32 后端落到 **Courier New**，丑）、汉字 = 微软雅黑。
+- 2026-12-08 阶段 217：⚠️ **Pango 的 Win32 后端只认字体族列表里第一个能
+  匹配的族**（pango_win32_font_map_load_font 按逗号切开后取首个命中）
+  ⇒ **光在字体描述里追加中文字体没用** ⇒ 汉字必须由**渲染层单独**用
+  回退字体画（Run 的段带 cjk 标记，汉字段与西文段分开画）。
+  ⚠️ Linux（fontconfig）没这个问题 ⇒ **同一个 bug 只在 Windows 上出现**
+  ⇒ 护栏不能只测「画出来了」，要测「换一款中文字体 ⇒ 像素变了」。
+- 2026-12-08 阶段 217：汉字段**横向拉满**它占的 2 格（中文字宽 1em，
+  西文格子 ≈0.5em ⇒ 不拉的话一行汉字下来文字比光标短一大截）。
