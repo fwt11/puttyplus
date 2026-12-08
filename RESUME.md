@@ -6171,3 +6171,24 @@ cargo build --release
   ⇒ 宁可不接（Windows 默认走进程内 SSH，代理照样生效）；
 - 代理**只支持「每条连接一份」**，没做全局默认代理；
 - SOCKS4a 的域名形式没做（SOCKS4 本来就只能 IPv4 目标）。
+
+### 〇之二之一百八十、v0.9.11 已发布（阶段 218 收口，2026-12-08）
+
+**发版结果**：run 48056885113 **四个作业全绿**（构建 amd64 / 构建 arm64 /
+构建 Windows 版 / 建 Release 并上传资产）⇒ **GitHub Release 已产出**，
+资产齐全：`puttyplus_0.9.11-1_amd64.deb`、`puttyplus_0.9.11-1_arm64.deb`、
+`puttyplus-linux-x86_64.tar.gz`、`puttyplus-linux-aarch64.tar.gz`、
+`puttyplus-windows-x86_64-setup.exe`、`SHA256SUMS`。
+
+⇒ **一次就发出来了**（不像 v0.9.10 那样要删 tag 重推）—— 阶段 217 给
+「打包 deb」加的**重试 2 次 ＋ 失败日志 artifact** 这次没派上用场，但仍留着。
+
+**提交序列**：`0d26ede`（功能＋台账）→ `d7e70fb`（发版 v0.9.11）→ 台账收口。
+
+**两条遗留（只登记，不修）**
+
+- **release 产物里搜不到版本串** ⇒ 「关于」框在 release 构建里可能显示
+  未替换的占位符；**预存问题**（12 月 1 日的 `puttyplus.old` 同样没有）
+  ⇒ 另开阶段定位（要复现 strip/lto/opt-level 那套 release 配置）；
+- **plink 那条路没接代理**（`-proxycmd` 的 cmd.exe 引号规则与本程序的 POSIX
+  引号不通用 ⇒ 宁可不接；Windows 默认走进程内 SSH ⇒ 代理照样生效）。

@@ -25,7 +25,7 @@
       ⇒ **Release 已发布**（deb / tar.gz / Windows 安装包 / SHA256SUMS 齐全）
 - [x] 阶段 217：把「矩阵一条腿挂 ⇒ Release 不发」的坑与修法写进 AGENTS.md
 - [!] 阶段 217：**真机 Windows 复验**（黑窗口真的没了？换字体后汉字还在？）
-- [ ] 阶段 218（候选）：把「真实环境看像素」推广到基线/行距等其它维度；
+- [ ] 阶段 219（候选）：把「真实环境看像素」推广到基线/行距等其它维度；
       并考虑在 CI 的「真实字体」那条腿上跑一遍 cjk_stroke_check.sh
 - [x] 本机装 Zig 0.17.1（2026-12-03）⇒ 默认特性能构建 ⇒ 单测口径 1085 条
 
@@ -35,3 +35,11 @@
       `--proxy-connect` 穿过本地 SOCKS5 服务器的冒烟
 - [x] 阶段 218：代理设置落盘（connections.ini 的 proxy_* 键）＋ 连接
       编辑器「会话」页的代理设置 UI ＋ 英文译文
+
+- [x] 阶段 218：**发版 v0.9.11** ⇒ **GitHub Release 已产出**（deb / tar.gz /
+      Windows 安装包 / SHA256SUMS 齐全；四个作业全绿，一次过）
+- [ ] 阶段 218 遗留 ①：**release 产物里搜不到版本串** ⇒ 「关于」框在 release
+      构建里可能显示未替换的占位符 ⇒ **预存问题**（12 月 1 日的 puttyplus.old
+      同样没有）⇒ 另开阶段定位（用最小 crate 复现 strip/lto/opt-level=s）
+- [ ] 阶段 218 遗留 ②：**plink 那条路没接代理**（-proxycmd 的 cmd.exe 引号规则
+      与本程序的 POSIX 引号不通用 ⇒ 宁可不接；Windows 默认走进程内 SSH）

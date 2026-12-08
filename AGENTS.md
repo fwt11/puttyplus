@@ -1659,6 +1659,23 @@ docker_ui_smoke` ⇒ `/tmp/x-expanded.png`），不满意就再改。
 ⚠️ 走 `save_session_opts`（**局部回写**）⇒ 不走 `save_entry` 的整条覆盖
 （那条会把没传的字段当「删掉」）。
 
+## ⚠️ 已知：release 产物里**找不到版本串**（阶段 218 记，2026-12-08，**预存问题**）
+
+现象：`release/puttyplus`（以及 CI 出的 release 资产）里**搜不到**
+`CARGO_PKG_VERSION` 的那个字面量 ⇒ 二进制里没有 `0.9.11` 这几个字节
+（实测 `grep -c '0.9.11' release/puttyplus` = 0；而 **debug** 产物里有
+`0.9.10` 1 次）。
+
+⇒ **推测**：「关于」框在 release 构建里会显示**未替换的占位符**
+「版本 {v0} · MIT 许可」（⚠️ **没在真机上验证过** —— 要跑起来点开
+「关于」才谈得上确认）。
+
+⚠️ **这是预存现象，不是阶段 218 引入的**：2026-12-01 那个
+`release/puttyplus.old` 同样没有版本串 ⇒ 历次发布都这样 ⇒ **本阶段只
+登记不修**（定位要复现 release 那套配置：strip ＋ lto=fat ＋ opt-level=s
+＋ panic=abort ⇒ 得用最小 crate 做实验）。
+⇒ 待办见 `session-trail/TASKS.md`。
+
 ## 核心规则（改代码前必读）
 
 1. **Rust 主线开发，C 版不再维护**（用户 2026-11-01：「我们现在不需要 c 版本
@@ -3457,10 +3474,11 @@ git add Cargo.toml Cargo.lock debian/changelog tools/check_version.py \
 git tag -a v0.3.0 -m "PuTTYPlus 0.3.0：…" && git push origin v0.3.0
 ```
 
-⚠️ **版本号现状（2026-12-08）**：`v0.9.10` **已经发布**（tag 已推到远端
-`refs/tags/v0.9.10` ⇒ Actions 会出 Release 资产；本地三处版本号已校验一致：
-`python3 tools/check_version.py v0.9.10`）⇒ **不要动它**（**已推的 tag 不移动**）
-⇒ **下一个版本是 `v0.9.11`**（补丁版；新功能仍走 `v0.10.0`）。
+⚠️ **版本号现状（2026-12-08）**：`v0.9.11` **已经发布**（tag 已推到远端
+`refs/tags/v0.9.11` ⇒ GitHub Release **已产出**，6 个资产齐全：两个 deb、
+两个 tar.gz、Windows 安装包、SHA256SUMS；本地三处版本号已校验一致：
+`python3 tools/check_version.py v0.9.11`）⇒ **不要动它**（**已推的 tag 不移动**）
+⇒ **下一个版本是 `v0.9.12`**（补丁版；新功能仍走 `v0.10.0`）。
 （`v0.9.0` 装了阶段 112/113/114/115/116/118/119/120/123/124/125 ＋
 文件面板按文件名过滤：容器日志流式、容器内终端（`docker exec -it`）、容器
 监控曲线、镜像/卷/网络只读列表、容器内文件浏览 ＋ 上传下载、容器 shell

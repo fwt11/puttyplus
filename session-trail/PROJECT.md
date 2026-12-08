@@ -7,7 +7,7 @@
 
 - 项目：**PuTTYPlus**（Rust + GTK4 的 SSH 终端 / SFTP 客户端），
   crate 在仓库根，GitHub 上直接发布（`git push` 即发布）。
-- 版本：**v0.9.10 已发布**（阶段 217）⇒ 下一个补丁版是 **v0.9.11**。
+- 版本：**v0.9.11 已发布**（阶段 218）⇒ 下一个补丁版是 **v0.9.12**。
   ⚠️ deb 包名与版本来自 `debian/changelog`，**不是** `Cargo.toml`（v0.2.0 翻过车）。
 - 日常命令（AGENTS.md 第 25 行起）：`cargo test --lib` ＋ `cargo check --examples`
   ＋ `bash tools/disk_hygiene_check.sh`；⚠️ **不许写裸 `cargo test`**。
@@ -41,11 +41,17 @@
 
 ## 下一步
 
-- 阶段 218 **正在发版 v0.9.11**（补丁号）⇒ 用户装新包即可吃到「代理」。
-  ⇒ 版本号三处（Cargo.toml / debian/changelog / tag）须一致。
+- 阶段 218 **已发版 v0.9.11**（补丁号）⇒ **GitHub Release 已产出**（6 个资产
+  齐全：两个 deb / 两个 tar.gz / Windows 安装包 / SHA256SUMS）⇒ 用户装新包
+  即可吃到「代理」。⇒ 版本号三处已校验一致（python3 tools/check_version.py
+  v0.9.11）⇒ **下一个版本是 v0.9.12**。
 - 阶段 217 待办：**在真机 Windows 上复验**两件事（黑窗口真的没了？选
   FiraCode 时汉字还在？）。
-- 阶段 218 遗留：**plink 那条路没接代理**（plink 的 -proxycmd 走 cmd.exe 的
+- 阶段 218 遗留 ①：**release 产物里搜不到版本串**（`release/puttyplus` 里
+  没有 `0.9.11` 那几个字节，debug 产物里有 `0.9.10`）⇒ 「关于」框在 release
+  构建里可能显示未替换的占位符 ⇒ **预存问题**（12 月 1 日的 puttyplus.old
+  同样没有）⇒ 另开阶段定位（要复现 strip/lto/opt-level=s 那套 release 配置）。
+- 阶段 218 遗留 ②：**plink 那条路没接代理**（plink 的 -proxycmd 走 cmd.exe 的
   引号规则，与本程序的 POSIX 引号不通用 ⇒ 宁可不接；Windows 默认走进程内
   SSH ⇒ 代理照样生效）。
 - 阶段 219 候选：把「真实环境看像素」这套取证**推广到其它界面**（不只是中文
