@@ -7717,11 +7717,20 @@ async fn shared_session(
         password: pw,
         keyfile: opts.keyfile.clone().filter(|k| !k.is_empty()),
         proxycmd: opts.proxycmd.clone().filter(|c| !c.is_empty()),
+        // ⚠️ **代理设置**（阶段 218）：容器视图走的是**同一条共享连接**
+        //    ⇒ 代理也要跟着走（否则容器视图会绕过代理直连）。
+        proxy: opts.proxy.clone(),
         keepalive_sec: opts.keepalive_sec,
         auth_method: opts.auth_method,
         auth_order: opts.auth_order,
     };
-    let key = crate::backend::hub::ServerKey::new(&opts.host, opts.port, &opts.user);
+    // ⚠️ **复用键带代理维度**：不同代理 ⇒ 不同物理链路 ⇒ 不能共用连接。
+    let key = crate::backend::hub::ServerKey::new_with_proxy(
+        &opts.host,
+        opts.port,
+        &opts.user,
+        opts.proxy.as_ref(),
+    );
     // ⚠️ **共享连接**：同一台服务器在整个程序里只有一条 SSH 连接 ⇒
     //    容器视图**不新增连接**，只是在这条连接上开 exec 通道。
     let shared = crate::backend::hub::acquire(key, &creds)

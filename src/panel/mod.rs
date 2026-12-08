@@ -1480,6 +1480,9 @@ fn submit_connect(st: &Rc<PanelState>) {
         auth_method: st.opts.auth_method,
         password: pw,
         keyfile: st.opts.keyfile.clone(),
+        // ⚠️ **代理设置每次连接都重取**（阶段 218）：用户在连接编辑器里
+        //    改了代理 ⇒ 点「重连」就生效，不用重启程序。
+        proxy: st.opts.proxy.clone(),
     });
 }
 

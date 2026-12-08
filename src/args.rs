@@ -26,6 +26,13 @@ pub struct ConnOptions {
     pub keyfile: Option<String>,
     /// -proxycmd
     pub proxycmd: Option<String>,
+    /// **代理设置**（阶段 218）：这条连接要不要走代理、走哪种、走哪台。
+    ///
+    /// ⚠️ **与 `proxycmd` 是两回事**：`proxycmd` 是「拉一条本地命令当传输」
+    ///   （OpenSSH 的 ProxyCommand，用户得自己装 proxychains 之类）；
+    ///   这里是「按协议跟代理服务器握手」（SOCKS5 / SOCKS4 / HTTP CONNECT）
+    ///   ⇒ 什么都不用装，填几项就能用。
+    pub proxy: Option<crate::backend::proxy::ProxySpec>,
     /// -load 或位置参数解析出的会话名
     pub session_name: Option<String>,
     /// -title（窗口标题，堡垒机 launcher 会传 账号@设备IP）
@@ -127,6 +134,7 @@ impl Default for ConnOptions {
             password: None,
             keyfile: None,
             proxycmd: None,
+            proxy: None,
             session_name: None,
             title: None,
             no_shell: false,

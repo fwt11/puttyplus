@@ -271,6 +271,7 @@ pub(crate) async fn connect_session(
     password: Option<&str>,
     keyfile: Option<&str>,
     proxycmd: Option<&str>,
+    proxy: Option<&super::proxy::ProxySpec>,
     keepalive_sec: u32,
     auth_method: crate::args::AuthMethod,
     auth_order: crate::args::AuthOrder,
@@ -298,7 +299,24 @@ pub(crate) async fn connect_session(
 
     // 有 ProxyCommand 时先拉起代理进程拿流，再走 connect_stream；
     // 否则直连。check_server_key 拒绝时给出具体原因而不是笼统错误。
-    let connect_result = if let Some(pc) = proxycmd.filter(|c| !c.is_empty()) {
+    let connect_result = if let Some(spec) = proxy.filter(|p| !p.is_none()) {
+        // ⚠️ **显式代理优先于 proxycmd**：用户在界面里配了代理 ⇒
+        //    那就是他要的路；命令行给的 proxycmd 只是「另一条路」。
+        match spec.connect(host, port_u16).await {
+            Ok(tunnel) => {
+                let fut = russh::client::connect_stream(config, tunnel, handler);
+                tokio::time::timeout(Duration::from_secs(20), fut).await
+            }
+            Err(msg) => {
+                return Err(BackendError(trf!(
+                    "通过代理连接 {host}:{port} 失败: {msg}",
+                    host = host,
+                    port = port,
+                    msg = msg
+                )))
+            }
+        }
+    } else if let Some(pc) = proxycmd.filter(|c| !c.is_empty()) {
         match super::proxy::ProxyStream::spawn(pc, host, port_u16, user).await {
             Ok(stream) => {
                 let fut = russh::client::connect_stream(config, stream, handler);
@@ -345,6 +363,7 @@ pub async fn connect(
     password: Option<&str>,
     keyfile: Option<&str>,
     proxycmd: Option<&str>,
+    proxy: Option<&super::proxy::ProxySpec>,
     keepalive_sec: u32,
     auth_method: crate::args::AuthMethod,
     auth_order: crate::args::AuthOrder,
@@ -356,6 +375,7 @@ pub async fn connect(
         password,
         keyfile,
         proxycmd,
+        proxy,
         keepalive_sec,
         auth_method,
         auth_order,
@@ -376,6 +396,7 @@ pub async fn connect_with_source(
     password: Option<&str>,
     keyfile: Option<&str>,
     proxycmd: Option<&str>,
+    proxy: Option<&super::proxy::ProxySpec>,
     keepalive_sec: u32,
     auth_method: crate::args::AuthMethod,
     auth_order: crate::args::AuthOrder,
@@ -385,11 +406,12 @@ pub async fn connect_with_source(
         password: password.map(str::to_string),
         keyfile: keyfile.map(str::to_string),
         proxycmd: proxycmd.map(str::to_string),
+        proxy: proxy.cloned(),
         keepalive_sec,
         auth_method,
         auth_order,
     };
-    let key = super::hub::ServerKey::new(host, port, user);
+    let key = super::hub::ServerKey::new_with_proxy(host, port, user, proxy);
     let shared = super::hub::acquire(key, &creds).await?;
     let sftp = open_sftp_session(shared.session()).await?;
     Ok(SftpBackend {
@@ -1161,6 +1183,7 @@ mod tests {
             None,
             None,
             None,
+            None,
             0,
             AuthMethod::Agent,
             AuthOrder::PasswordFirst,
@@ -1180,6 +1203,7 @@ mod tests {
             HOST,
             PORT,
             &user,
+            None,
             None,
             None,
             None,

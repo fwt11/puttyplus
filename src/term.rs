@@ -213,6 +213,13 @@ pub fn build_ssh_argv(o: &ConnOptions) -> Option<Vec<String>> {
             av.push(format!("ProxyCommand={pc}"));
         }
     }
+    // ⚠️ **代理设置**（阶段 218）：外部 ssh 只认 ProxyCommand ⇒ 用**本程序
+    //    自己**的 --proxy-connect 助手模式当那条命令（它先跟代理握手，
+    //    再把 stdin/stdout 当隧道）⇒ 用户不用装 proxychains 之类的东西。
+    if let Some(cmd) = proxy_command_string(o) {
+        av.push("-o".into());
+        av.push(format!("ProxyCommand={cmd}"));
+    }
     av.push("--".into());
     av.push(o.host.clone());
     if let Some(cmd) = &o.remote_cmd {
@@ -221,6 +228,35 @@ pub fn build_ssh_argv(o: &ConnOptions) -> Option<Vec<String>> {
         }
     }
     Some(av)
+}
+
+/// **给外部 ssh 拼 ProxyCommand**（阶段 218）。
+///
+/// ⚠️ **为什么用本程序自己的 --proxy-connect 模式**：ssh 的 ProxyCommand
+///   是「一条把 stdin/stdout 当传输的命令」⇒ 得有个程序先跟代理握手、
+///   再把字节原样倒来倒去 ⇒ 正好是我们自己的助手模式。
+///
+/// ⚠️ **密码不进命令行**（`ps` 任何人可见）⇒ 走环境变量，见
+///   [`crate::backend::proxy::PROXY_PASS_ENV`]。
+pub fn proxy_command_string(o: &ConnOptions) -> Option<String> {
+    let spec = o.proxy.as_ref()?;
+    if spec.is_none() {
+        return None;
+    }
+    let exe = crate::backend::proxy::self_exe()?;
+    let mut parts = vec![
+        crate::backend::proxy::shell_quote(&exe),
+        "--proxy-connect".to_string(),
+        spec.kind.as_str().to_string(),
+        crate::backend::proxy::shell_quote(spec.host.trim()),
+        spec.port.to_string(),
+        crate::backend::proxy::shell_quote(o.host.trim()),
+        o.port.clamp(1, 65535).to_string(),
+    ];
+    if !spec.user.is_empty() {
+        parts.push(crate::backend::proxy::shell_quote(&spec.user));
+    }
+    Some(parts.join(" "))
 }
 
 pub fn build_plink_argv(o: &ConnOptions) -> Option<Vec<String>> {
@@ -315,6 +351,19 @@ pub fn build_env_with_pw(o: &ConnOptions, pw: Option<&str>) -> Vec<String> {
         o.term_type.clone().unwrap_or_else(|| "xterm-256color".into()),
     );
     set("COLORTERM", "truecolor".into());
+    // ⚠️ **代理密码走环境变量**（阶段 218）：ProxyCommand 的内容会出现在
+    //    进程列表里 ⇒ 密码不能写进命令行 ⇒ 走环境变量（同用户可读，
+    //    但不会泄到别人的视野里）。
+    if let Some(spec) = o.proxy.as_ref() {
+        if !spec.is_none() {
+            if let Some(p) = spec.password.as_ref() {
+                set(
+                    crate::backend::proxy::PROXY_PASS_ENV,
+                    p.as_str().to_string(),
+                );
+            }
+        }
+    }
 
     let pw = pw.filter(|p| !p.is_empty()).or_else(|| o.password_str());
     // 有密码、无密钥时启用 askpass 自动应答（OpenSSH >= 8.4）
@@ -3006,11 +3055,21 @@ fn spawn_term_inproc_ex(
                     password: pw.map(str::to_string),
                     keyfile: o.keyfile.clone().filter(|k| !k.is_empty()),
                     proxycmd: o.proxycmd.clone().filter(|c| !c.is_empty()),
+                    // ⚠️ **代理设置**（阶段 218）：进程内这条链路直接跟代理
+                    //    握手（不用装任何外部工具）。
+                    proxy: o.proxy.clone(),
                     keepalive_sec: o.keepalive_sec,
                     auth_method: o.auth_method,
                     auth_order: o.auth_order,
                 };
-                let skey = crate::backend::hub::ServerKey::new(&o.host, o.port, &o.user);
+                // ⚠️ **复用键要带代理维度**：走不同代理 ⇒ 不同物理链路 ⇒
+                //    不能共用同一条 SSH 连接。
+                let skey = crate::backend::hub::ServerKey::new_with_proxy(
+                    &o.host,
+                    o.port,
+                    &o.user,
+                    o.proxy.as_ref(),
+                );
                 let shared = match crate::backend::hub::acquire(skey, &creds).await {
                     Ok(s) => s,
                     Err(e) => {
@@ -3450,6 +3509,121 @@ mod tests {
         assert!(
             av.iter().any(|a| a == "StrictHostKeyChecking=accept-new"),
             "StrictHostKeyChecking=accept-new 必须保留：{av:?}"
+        );
+    }
+
+
+    /// **代理设置 ⇒ 外部 ssh 的 ProxyCommand**（阶段 218）。
+    ///
+    /// ⚠️ **断言要选「外部量」**：ssh 真正看到的是 `-o ProxyCommand=...`
+    /// ⇒ 里面必须带 `--proxy-connect`（本程序的助手模式）、代理类型、
+    /// 以及**目标**主机与端口（代理是去连目标的，不是连它自己）。
+    #[test]
+    fn 代理设置变成ProxyCommand() {
+        use crate::args::ConnOptions;
+        use crate::backend::proxy::{ProxyKind, ProxySpec};
+        use super::build_ssh_argv;
+        let mut o = ConnOptions {
+            proto: "ssh".into(),
+            host: "10.0.0.5".into(),
+            port: 2222,
+            user: "ops".into(),
+            ..Default::default()
+        };
+        let Some(av) = build_ssh_argv(&o) else {
+            // 机器上没有 ssh ⇒ 这条测不了，跳过（不算失败）。
+            return;
+        };
+        assert!(
+            !av.iter().any(|a| a.contains("ProxyCommand")),
+            "没配代理 ⇒ argv 里不该出现 ProxyCommand：{av:?}"
+        );
+        o.proxy = Some(ProxySpec {
+            kind: ProxyKind::Socks5,
+            host: "127.0.0.1".into(),
+            port: 1080,
+            user: String::new(),
+            password: None,
+        });
+        let Some(av) = build_ssh_argv(&o) else { return };
+        let pc = av
+            .iter()
+            .find(|a| a.starts_with("ProxyCommand="))
+            .expect("配了代理 ⇒ argv 里要有 ProxyCommand");
+        assert!(pc.contains("--proxy-connect"), "{pc}");
+        assert!(pc.contains("socks5"), "{pc}");
+        assert!(pc.contains("127.0.0.1"), "代理主机：{pc}");
+        assert!(pc.contains("10.0.0.5"), "目标主机：{pc}");
+        assert!(pc.contains("2222"), "目标端口：{pc}");
+    }
+
+    /// **ProxyCommand 的命令串格式**（阶段 218）：路径与账号要加引号，
+    /// 参数顺序要对（类型/代理主机/代理端口/目标主机/目标端口[/账号]）。
+    #[test]
+    fn proxy_command_string_格式() {
+        use crate::args::ConnOptions;
+        use crate::backend::proxy::{ProxyKind, ProxySpec};
+        use super::proxy_command_string;
+        let o = ConnOptions {
+            proto: "ssh".into(),
+            host: "10.0.0.5".into(),
+            port: 2222,
+            proxy: Some(ProxySpec {
+                kind: ProxyKind::Socks5,
+                host: "127.0.0.1".into(),
+                port: 1080,
+                user: "ops".into(),
+                password: None,
+            }),
+            ..Default::default()
+        };
+        let cmd = proxy_command_string(&o).expect("配了代理 ⇒ 应当有命令串");
+        assert!(cmd.contains("--proxy-connect"), "{cmd}");
+        assert!(cmd.contains("socks5"), "{cmd}");
+        assert!(cmd.contains("'127.0.0.1'"), "主机要加引号：{cmd}");
+        assert!(cmd.contains("'ops'"), "账号要加引号：{cmd}");
+        // 没配代理 ⇒ 没有命令串
+        let o2 = ConnOptions {
+            proto: "ssh".into(),
+            ..Default::default()
+        };
+        assert!(proxy_command_string(&o2).is_none());
+    }
+
+    /// **代理密码只走环境变量**（阶段 218）：命令行里出现密码 ⇒
+    /// 同机器上任何人都能用 `ps` 看到 ⇒ 不能那样。
+    #[test]
+    fn 代理密码只走环境变量() {
+        use crate::args::ConnOptions;
+        use crate::backend::proxy::{ProxyKind, ProxySpec};
+        use super::build_env_with_pw;
+        let o = ConnOptions {
+            proto: "ssh".into(),
+            host: "10.0.0.5".into(),
+            port: 22,
+            proxy: Some(ProxySpec {
+                kind: ProxyKind::Http,
+                host: "proxy.corp".into(),
+                port: 8080,
+                user: "u".into(),
+                password: Some(zeroize::Zeroizing::new("s3cret".into())),
+            }),
+            ..Default::default()
+        };
+        let env = build_env_with_pw(&o, None);
+        assert!(
+            env.iter().any(|e| e == "PUTTYPLUS_PROXY_PASS=s3cret"),
+            "代理密码应当走环境变量：{env:?}"
+        );
+        // 没配代理 ⇒ 不该有这个变量
+        let o2 = ConnOptions {
+            proto: "ssh".into(),
+            ..Default::default()
+        };
+        let env2 = build_env_with_pw(&o2, None);
+        assert!(
+            !env2.iter().any(|e| e.starts_with("PUTTYPLUS_PROXY_PASS=")),
+            "{env2:?}"
         );
     }
 

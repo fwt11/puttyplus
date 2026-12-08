@@ -46,6 +46,7 @@ pub fn run(
     user: &str,
     password: Option<&str>,
     proxycmd: Option<&str>,
+    proxy: Option<&super::proxy::ProxySpec>,
 ) -> i32 {
     let rt = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -57,7 +58,7 @@ pub fn run(
             return 1;
         }
     };
-    rt.block_on(run_async(host, port, user, password, proxycmd))
+    rt.block_on(run_async(host, port, user, password, proxycmd, proxy))
 }
 
 async fn run_async(
@@ -66,6 +67,7 @@ async fn run_async(
     user: &str,
     password: Option<&str>,
     proxycmd: Option<&str>,
+    proxy: Option<&super::proxy::ProxySpec>,
 ) -> i32 {
     let mut fails = 0;
 
@@ -78,6 +80,7 @@ async fn run_async(
         password,
         None,
         proxycmd,
+        proxy,
         30,
         crate::args::AuthMethod::default(),
         crate::args::AuthOrder::default(),

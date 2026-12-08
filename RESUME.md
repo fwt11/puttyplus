@@ -6114,3 +6114,60 @@ cargo build --release
 3. 提交后**删远程 tag 再重推**（tag 指向带 workflow 加固的新提交）
    ⇒ Release 工作流重跑。
 
+### 〇之二之一百七十九、代理：让用户可以设置代理，连接经代理连远程服务器（阶段 218，2026-12-08）
+
+**① 需求**
+
+用户 2026-12-08 原话：「增加一个功能，让用户可以设置代理，连接可以使用代理
+服务器连接远程服务器」。
+
+**② 关键取舍：自己实现握手，而不是走 OpenSSH 的 `ProxyCommand`**
+
+- `ProxyCommand` 是「拉一条本地命令当传输」⇒ 用户得自己装 proxychains /
+  connect / nc ⇒ 不是「设一下就能用」；
+- 而且它**只对外部 ssh 有效**（进程内的 russh 没有这个概念）⇒ 同一个代理
+  设置在两条链路上表现不一致。
+
+⇒ 自己实现 SOCKS5 / SOCKS4 / HTTP CONNECT 三种握手
+（`src/backend/proxy.rs` 的 `ProxySpec::connect()`）⇒ 返回一条
+`AsyncRead + AsyncWrite` 的 `ProxyTunnel` ⇒ 对上层跟直连**完全一样**。
+
+**③ 改了什么**
+
+| 位置 | 改动 |
+|---|---|
+| `src/backend/proxy.rs` | `ProxyKind` / `ProxySpec` / `ProxyTunnel` ＋ 握手纯函数 ＋ `--proxy-connect` 助手模式 |
+| `src/args.rs` | `ConnOptions.proxy` |
+| `src/connmgr.rs` | `SessionOpts.proxy` ＋ ini 落盘（`proxy_type/host/port/user/pass`）＋ 连接编辑器「会话」页的代理设置 |
+| `src/backend/hub.rs` | `ServerKey.proxy`（复用键加代理维度）＋ `Creds.proxy` |
+| `src/backend/conn.rs` | `connect_session` / `connect` / `connect_with_source` 加 proxy 参数 ⇒ 隧道喂给 `russh::client::connect_stream` |
+| `src/term.rs` | 进程内链路带上代理；spawn 那条路用 `--proxy-connect` 当 `ProxyCommand`（密码走环境变量） |
+| `src/main.rs` | 新增 `--proxy-connect` 模式（命令行模式 ⇒ Windows 上也接回父控制台） |
+
+**④ ⚠️ 路上挖出来的三个「不报错的坑」**
+
+1. **SOCKS5 的 BND.ADDR/BND.PORT 必须读满**（少读 ⇒ SSH 流错位；多读 ⇒
+   吃掉服务器第一包 ⇒ 卡死）；
+2. **HTTP 应答头必须逐字节读**（`BufReader` 会预读 ⇒ 吞掉隧道里的第一批
+   数据 ⇒ SSH 第一包没了 ⇒ 永远「正在连接」）；
+3. **代理密码不能进命令行**（`ps` 可见）⇒ 走环境变量
+   `PUTTYPLUS_PROXY_PASS`。
+
+**⑤ 验证**
+
+| 项 | 结果 |
+|---|---|
+| `cargo test --lib` | **1113 条全过**（原 1097 ＋ 16）✅ |
+| `cargo check --examples` | 全过 ✅ |
+| `tools/cli_contract_check.sh` | **PASS=73 FAIL=0** ✅ |
+| 握手单测（SOCKS5/SOCKS4/HTTP CONNECT 三种对着**真的 socket 服务器**） | 全过 ✅ |
+| 端到端冒烟（真跑 `--proxy-connect` 穿过本地 SOCKS5 服务器） | 握手字节正确 ＋ 字节原样往返 ＋ 退出码 0 ✅ |
+| 落盘往返（`connections.ini` 写 → 读 → 带进会话参数） | 全过 ✅ |
+
+**⑥ 这一轮**没做**的**
+
+- **plink 那条路**（Windows 上装了 PuTTY 时优先用 plink）**没接代理**：
+  plink 的 `-proxycmd` 走 cmd.exe 的引号规则，跟这里的 POSIX 引号不通用
+  ⇒ 宁可不接（Windows 默认走进程内 SSH，代理照样生效）；
+- 代理**只支持「每条连接一份」**，没做全局默认代理；
+- SOCKS4a 的域名形式没做（SOCKS4 本来就只能 IPv4 目标）。

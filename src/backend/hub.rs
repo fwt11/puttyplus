@@ -81,6 +81,14 @@ pub struct ServerKey {
     pub host: String,
     pub port: i32,
     pub user: String,
+    /// **代理维度**（阶段 218）：不同代理 ⇒ 不共用连接。
+    ///
+    /// ⚠️ **为什么要有**：同一台服务器走不同代理 ⇒ **两条不同的物理链路**
+    ///   （出口 IP 都可能不同）⇒ 共用一条 SSH 连接就是错的。
+    ///   ⇒ 代理的「身份标签」必须进复用键。
+    ///
+    /// ⚠️ **空串 = 不走代理**（大多数连接没有代理 ⇒ 不该让 key 变长）。
+    pub proxy: String,
 }
 
 impl ServerKey {
@@ -90,6 +98,19 @@ impl ServerKey {
     /// - 端口：**<= 0 ⇒ 22**（ssh 的默认端口；命令行里 `-P 0` 也是它）；
     /// - 用户名：**空 ⇒ 当前登录用户**（`USER` / `USERNAME` 环境变量）。
     pub fn new(host: &str, port: i32, user: &str) -> Self {
+        Self::new_with_proxy(host, port, user, None)
+    }
+
+    /// 同 [`ServerKey::new`]，但**带代理维度**（阶段 218）。
+    ///
+    /// ⚠️ **代理标签里带的是密码指纹**（不是明文）：换了代理密码 ⇒ 旧连接
+    ///   不再复用 ⇒ 否则「密码改了却还在用旧连接」⇒ 认证一直失败。
+    pub fn new_with_proxy(
+        host: &str,
+        port: i32,
+        user: &str,
+        proxy: Option<&crate::backend::proxy::ProxySpec>,
+    ) -> Self {
         let host = host.trim().to_ascii_lowercase();
         let port = if port <= 0 { 22 } else { port };
         let user = {
@@ -100,7 +121,13 @@ impl ServerKey {
                 u.to_string()
             }
         };
-        Self { host, port, user }
+        let proxy = proxy.map(|p| p.tag()).unwrap_or_default();
+        Self {
+            host,
+            port,
+            user,
+            proxy,
+        }
     }
 }
 
@@ -119,6 +146,8 @@ pub struct Creds {
     pub password: Option<String>,
     pub keyfile: Option<String>,
     pub proxycmd: Option<String>,
+    /// **代理设置**（阶段 218）：这条连接要不要走代理
+    pub proxy: Option<crate::backend::proxy::ProxySpec>,
     pub keepalive_sec: u32,
     pub auth_method: AuthMethod,
     pub auth_order: AuthOrder,
@@ -478,6 +507,7 @@ async fn acquire_inner(key: ServerKey, creds: Creds) -> BackendResult<Arc<Shared
         creds.password.as_deref().filter(|p| !p.is_empty()),
         creds.keyfile.as_deref().filter(|k| !k.is_empty()),
         creds.proxycmd.as_deref().filter(|c| !c.is_empty()),
+        creds.proxy.as_ref(),
         creds.keepalive_sec,
         creds.auth_method,
         creds.auth_order,

@@ -54,6 +54,17 @@ fn main() {
         return; // run_askpass 内部已 exit(0)；此处仅为可读性
     }
 
+    // 代理隧道助手模式（阶段 218）：被外部 ssh 当 ProxyCommand 用 ⇒
+    // 跟代理握手完就把 stdin/stdout 当隧道用（不进 GUI）
+    match backend::proxy::run_connect_helper(&argv[1..]) {
+        Ok(true) => return,
+        Ok(false) => {}
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    }
+
     // 终端桥模式：telnet/串口会话的 VTE 子进程就是本程序
     match bridge::run_if_bridge(&argv[1..]) {
         Ok(true) => return, // 桥退出（PTY 关闭）即会话结束
@@ -110,7 +121,20 @@ fn main() {
         let port = util::atoi_like(&argv[3]) as i32;
         // argv[6] 可选：ProxyCommand（Rust 扩展，SFTP 代理验证用）
         let proxycmd = argv.get(6).map(String::as_str);
-        let code = backend::selftest::run(&argv[2], port, &argv[4], pw, proxycmd);
+        // argv[7..10] 可选：代理（类型/主机/端口/账号）——阶段 218
+        let proxy = match (argv.get(7), argv.get(8), argv.get(9)) {
+            (Some(k), Some(h), Some(p)) => backend::proxy::ProxyKind::parse(k).map(|kind| {
+                backend::proxy::ProxySpec {
+                    kind,
+                    host: h.clone(),
+                    port: util::atoi_like(p).clamp(1, 65535) as u16,
+                    user: argv.get(10).cloned().unwrap_or_default(),
+                    password: None,
+                }
+            }),
+            _ => None,
+        };
+        let code = backend::selftest::run(&argv[2], port, &argv[4], pw, proxycmd, proxy.as_ref());
         std::process::exit(code.clamp(0, 255) as i32);
     }
 
@@ -176,6 +200,7 @@ fn is_cli_mode(argv: &[String]) -> bool {
                 | "--askpass"
                 | "--bridge-telnet"
                 | "--bridge-serial"
+                | "--proxy-connect"
         )
     )
 }

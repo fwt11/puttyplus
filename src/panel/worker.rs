@@ -134,6 +134,8 @@ pub enum WorkerCmd {
         auth_order: crate::args::AuthOrder,
         /// 认证方式（阶段 70）：允许用哪些凭据。同样每次连接都取当次值
         auth_method: crate::args::AuthMethod,
+        /// **代理设置**（阶段 218）：这条连接走不走代理。同样每次连接都取当次值
+        proxy: Option<crate::backend::proxy::ProxySpec>,
     },
     List {
         id: u64,
@@ -695,6 +697,7 @@ pub fn spawn_worker(
                             keepalive_sec,
                             auth_order,
                             auth_method,
+                            proxy,
                         } => {
                             // 重连会换掉底层 SSH 连接：先停传输调度器（它持有
                             // 旧连接 Arc），再停数据库，最后关旧连接。
@@ -716,6 +719,7 @@ pub fn spawn_worker(
                                 pw,
                                 kf,
                                 pc,
+                                proxy.as_ref(),
                                 keepalive_sec,
                                 auth_method,
                                 auth_order,

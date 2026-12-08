@@ -1598,6 +1598,67 @@ docker_ui_smoke` ⇒ `/tmp/x-expanded.png`），不满意就再改。
 - 单测：`termview::tests`（字体族列表 / 汉字判定）＋ `ghostty_view::tests`
   （汉字段与西文段分开、连续汉字合成一段）。
 
+
+## 代理：每条连接可以配一个代理服务器（阶段 218 记，2026-12-08）
+
+用户要的是「**让用户可以设置代理，连接可以用代理服务器连远程服务器**」
+⇒ 做成了**每条连接一份**的代理设置（不是全局开关）：不同服务器可能走
+不同出口（有的走内网代理、有的直连）。
+
+### 类型（对齐 PuTTY 的 ProxyType）
+
+| 类型 | 说明 |
+|---|---|
+| 不使用代理 | 直连（默认） |
+| SOCKS5 | 目标可以是**域名** ⇒ 由代理那边做 DNS（推荐） |
+| SOCKS4 | 目标**只能是 IPv4** ⇒ 域名要先在本地解析 |
+| HTTP CONNECT | HTTP 代理的隧道模式 |
+
+### ⚠️ 为什么不用 OpenSSH 的 `-o ProxyCommand=...`
+
+- 那条路是「**拉一条本地命令**当传输」⇒ 用户得自己先装 proxychains /
+  connect / nc 之类的东西 ⇒ 不是「设一下就能用」；
+- 而且它**只对外部 ssh 有用**（进程内的 russh 没有这个概念）⇒ 同一个代理
+  设置在两条链路上表现会不一样 ⇒ 用户会觉得「有时好用有时不好用」。
+
+⇒ 所以**自己实现握手**（SOCKS5 / SOCKS4 / HTTP CONNECT）：
+`backend::proxy::ProxySpec::connect()` 返回一条 `AsyncRead + AsyncWrite` 的
+`ProxyTunnel` ⇒ 对上层来说跟直连**完全一样**（russh 的 `connect_stream`
+直接吃它）。
+
+### 两条链路用同一份设置
+
+- **进程内**（SFTP 面板 / 终端 / 容器 / 数据库）：`conn::connect_session()`
+  先握手拿隧道，再 `russh::client::connect_stream(config, 隧道, …)`；
+- **外部 ssh**（终端走 spawn 那条路）：`-o ProxyCommand=<本程序> --proxy-connect …`
+  ⇒ 新增**助手模式** `--proxy-connect`（跟 `--bridge-telnet` 一个套路：
+  连上代理、做完握手、把 stdin/stdout 当隧道用）。
+
+### ⚠️ 三个坑（写错了都不报错的坑）
+
+1. **SOCKS5 应答的 BND.ADDR / BND.PORT 必须读满**：少读 ⇒ 残留字节混进
+   SSH 流 ⇒ 握手莫名其妙失败；多读 ⇒ 把服务器的第一包 SSH 数据吃掉 ⇒
+   连接卡死不动。⇒ 务必**按地址类型**读满。
+2. **HTTP 代理的应答头必须逐字节读**（**不能用 `BufReader`**）：`BufReader`
+   会**预读** ⇒ 把隧道里第一批数据吞进自己的缓冲区 ⇒ SSH 的第一包就没了
+   ⇒ 连接永远卡在「正在连接」。
+3. **代理密码不能进命令行**（`ps` 任何人可见）⇒ 走环境变量
+   `PUTTYPLUS_PROXY_PASS`（`term::build_env_with_pw` 里设）。
+
+### 连接中枢要按代理区分连接
+
+`hub::ServerKey` 多了 `proxy` 维度（代理的「身份标签」）：同一台服务器走
+**不同代理** ⇒ **两条不同的物理链路**（出口 IP 都可能不同）⇒ 不能共用
+一条 SSH 连接。标签里带的是密码的**指纹**（不是明文）⇒ 换了代理密码
+也不会继续复用旧连接。
+
+### 落盘
+
+`connections.ini` 的条目段：`proxy_type` / `proxy_host` / `proxy_port` /
+`proxy_user` / `proxy_pass`；**没有代理 ⇒ 这几把键不写**（缺键 = 直连）。
+⚠️ 走 `save_session_opts`（**局部回写**）⇒ 不走 `save_entry` 的整条覆盖
+（那条会把没传的字段当「删掉」）。
+
 ## 核心规则（改代码前必读）
 
 1. **Rust 主线开发，C 版不再维护**（用户 2026-11-01：「我们现在不需要 c 版本

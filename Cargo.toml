@@ -63,7 +63,7 @@ glib = "0.22"
 ghostty-vt = { version = "0.8", optional = true }
 russh = { version = "0.63", default-features = false, features = ["rsa", "flate2", "ring"] }
 russh-sftp = "3.0"
-tokio = { version = "1", features = ["macros", "time", "sync", "io-util", "fs", "process", "net"] }
+tokio = { version = "1", features = ["macros", "time", "sync", "io-util", "io-std", "fs", "process", "net"] }
 zeroize = "1"
 thiserror = "2"
 chrono = "0.4"

@@ -81,6 +81,8 @@ pub struct SessionOpts {
     pub font_size: Option<f64>,
     /// 终端响铃；`None` = 默认。
     pub bell: Option<bool>,
+    /// **代理设置**（阶段 218）；`None` = 不走代理（直连）。
+    pub proxy: Option<crate::backend::proxy::ProxySpec>,
 }
 
 impl ConnEntry {
@@ -156,6 +158,8 @@ impl ConnEntry {
         if let Some(b) = self.sess.bell {
             o.bell = Some(b);
         }
+        // 代理设置（阶段 218）：没有 ⇒ 直连
+        o.proxy = self.sess.proxy.clone();
         // 私钥与认证方式（阶段 70）
         if let Some(kf) = &self.keyfile {
             if !kf.is_empty() {
@@ -293,6 +297,91 @@ fn read_session_opts(kf: &glib::KeyFile, group: &str) -> SessionOpts {
                 .filter(|v| (6.0..=48.0).contains(v))
         }),
         bell: kf.boolean(group, "bell").ok(),
+        proxy: read_proxy(kf, group),
+    }
+}
+
+/// **从 ini 的一段里读代理设置**（阶段 218）。
+///
+/// ⚠️ **缺键 / 类型不认识 / 主机为空 ⇒ 没有代理**（直连）⇒ 用户手改 ini
+///   写坏了也不会让程序连不上任何东西。
+fn read_proxy(
+    kf: &glib::KeyFile,
+    group: &str,
+) -> Option<crate::backend::proxy::ProxySpec> {
+    use crate::backend::proxy::{ProxyKind, ProxySpec};
+    let kind = ProxyKind::parse(kf.string(group, "proxy_type").ok()?.trim())?;
+    if kind == ProxyKind::None {
+        return None;
+    }
+    let host = kf.string(group, "proxy_host").ok()?.trim().to_string();
+    if host.is_empty() {
+        return None;
+    }
+    let port = kf
+        .uint64(group, "proxy_port")
+        .ok()
+        .map(|v| v.clamp(1, 65535) as u16)
+        .unwrap_or_else(|| kind.default_port());
+    let user = kf
+        .string(group, "proxy_user")
+        .ok()
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let password = kf
+        .string(group, "proxy_pass")
+        .ok()
+        .map(|s| s.to_string())
+        .filter(|s| !s.is_empty())
+        .map(Zeroizing::new);
+    Some(ProxySpec {
+        kind,
+        host,
+        port,
+        user,
+        password,
+    })
+}
+
+/// **把代理设置写进 ini 的一段**（阶段 218）。
+///
+/// ⚠️ **没有代理 ⇒ 把这几把键全删掉**（不留「跟默认一样」的键）。
+fn write_proxy(
+    kf: &glib::KeyFile,
+    group: &str,
+    proxy: Option<&crate::backend::proxy::ProxySpec>,
+) {
+    let set_or_del = |key: &str, v: Option<String>| match v {
+        Some(v) => {
+            kf.set_string(group, key, &v);
+        }
+        None => {
+            let _ = kf.remove_key(group, key);
+        }
+    };
+    match proxy {
+        Some(p) if !p.is_none() => {
+            set_or_del("proxy_type", Some(p.kind.as_str().to_string()));
+            set_or_del("proxy_host", Some(p.host.trim().to_string()));
+            set_or_del("proxy_port", Some(p.port.to_string()));
+            set_or_del("proxy_user", Some(p.user.clone()));
+            set_or_del(
+                "proxy_pass",
+                p.password.as_ref().map(|s| s.as_str().to_string()),
+            );
+        }
+        _ => {
+            for k in [
+                "proxy_type",
+                "proxy_host",
+                "proxy_port",
+                "proxy_user",
+                "proxy_pass",
+            ] {
+                set_or_del(k, None);
+            }
+        }
     }
 }
 
@@ -328,6 +417,8 @@ fn save_session_opts_to(path: &std::path::Path, name: &str, opts: &SessionOpts) 
     );
     set_or_del("font", opts.font_size.map(|v| format!("{v:.1}")));
     set_or_del("bell", opts.bell.map(|b| if b { "1" } else { "0" }.to_string()));
+    // 代理设置（阶段 218）：与其它几把键一样"局部回写" ⇒ 不走整条覆盖
+    write_proxy(&kf, &target, opts.proxy.as_ref());
     ini_save_to(&kf, path)
 }
 
@@ -1673,6 +1764,81 @@ fn session_page(init: Option<&ConnEntry>) -> (gtk::Box, Rc<dyn Fn() -> SessionOp
     root.append(&crate::panel::dialogs::form_row(tr("终端字号"), &w_font));
     root.append(&crate::panel::dialogs::form_row(tr("响铃"), &w_bell));
 
+    /* ---- 代理设置（阶段 218）---- */
+    //
+    // ⚠️ **代理是「每条连接一份」**（不是全局设置）：不同服务器可能走
+    //    不同出口（有的走内网代理、有的直连）⇒ 放在连接里。
+    let w_proxy_kind = gtk::ComboBoxText::new();
+    for k in [
+        crate::backend::proxy::ProxyKind::None,
+        crate::backend::proxy::ProxyKind::Socks5,
+        crate::backend::proxy::ProxyKind::Socks4,
+        crate::backend::proxy::ProxyKind::Http,
+    ] {
+        w_proxy_kind.append(Some(k.as_str()), k.label());
+    }
+    let cur_kind = cur.proxy.as_ref().map(|p| p.kind).unwrap_or_default();
+    w_proxy_kind.set_active_id(Some(cur_kind.as_str()));
+    w_proxy_kind.set_tooltip_text(Some(
+        tr("代理类型。SOCKS5 支持域名目标；SOCKS4 只能 IPv4 目标；HTTP CONNECT 走 HTTP 代理的隧道模式。"),
+    ));
+
+    let w_proxy_host = gtk::Entry::new();
+    w_proxy_host.set_text(cur.proxy.as_ref().map(|p| p.host.as_str()).unwrap_or(""));
+    w_proxy_host.set_placeholder_text(Some(tr("代理主机，如 127.0.0.1")));
+    w_proxy_host.set_tooltip_text(Some(
+        tr("代理服务器的地址。填了就会让这条连接经过代理再连远程。"),
+    ));
+
+    let w_proxy_port = gtk::SpinButton::with_range(1.0, 65535.0, 1.0);
+    w_proxy_port.set_digits(0);
+    let cur_port = cur.proxy.as_ref().map(|p| p.port).unwrap_or(0);
+    w_proxy_port.set_value(if cur_port > 0 {
+        f64::from(cur_port)
+    } else {
+        f64::from(cur_kind.default_port())
+    });
+
+    let w_proxy_user = gtk::Entry::new();
+    w_proxy_user.set_text(cur.proxy.as_ref().map(|p| p.user.as_str()).unwrap_or(""));
+    w_proxy_user.set_placeholder_text(Some(tr("代理账号（没有就留空）")));
+
+    let w_proxy_pass = gtk::Entry::new();
+    w_proxy_pass.set_text(
+        cur.proxy
+            .as_ref()
+            .and_then(|p| p.password.as_ref())
+            .map(|p| p.as_str())
+            .unwrap_or(""),
+    );
+    w_proxy_pass.set_visibility(false);
+    w_proxy_pass.set_placeholder_text(Some(tr("代理密码（没有就留空）")));
+    w_proxy_pass.set_tooltip_text(Some(
+        tr("代理密码只保存在本机（connections.ini），不会发给远程服务器。"),
+    ));
+
+    root.append(&crate::panel::dialogs::form_section(tr("代理")));
+    root.append(&crate::panel::dialogs::form_row(
+        tr("代理类型"),
+        &w_proxy_kind,
+    ));
+    root.append(&crate::panel::dialogs::form_row(
+        tr("代理主机"),
+        &w_proxy_host,
+    ));
+    root.append(&crate::panel::dialogs::form_row(
+        tr("代理端口"),
+        &w_proxy_port,
+    ));
+    root.append(&crate::panel::dialogs::form_row(
+        tr("代理账号"),
+        &w_proxy_user,
+    ));
+    root.append(&crate::panel::dialogs::form_row(
+        tr("代理密码"),
+        &w_proxy_pass,
+    ));
+
     let tip = gtk::Label::new(Some(
         tr("这里是这条连接的默认值，新开的会话都按它来。\n\
          保活、终端类型、认证顺序只对 SSH 连接有意义。\n\
@@ -1718,12 +1884,42 @@ fn session_page(init: Option<&ConnEntry>) -> (gtk::Box, Rc<dyn Fn() -> SessionOp
         };
         // 响铃默认开 ⇒ 与默认一样就不落盘
         let bell = if w_bell.is_active() { None } else { Some(false) };
+        // 代理设置（阶段 218）：类型是「不使用」或主机为空 ⇒ 当没配代理
+        let proxy = (|| {
+            use crate::backend::proxy::{ProxyKind, ProxySpec};
+            let kind = w_proxy_kind
+                .active_id()
+                .as_deref()
+                .and_then(ProxyKind::parse)?;
+            if kind == ProxyKind::None {
+                return None;
+            }
+            let host = w_proxy_host.text().trim().to_string();
+            if host.is_empty() {
+                return None;
+            }
+            let port = w_proxy_port.value().round().clamp(1.0, 65535.0) as u16;
+            let user = w_proxy_user.text().trim().to_string();
+            let pass = w_proxy_pass.text().to_string();
+            Some(ProxySpec {
+                kind,
+                host,
+                port,
+                user,
+                password: if pass.is_empty() {
+                    None
+                } else {
+                    Some(Zeroizing::new(pass))
+                },
+            })
+        })();
         SessionOpts {
             keepalive_sec,
             term_type,
             auth_order,
             font_size,
             bell,
+            proxy,
         }
     });
 
@@ -2889,6 +3085,7 @@ mod tests {
             auth_order: Some(crate::args::AuthOrder::PublicKeyFirst),
             font_size: Some(12.0),
             bell: Some(false),
+            proxy: None,
         };
         assert!(save_session_opts_to(&path, "jump", &opts));
         let entries = load_custom_from(&path);
@@ -2922,6 +3119,7 @@ mod tests {
                 auth_order: Some(crate::args::AuthOrder::PublicKeyFirst),
                 font_size: Some(12.0),
                 bell: Some(false),
+                proxy: None,
             }
         ));
         let data = std::fs::read_to_string(&path).unwrap();
@@ -2934,6 +3132,73 @@ mod tests {
         }
         // 读回来是"没设"（= 内置默认）
         assert_eq!(load_custom_from(&path)[0].sess, SessionOpts::default());
+    }
+
+
+    /// 代理设置（阶段 218）：落盘、读回、并且带进会话参数。
+    #[test]
+    fn proxy_opts_persist_and_reload() {
+        let path = tmp_ini("proxy");
+        assert!(save_entry_to(
+            &path, "jump", "10.1.1.1", 2222, Some("ops"), None, None, None, None
+        ));
+        let opts = SessionOpts {
+            keepalive_sec: None,
+            term_type: None,
+            auth_order: None,
+            font_size: None,
+            bell: None,
+            proxy: Some(crate::backend::proxy::ProxySpec {
+                kind: crate::backend::proxy::ProxyKind::Socks5,
+                host: "127.0.0.1".into(),
+                port: 1080,
+                user: "u".into(),
+                password: Some(Zeroizing::new("s3cret".into())),
+            }),
+        };
+        assert!(save_session_opts_to(&path, "jump", &opts));
+        let e = &load_custom_from(&path)[0];
+        let p = e.sess.proxy.as_ref().expect("代理设置要读回来");
+        assert_eq!(p.kind, crate::backend::proxy::ProxyKind::Socks5);
+        assert_eq!(p.host, "127.0.0.1");
+        assert_eq!(p.port, 1080);
+        assert_eq!(p.user, "u");
+        assert_eq!(p.password.as_ref().unwrap().as_str(), "s3cret");
+        // 也要带进会话参数（连接级默认值真的生效）
+        assert_eq!(e.to_opts().proxy.as_ref().unwrap().host, "127.0.0.1");
+    }
+
+    /// 没有代理 ⇒ 那几把键不留（缺键 = 直连）；从"配过"改回"不配"要删干净。
+    #[test]
+    fn proxy_keys_not_written_when_none() {
+        let path = tmp_ini("proxy_none");
+        assert!(save_entry_to(
+            &path, "jump", "10.1.1.1", 2222, Some("ops"), None, None, None, None
+        ));
+        // 先写一组有代理的
+        assert!(save_session_opts_to(
+            &path,
+            "jump",
+            &SessionOpts {
+                proxy: Some(crate::backend::proxy::ProxySpec {
+                    kind: crate::backend::proxy::ProxyKind::Http,
+                    host: "proxy.corp".into(),
+                    port: 8080,
+                    user: String::new(),
+                    password: None,
+                }),
+                ..Default::default()
+            }
+        ));
+        let data = std::fs::read_to_string(&path).unwrap();
+        assert!(data.contains("proxy_type=http"), "{data}");
+        // 再写回"没有代理" ⇒ 键要删掉（别在 ini 里留一堆半截配置）
+        assert!(save_session_opts_to(&path, "jump", &SessionOpts::default()));
+        let data2 = std::fs::read_to_string(&path).unwrap();
+        for k in ["proxy_type", "proxy_host", "proxy_port", "proxy_user", "proxy_pass"] {
+            assert!(!data2.contains(k), "没配代理就不该留 {k}：{data2}");
+        }
+        assert_eq!(load_custom_from(&path)[0].sess.proxy, None);
     }
 
     /// 认证页的新键（阶段 70）：私钥与认证方式读回来要一样，
