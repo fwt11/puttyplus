@@ -49,8 +49,8 @@
 
 - 阶段 219 **已发版 v0.9.12**（补丁号）⇒ **GitHub Release 已产出**（run 48082662812
   四个作业全绿；6 个资产齐全：两个 deb / 两个 tar.gz / Windows 安装包 / SHA256SUMS）。
-  ⚠️ 为此**重打了两次 tag**：中间发现两个 UI bug（详见 TASKS.md）⇒ 修好后
-  删 tag 重推（旧的 run 会被自动 cancel）。
+  ⚠️ 为此**重打了三次 tag**：中间发现两个 UI bug ＋ 一次用户要求的调整
+  删 tag 重推（旧的 run 会被自动 cancel）⇒ 每次都是**覆盖**同一个 Release。
 - 阶段 218 **已发版 v0.9.11**（补丁号）⇒ GitHub Release 已产出（6 个资产齐全）。
 - 阶段 217 待办：**在真机 Windows 上复验**两件事（黑窗口真的没了？选
   FiraCode 时汉字还在？）。
