@@ -7,7 +7,7 @@
 
 - 项目：**PuTTYPlus**（Rust + GTK4 的 SSH 终端 / SFTP 客户端），
   crate 在仓库根，GitHub 上直接发布（`git push` 即发布）。
-- 版本：**v0.9.12 已发布**（阶段 219）⇒ 下一个补丁版是 **v0.9.13**。
+- 版本：**v0.9.13 已发布**（阶段 220）⇒ 下一个补丁版是 **v0.9.14**。
   ⚠️ deb 包名与版本来自 `debian/changelog`，**不是** `Cargo.toml`（v0.2.0 翻过车）。
 - 日常命令（AGENTS.md 第 25 行起）：`cargo test --lib` ＋ `cargo check --examples`
   ＋ `bash tools/disk_hygiene_check.sh`；⚠️ **不许写裸 `cargo test`**。
@@ -55,10 +55,7 @@
 
 ## 下一步
 
-- 阶段 220 **代码已改完 ＋ 验证过**（`cargo test --lib` 1127 条全过、
-  `cargo check --examples` 全过、`cli_contract_check.sh` PASS=73 FAIL=0、
-  新冒烟 9 条断言全过 ＋ **负面对照必红**）⇒ **待发版 v0.9.13**（用户还没明确说
-  ⇒ 按规矩**先不打 tag**；要发随时说）。
+- 阶段 220 **已发版 v0.9.13**（run 48185782457 四个作业全绿；6 个资产齐全：两个 deb / 两个 tar.gz / Windows 安装包 / SHA256SUMS）⇒ 修好的模态行为已经进到 GitHub Release。
 - 阶段 219 **已发版 v0.9.12**（补丁号）⇒ **GitHub Release 已产出**（run 48082662812
   四个作业全绿；6 个资产齐全：两个 deb / 两个 tar.gz / Windows 安装包 / SHA256SUMS）。
   ⚠️ 为此**重打了三次 tag**：中间发现两个 UI bug ＋ 一次用户要求的调整
