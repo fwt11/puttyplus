@@ -1672,7 +1672,10 @@ const DEFAULT_KEEPALIVE_SEC: u32 = 30;
 ///    顺序 / 字号 / 响铃）。
 ///
 /// 返回：① 控件块；② 读取当前选中的代理名（`None` = 不使用代理）。
-fn proxy_pick_block(init: Option<&ConnEntry>) -> (gtk::Box, Rc<dyn Fn() -> Option<String>>) {
+fn proxy_pick_block(
+    parent: Option<&gtk::Window>,
+    init: Option<&ConnEntry>,
+) -> (gtk::Box, Rc<dyn Fn() -> Option<String>>) {
     let cur_name = init
         .and_then(|e| e.sess.proxy_name.clone())
         .unwrap_or_default();
@@ -1713,10 +1716,20 @@ fn proxy_pick_block(init: Option<&ConnEntry>) -> (gtk::Box, Rc<dyn Fn() -> Optio
     fill_proxy_combo();
 
     // 「管理代理…」：开管理器窗口（工具窗，同类只开一个）
+    //
+    // ⚠️ **父窗口要给「编辑连接」这个对话框自己**（不能给 `None` ⇒ 兜底到
+    //    主窗口）：「编辑连接」是**模态**的，它抓着输入（grab）⇒ 代理管理器
+    //    要是「非模态 ＋ 挂主窗口」，就**显示得出来却收不到任何点击**
+    //    （用户 2026-12-09 报的就是这个：代理管理器上的按钮点不动，反倒
+    //    「编辑连接」上的按钮还能点）。
+    //    ⇒ `proxyui::open` 会因为父窗口是模态的，把管理器也变成**模态**的。
+    // ⚠️ 抓**弱引用**：抓强引用就是 对话框 → 按钮 → 闭包 → 对话框 的环。
     {
         let btn = w_proxy_mgr.clone();
+        let parent_weak = parent.map(|p| p.downgrade());
         btn.connect_clicked(move |_| {
-            crate::proxyui::open(None);
+            let p = parent_weak.as_ref().and_then(|w| w.upgrade());
+            crate::proxyui::open(p.as_ref());
         });
     }
     // 清单变了（有人在管理器里改了代理）⇒ 刷新下拉
@@ -1953,7 +1966,9 @@ fn entry_edit_dialog<F: FnOnce(Option<(EntryDraft, bool, bool)>) + 'static>(
 
     // **代理**（阶段 219）：从「会话」页挪过来的（用户 2026-12-08 要求）
     // ⇒ 代理是「怎么连到这台服务器」的一部分 ⇒ 跟主机 / 端口放一起。
-    let (proxy_block, read_proxy) = proxy_pick_block(init);
+    // ⚠️ 父窗口 = **「编辑连接」对话框自己**（模态）⇒ 代理管理器会跟着变模态
+    let (proxy_block, read_proxy) =
+        proxy_pick_block(Some(dlg.upcast_ref::<gtk::Window>()), init);
     root.append(&proxy_block);
 
     let sec_serial = crate::panel::dialogs::form_section(tr("串口参数"));

@@ -62,6 +62,9 @@ jobs:
           #    libgl1-mesa-dri —— GSK 的软件渲染后备，headless 下要它；
           #    xauth —— **Debian 的 xvfb 包不依赖它**，而 xvfb-run 找不到
           #      xauth 就直接 exit 3（"xauth command not found"）。
+          #    xdotool —— **真鼠标事件**（阶段 220 加）：模态 grab 的 bug 出在
+          #      **事件投递**那一层 ⇒ `emit_clicked()` 那种「程序内部
+          #      直接触发」**测不到** ⇒ 必须能发真 X 事件（`proxy_modal_smoke`）。
           apt-get install -y --no-install-recommends \
             git ca-certificates curl build-essential pkg-config \
             libgtk-4-dev libvte-2.91-gtk4-dev \
@@ -71,6 +74,7 @@ jobs:
             libgl1-mesa-dri \
             xvfb xauth debhelper dpkg-dev fakeroot \
             xz-utils \
+            xdotool \
             python3
 
       - uses: actions/checkout@v4
@@ -512,7 +516,7 @@ jobs:
                      welcome_semantics_smoke er_state_smoke db_workspace_empty_smoke \
                      queue_group_smoke perf_regress_smoke sidebar_tabs_smoke db_rowno_smoke \
                      db_sqlheight_smoke topbar_actions_smoke proxy_ui_smoke \
-                     sessproxy_smoke \
+                     sessproxy_smoke proxy_modal_smoke \
                      docker_nav_clip_smoke text_clip_smoke ghostty_cjk_font_smoke; do
             echo "::group::$ex"
             # ⚠️⚠️ **先编，再直接跑二进制**（别用 `cargo run`）：2026-11-26 实测

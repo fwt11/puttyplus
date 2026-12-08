@@ -23,17 +23,48 @@ use crate::i18n::tr;
 use crate::trf;
 use crate::proxies::{self, ProxyEntry};
 
-/// 打开代理管理器（**工具窗**：非模态 ＋ 同类只开一个 ＋ 记尺寸）。
+/// 打开代理管理器（**工具窗**：同类只开一个 ＋ 记尺寸；**模不模态看是谁开的**）。
+///
+/// ⚠️ **阶段 220（用户 2026-12-09 报的 bug）**：「编辑连接」里的「管理代理…」
+/// 弹出来的窗口**点不动**，反倒是「编辑连接」自己的按钮还能点。
+///
+/// **根因（GTK4 实测）**：模态对话框会**抓走输入**（grab）⇒ 模态框开着的时候，
+/// 后开的**非模态**窗口显示得出来，却**收不到任何点击**。
+/// 四种形态实测（探针：模态框 ＋ 子窗口，用 xdotool **真点**子窗口里的按钮）：
+///
+/// | 形态 | 收得到点击吗 |
+/// |---|---|
+/// | 非模态 ＋ 挂**主窗口** | ❌ **收不到**（= 之前代理管理器的做法） |
+/// | 非模态 ＋ 挂**模态父窗口** | ✅ |
+/// | **模态 ＋ 挂模态父窗口** | ✅ **（本函数采用这个）** |
+/// | 模态 ＋ 挂主窗口 | ✅ |
+///
+/// ⇒ 落地项目铁律「**最后打开的窗口必须是模态的**」：
+/// - 父窗口是**模态**的（= 从某个模态对话框里点进来的）⇒ 自己也 `modal(true)`
+///   ＋ 挂在那个模态父窗口下面 ⇒ **最后打开的那个才是能点的那个**
+///   （「编辑连接」上的按钮会暂时点不动——这才是模态该有的样子）；
+/// - 从顶栏「工具 → 代理…」打开 ⇒ 仍是**非模态**工具窗（单例 ＋ 记尺寸）。
 pub fn open(parent: Option<&gtk::Window>) {
     let parent = crate::windows::parent_of(parent);
-    crate::windows::open_or_focus(crate::windows::ToolKind::Proxy, move || {
+    // ⚠️ 父窗口是**模态**的 ⇒ 说明是从某个模态对话框里点进来的
+    let from_modal = parent.as_ref().map(|p| p.is_modal()).unwrap_or(false);
+    let build_parent = parent.clone();
+    let win = crate::windows::open_or_focus(crate::windows::ToolKind::Proxy, move || {
         let dlg = gtk::Window::new();
         dlg.set_title(Some(crate::windows::ToolKind::Proxy.title()));
-        if let Some(p) = parent.as_ref() {
+        if let Some(p) = build_parent.as_ref() {
             dlg.set_transient_for(Some(p));
         }
         let (w, h) = crate::settings::window_size("proxy").unwrap_or((560, 420));
         dlg.set_default_size(w, h);
+
+        // ⚠️ **子对话框的父窗口 = 管理器自己**（不是主窗口！）：
+        //    AGENTS.md 铁律「从窗口里再弹窗口 ⇒ 父窗口给那个窗口自己」。
+        //    这里更要紧：管理器从「编辑连接」里打开时是**模态**的 ⇒ 子框若
+        //    挂在主窗口下面 ⇒ 它不在管理器的 transient 链上 ⇒ 被管理器的
+        //    grab 挡住 ⇒ 又是「弹出来了却点不动」。
+        // ⚠️ 抓**弱引用**：抓强引用就是 窗口 → 按钮 → 闭包 → 窗口 的环。
+        let me_weak = dlg.downgrade();
 
         let vbox = gtk::Box::new(gtk::Orientation::Vertical, 8);
         vbox.set_margin_top(10);
@@ -127,21 +158,23 @@ pub fn open(parent: Option<&gtk::Window>) {
         // ---- 新建 ----
         {
             let btn = b_new.clone();
-            let parent = parent.clone();
+            let me = me_weak.clone();
             let refresh = refresh.clone();
             btn.connect_clicked(move |_| {
                 // ⚠️ 外层是 **Fn**（按钮可能被点多次）⇒ 内层闭包只能拿
                 //    **副本**，不能把外层捕获的值 move 走。
-                // ⚠️ `parent.as_ref()`（借）与内层闭包（move）得是**两份**：
-                //    同一份的话 borrow 和 move 打架，编译不过。
-                let parent_arg = parent.clone();
-                let parent = parent.clone();
+                // ⚠️ **子对话框的父窗口 = 管理器自己**（`me`）：不是主窗口！
+                //    （管理器模态时，挂主窗口的子框会被它的 grab 挡住 ⇒
+                //    「新建代理」弹出来却点不动。）
+                let parent_arg = me.upgrade();
+                let me = me.clone();
                 let refresh = refresh.clone();
                 edit_dialog(parent_arg.as_ref(), None, move |opt| {
                     if let Some(e) = opt {
                         // ⚠️ **重名要拒绝**：`proxies::save` 是「有就覆盖」的
                         //    upsert ⇒ 不挡一下就会**静默覆盖**别人那条代理
                         //    （用户以为新建了一条，其实把旧的改了）。
+                        let parent = me.upgrade();
                         if proxies::find(&e.name).is_some() {
                             crate::term::alert(
                                 parent.as_ref(),
@@ -164,22 +197,25 @@ pub fn open(parent: Option<&gtk::Window>) {
         // ---- 修改 ----
         {
             let btn = b_edit.clone();
-            let parent = parent.clone();
+            let me = me_weak.clone();
             let refresh = refresh.clone();
             let selected = selected.clone();
             btn.connect_clicked(move |_| {
                 let Some(cur) = selected() else {
+                    let parent = me.upgrade();
                     crate::term::alert(parent.as_ref(), &tr("先在列表里选一个代理。"));
                     return;
                 };
                 // ⚠️ `Some(&cur)` 借了 `cur`，而内层闭包又要把 `cur`
                 //    move 走 ⇒ 对话框拿一份**克隆**，闭包拿原件。
                 let cur_for_dlg = cur.clone();
-                let parent_arg = parent.clone();
-                let parent = parent.clone();
+                // ⚠️ 子对话框的父窗口 = **管理器自己**（不是主窗口）
+                let parent_arg = me.upgrade();
+                let me = me.clone();
                 let refresh = refresh.clone();
                 edit_dialog(parent_arg.as_ref(), Some(&cur_for_dlg), move |opt| {
                     if let Some(mut e) = opt {
+                        let parent = me.upgrade();
                         // ⚠️ **改名** ⇒ 旧名字的引用要跟着改（proxies::rename
                         //    干这件事）⇒ 这里只在名字没变时直接存。
                         if e.name != cur.name {
@@ -207,11 +243,12 @@ pub fn open(parent: Option<&gtk::Window>) {
         // ---- 删除 ----
         {
             let btn = b_del.clone();
-            let parent = parent.clone();
+            let me = me_weak.clone();
             let refresh = refresh.clone();
             let selected = selected.clone();
             btn.connect_clicked(move |_| {
                 let Some(cur) = selected() else {
+                    let parent = me.upgrade();
                     crate::term::alert(parent.as_ref(), &tr("先在列表里选一个代理。"));
                     return;
                 };
@@ -227,9 +264,11 @@ pub fn open(parent: Option<&gtk::Window>) {
                 } else {
                     trf!("删除代理「{name}」？", name = cur.name)
                 };
-                let parent2 = parent.clone();
+                let me2 = me.clone();
                 let refresh2 = refresh.clone();
                 let cur2 = cur.clone();
+                // ⚠️ 确认框的父窗口 = **管理器自己**（不是主窗口）
+                let parent = me.upgrade();
                 crate::panel::dialogs::confirm_title(
                     parent.as_ref(),
                     tr("删除代理"),
@@ -240,13 +279,44 @@ pub fn open(parent: Option<&gtk::Window>) {
                             let _ = proxies::delete(&cur2.name);
                             refresh2();
                         }
-                        let _ = &parent2;
+                        let _ = &me2;
                     },
                 );
             });
         }
 
         dlg
+    });
+    // ⚠️ **已经开着**（比如先前从顶栏「工具 → 代理…」开过）⇒ `open_or_focus`
+    //    只是**聚焦**它，压根没跑上面那段建窗口的代码 ⇒ 得在这里把它
+    //    **升级成模态**，否则它仍然被「编辑连接」的 grab 挡住。
+    if from_modal {
+        if let Some(p) = parent.as_ref() {
+            escalate_modal(&win, p);
+        }
+    }
+}
+
+/// 把代理管理器**升级成模态**（从模态对话框里打开时用）。
+///
+/// ⚠️ **为什么不能只「挂到模态父窗口下面」**：那样虽然也能收到点击，但
+///    「编辑连接」上的按钮**仍然能点** ⇒ 用户会觉得「两个窗口都在响应」，
+///    不知道该点哪个。规矩是「**最后打开的窗口是模态的**」⇒ 管理器自己
+///    抓输入，「编辑连接」自然就点不动了（这才是模态该有的样子）。
+///
+/// ⚠️ **父对话框被关掉 ⇒ 必须把模态摘掉**：模态窗口会一直抓着输入，用户
+///    就再也点不动主窗口了（整个程序像卡住）⇒ 父窗口一销毁就恢复成非模态，
+///    并把 transient 挂回主窗口（别留一个指向已销毁窗口的父）。
+fn escalate_modal(win: &gtk::Window, modal_parent: &gtk::Window) {
+    win.set_transient_for(Some(modal_parent));
+    win.set_modal(true);
+    let weak = win.downgrade();
+    modal_parent.connect_destroy(move |_| {
+        let Some(w) = weak.upgrade() else { return };
+        w.set_modal(false);
+        if let Some(main) = crate::windows::parent_of(None) {
+            w.set_transient_for(Some(&main));
+        }
     });
 }
 
