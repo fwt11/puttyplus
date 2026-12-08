@@ -62,13 +62,16 @@ fn main() {
                 //    （不是序号）⇒ 先 `nth_page(i)` 拿子控件，再问页签标题。
                 let Some(child) = nb.nth_page(Some(i)) else { continue };
                 let Some(title) = nb.tab_label_text(&child) else { continue };
-                if title.as_str() == "会话" {
+                // ⚠️ 想截哪一页就设 `PP_SHOT_PAGE`（例：PP_SHOT_PAGE=常规）
+                //    —— 阶段 219 把代理挪到「常规」页之后，两页都得能截。
+                let want = std::env::var("PP_SHOT_PAGE").unwrap_or_else(|_| "会话".into());
+                if title.as_str() == want {
                     hit = Some(i);
                     break;
                 }
             }
             let i = hit.unwrap_or_else(|| {
-                println!("没找到「会话」页签 ⇒ 退回最后一页");
+                println!("没找到目标页签 ⇒ 退回最后一页");
                 nb.n_pages() - 1
             });
             nb.set_current_page(Some(i));

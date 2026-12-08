@@ -1664,6 +1664,97 @@ const DEFAULT_KEEPALIVE_SEC: u32 = 30;
 ///
 /// 返回（页面容器, 读当前值的回调）。回调读**控件里的值**而不是控件本身：
 /// 保存发生在 response 回调里，那时控件已经填好了。
+/// **代理选择块**（阶段 219）：小节标题 ＋「代理服务器」行（下拉 ＋ 管理按钮）。
+///
+/// ⚠️ **2026-12-08 从「会话」页挪到「常规」页**（用户要求）：代理是
+///    「**怎么连到这台服务器**」的一部分 ⇒ 跟主机 / 端口 / 协议放一起更
+///    顺眼；「会话」页留给**会话本身**的默认值（保活 / 终端类型 / 认证
+///    顺序 / 字号 / 响铃）。
+///
+/// 返回：① 控件块；② 读取当前选中的代理名（`None` = 不使用代理）。
+fn proxy_pick_block(init: Option<&ConnEntry>) -> (gtk::Box, Rc<dyn Fn() -> Option<String>>) {
+    let cur_name = init
+        .and_then(|e| e.sess.proxy_name.clone())
+        .unwrap_or_default();
+
+    // ⚠️ **不再每条连接填一遍**：代理是**可复用**的（公司代理、机房代理…）
+    //    ⇒ 这里只选一个名字；代理本身在「管理代理…」里配一次。
+    let w_proxy_sel = gtk::ComboBoxText::new();
+    let w_proxy_mgr = gtk::Button::with_label(tr("管理代理…"));
+    w_proxy_mgr.set_tooltip_text(Some(
+        tr("添加、修改、删除代理服务器。\n\
+         同一条代理可以给很多条连接用；代理改一次，所有引用它的连接一起变。"),
+    ));
+
+    // 下拉里的选项 = 清单里的全部代理 ＋「不使用代理」
+    //
+    // ⚠️ **刷新时要保住当前选中项**：用户在管理器里改完代理回来，正在
+    //    编辑的那条连接不能被重置回「不使用」。
+    let proxy_keep: Rc<std::cell::RefCell<String>> =
+        Rc::new(std::cell::RefCell::new(cur_name));
+    // ⚠️ **弱引用**：填充函数别**强引用**下拉框 ⇒ 否则下拉框永远不析构 ⇒
+    //    下面那个变更钩子永远检测不到「页面没了」⇒ 钩子越挂越多。
+    let sel_weak = w_proxy_sel.downgrade();
+    let fill_proxy_combo = {
+        let keep = proxy_keep.clone();
+        move || {
+            let Some(sel) = sel_weak.upgrade() else { return };
+            let want = keep.borrow().clone();
+            sel.remove_all();
+            sel.append(Some(""), tr("不使用代理"));
+            for e in crate::proxies::load() {
+                sel.append(Some(&e.name), &e.name);
+            }
+            if want.is_empty() || !sel.set_active_id(Some(&want)) {
+                sel.set_active_id(Some(""));
+            }
+        }
+    };
+    fill_proxy_combo();
+
+    // 「管理代理…」：开管理器窗口（工具窗，同类只开一个）
+    {
+        let btn = w_proxy_mgr.clone();
+        btn.connect_clicked(move |_| {
+            crate::proxyui::open(None);
+        });
+    }
+    // 清单变了（有人在管理器里改了代理）⇒ 刷新下拉
+    {
+        let fill = fill_proxy_combo.clone();
+        let keep = proxy_keep.clone();
+        // ⚠️ **弱引用**：连接编辑器关掉后，那个下拉框就不存在了 ⇒ 回调
+        //    自己注销（不然每次开编辑器都多挂一个回调，越积越多）。
+        let weak = w_proxy_sel.downgrade();
+        crate::proxies::add_change_hook(move |alive| {
+            let Some(sel) = weak.upgrade() else {
+                alive.set(false);
+                return;
+            };
+            if let Some(id) = sel.active_id() {
+                *keep.borrow_mut() = id.to_string();
+            }
+            fill();
+        });
+    }
+
+    let box_ = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    box_.append(&crate::panel::dialogs::form_section(tr("代理")));
+    let proxy_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    proxy_row.append(&w_proxy_sel);
+    proxy_row.append(&w_proxy_mgr);
+    // ⚠️ 行标题用「代理服务器」，**别跟小节标题「代理」重样**
+    //    （两行一样的字看着像重复项）。
+    box_.append(&crate::panel::dialogs::form_row(tr("代理服务器"), &proxy_row));
+
+    let read: Rc<dyn Fn() -> Option<String>> = Rc::new(move || {
+        w_proxy_sel
+            .active_id()
+            .map(|s| s.to_string())
+            .filter(|s| !s.is_empty())
+    });
+    (box_, read)
+}
 fn session_page(init: Option<&ConnEntry>) -> (gtk::Box, Rc<dyn Fn() -> SessionOpts>) {
     let cur = init.map(|e| e.sess.clone()).unwrap_or_default();
     let root = crate::panel::dialogs::form_box();
@@ -1720,75 +1811,6 @@ fn session_page(init: Option<&ConnEntry>) -> (gtk::Box, Rc<dyn Fn() -> SessionOp
     root.append(&crate::panel::dialogs::form_row(tr("终端字号"), &w_font));
     root.append(&crate::panel::dialogs::form_row(tr("响铃"), &w_bell));
 
-    /* ---- 代理（阶段 219）：**引用**代理清单里的一条 ---- */
-    //
-    // ⚠️ **不再每条连接填一遍**：代理是**可复用**的（公司代理、机房代理…）
-    //    ⇒ 这里只选一个名字；代理本身在「管理代理…」里配一次。
-    let w_proxy_sel = gtk::ComboBoxText::new();
-    let w_proxy_mgr = gtk::Button::with_label(tr("管理代理…"));
-    w_proxy_mgr.set_tooltip_text(Some(
-        tr("添加、修改、删除代理服务器。\n\
-         同一条代理可以给很多条连接用；代理改一次，所有引用它的连接一起变。"),
-    ));
-
-    // 下拉里的选项 = 清单里的全部代理 ＋「不使用代理」
-    //
-    // ⚠️ **刷新时要保住当前选中项**：用户在管理器里改完代理回来，
-    //    正在编辑的那条连接不能被重置回「不使用」。
-    let proxy_keep: Rc<std::cell::RefCell<String>> =
-        Rc::new(std::cell::RefCell::new(cur.proxy_name.clone().unwrap_or_default()));
-    let fill_proxy_combo = {
-        let sel = w_proxy_sel.clone();
-        let keep = proxy_keep.clone();
-        move || {
-            let want = keep.borrow().clone();
-            sel.remove_all();
-            sel.append(Some(""), tr("不使用代理"));
-            for e in crate::proxies::load() {
-                sel.append(Some(&e.name), &e.name);
-            }
-            if want.is_empty() || !sel.set_active_id(Some(&want)) {
-                sel.set_active_id(Some(""));
-            }
-        }
-    };
-    fill_proxy_combo();
-
-    // 「管理代理…」：开管理器窗口（工具窗，同类只开一个）
-    {
-        let btn = w_proxy_mgr.clone();
-        btn.connect_clicked(move |_| {
-            crate::proxyui::open(None);
-        });
-    }
-    // 清单变了（有人在管理器里改了代理）⇒ 刷新下拉
-    {
-        let fill = fill_proxy_combo.clone();
-        let sel = w_proxy_sel.clone();
-        let keep = proxy_keep.clone();
-        // ⚠️ **弱引用**：连接编辑器关掉后，那个下拉框就不存在了 ⇒ 回调
-        //    自己注销（不然每次开编辑器都多挂一个回调，越积越多）。
-        let weak = sel.downgrade();
-        crate::proxies::add_change_hook(move |alive| {
-            let Some(sel) = weak.upgrade() else {
-                alive.set(false);
-                return;
-            };
-            if let Some(id) = sel.active_id() {
-                *keep.borrow_mut() = id.to_string();
-            }
-            fill();
-        });
-    }
-
-    root.append(&crate::panel::dialogs::form_section(tr("代理")));
-    let proxy_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    proxy_row.append(&w_proxy_sel);
-    proxy_row.append(&w_proxy_mgr);
-    // ⚠️ 行标题用「代理服务器」，**别跟上面的小节标题「代理」重样**
-    //    （两行一样的字看着像重复项）。
-    root.append(&crate::panel::dialogs::form_row(tr("代理服务器"), &proxy_row));
-
     let tip = gtk::Label::new(Some(
         tr("这里是这条连接的默认值，新开的会话都按它来。\n\
          保活、终端类型、认证顺序只对 SSH 连接有意义。\n\
@@ -1834,18 +1856,15 @@ fn session_page(init: Option<&ConnEntry>) -> (gtk::Box, Rc<dyn Fn() -> SessionOp
         };
         // 响铃默认开 ⇒ 与默认一样就不落盘
         let bell = if w_bell.is_active() { None } else { Some(false) };
-        // 代理（阶段 219）：只取**名字**（内容在代理清单里）。
-        let proxy_name = w_proxy_sel
-            .active_id()
-            .map(|s| s.to_string())
-            .filter(|s| !s.is_empty());
         SessionOpts {
             keepalive_sec,
             term_type,
             auth_order,
             font_size,
             bell,
-            proxy_name,
+            // ⚠️ 代理**不在这一页了**（阶段 219 调整：从「会话」挪到「常规」）
+            //    ⇒ 这里不读；由「常规」页那部分读出来，在保存时填进去。
+            proxy_name: None,
         }
     });
 
@@ -1931,6 +1950,11 @@ fn entry_edit_dialog<F: FnOnce(Option<(EntryDraft, bool, bool)>) + 'static>(
 
     // ⚠️ 用户名/密码**不在这一页**了（阶段 70）：它们跟认证方式、私钥、
     // 「记住密码」是一组，搬进「认证」页（那一页整体按协议显隐）。
+
+    // **代理**（阶段 219）：从「会话」页挪过来的（用户 2026-12-08 要求）
+    // ⇒ 代理是「怎么连到这台服务器」的一部分 ⇒ 跟主机 / 端口放一起。
+    let (proxy_block, read_proxy) = proxy_pick_block(init);
+    root.append(&proxy_block);
 
     let sec_serial = crate::panel::dialogs::form_section(tr("串口参数"));
     let serial_box = serial.box_.clone();
@@ -2179,7 +2203,12 @@ fn entry_edit_dialog<F: FnOnce(Option<(EntryDraft, bool, bool)>) + 'static>(
                     forwards,
                     inproc_forwards,
                     // 会话页的值（阶段 69 之二）
-                    sess: read_sess(),
+                    sess: {
+                        let mut sess = read_sess();
+                        // ⚠️ 代理在「常规」页（阶段 219 调整）⇒ 在这里填
+                        sess.proxy_name = read_proxy();
+                        sess
+                    },
                     // 认证页的值（阶段 70）
                     auth_method: ad.auth_method,
                     keyfile: ad.keyfile,

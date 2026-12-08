@@ -1,10 +1,11 @@
-//! 连接编辑器「会话」页的**代理栏**冒烟（阶段 219）。
+//! 连接编辑器里**代理栏的位置**冒烟（阶段 219 调整后）。
 //!
-//! 验三件事：
-//! ① 下拉里**有**「不使用代理」＋清单里的每一条代理；
-//! ② 「管理代理…」按钮能打开代理管理器（**单例**：再点一次是聚焦，不是开第二个）；
-//! ③ 在管理器里**加一条代理** ⇒ 回到会话页，下拉**自动多出新代理**，
-//!    **而且当前选中项没被重置**（用户正在编辑的连接不能被悄悄改掉）。
+//! 用户 2026-12-08：「连接中的代理设置从「会话」中挪到「常规」中吧」
+//! ⇒ 这一条把**位置**钉死：
+//! ① 代理下拉在**「常规」页**（默认页）⇒ 内容对（有「不使用代理」＋清单里的）；
+//! ② 「会话」页**没有**代理下拉（挪走了）；
+//! ③ 「管理代理…」按钮在**「常规」页**，点开是**单例**；
+//! ④ 在管理器里加一条代理 ⇒ 「常规」页的下拉**自动刷新** ＋ **选中项没被重置**。
 //!
 //! ⚠️ gtk4-rs 0.11 的 `ComboBoxText` **没有** `n_items()` / `item_id()` ⇒
 //!    只能用 `set_active_id()` + `active_id()` 判断「某一项在不在」
@@ -43,7 +44,7 @@ fn win(title: &str) -> Option<gtk::Window> {
 }
 
 fn fail(msg: &str) -> ! {
-    eprintln!("[会话页代理冒烟] 失败：{msg}");
+    eprintln!("[代理栏位置冒烟] 失败：{msg}");
     std::process::exit(1);
 }
 
@@ -61,13 +62,12 @@ fn click_button(root: &gtk::Widget, label: &str) -> bool {
     false
 }
 
-/// 下拉里**有**这一项吗（设进去看选中项有没有跟上）。
 fn combo_has(c: &gtk::ComboBoxText, id: &str) -> bool {
     c.set_active_id(Some(id));
     c.active_id().as_deref() == Some(id)
 }
 
-/// 会话页里的代理下拉（认「空 id 那一项」＝「不使用代理」）。
+/// 代理下拉（认「空 id 那一项」＝「不使用代理」）。
 fn proxy_combo(root: &gtk::Widget) -> Option<gtk::ComboBoxText> {
     let mut ws = Vec::new();
     widgets(root, &mut ws);
@@ -79,6 +79,30 @@ fn proxy_combo(root: &gtk::Widget) -> Option<gtk::ComboBoxText> {
         }
     }
     None
+}
+
+/// 页签容器 ＋ 切页。
+fn notebook(conn: &gtk::Window) -> gtk::Notebook {
+    let mut ws = Vec::new();
+    widgets(conn.upcast_ref::<gtk::Widget>(), &mut ws);
+    for w in &ws {
+        if let Some(n) = w.downcast_ref::<gtk::Notebook>() {
+            return n.clone();
+        }
+    }
+    fail("连接编辑器里找不到页签");
+}
+
+fn switch_to(nb: &gtk::Notebook, title: &str) {
+    for i in 0..nb.n_pages() {
+        let Some(child) = nb.nth_page(Some(i)) else { continue };
+        let Some(t) = nb.tab_label_text(&child) else { continue };
+        if t.as_str() == title {
+            nb.set_current_page(Some(i));
+            return;
+        }
+    }
+    fail(&format!("连接编辑器里找不到「{title}」页签"));
 }
 
 fn main() {
@@ -102,53 +126,49 @@ fn main() {
     puttyplus::connmgr::ui_new_connection(None, |_| {});
     pump(700);
     let conn = win("新建连接").unwrap_or_else(|| fail("「新建连接」窗口没出现"));
-    {
-        let mut ws = Vec::new();
-        widgets(conn.upcast_ref::<gtk::Widget>(), &mut ws);
-        let mut nb = None;
-        for w in &ws {
-            if let Some(n) = w.downcast_ref::<gtk::Notebook>() {
-                nb = Some(n.clone());
-                break;
-            }
-        }
-        let nb = nb.unwrap_or_else(|| fail("连接编辑器里找不到页签"));
-        let mut hit = None;
-        for i in 0..nb.n_pages() {
-            let Some(child) = nb.nth_page(Some(i)) else { continue };
-            let Some(t) = nb.tab_label_text(&child) else { continue };
-            if t.as_str() == "会话" {
-                hit = Some(i);
-                break;
-            }
-        }
-        nb.set_current_page(hit);
-    }
-    pump(500);
+    let nb = notebook(&conn);
 
+    /* ---- ① 代理下拉在「常规」页（默认页） ---- */
     let combo = proxy_combo(conn.upcast_ref::<gtk::Widget>())
-        .unwrap_or_else(|| fail("会话页里找不到代理下拉"));
+        .unwrap_or_else(|| fail("「常规」页里找不到代理下拉（挪过来了吗？）"));
     if !combo_has(&combo, "") {
         fail("下拉里应当有「不使用代理」（空 id）");
     }
     if !combo_has(&combo, "公司代理") {
         fail("下拉里应当有清单里的「公司代理」");
     }
-    println!("[1/3] 下拉内容正确（有「不使用代理」＋「公司代理」）✔");
+    println!("[1/4] 代理下拉在「常规」页 ＋ 内容正确 ✔");
 
-    combo.set_active_id(Some("公司代理"));
-    pump(200);
-    if combo.active_id().as_deref() != Some("公司代理") {
-        fail("下拉选中「公司代理」没成功");
+    /* ---- ② 「会话」页里没有代理下拉了 ---- */
+    switch_to(&nb, "会话");
+    pump(400);
+    {
+        // 只看**当前页**的控件：GTK4 的 Notebook 把所有页都放进一个盒子 ⇒
+        // 不按「当前页」过滤的话，会把「常规」页的下拉也找出来。
+        let mut cur = nb.current_page();
+        let Some(child) = nb.nth_page(cur) else { fail("拿不到当前页") };
+        let mut ws = Vec::new();
+        widgets(&child, &mut ws);
+        for w in &ws {
+            if let Some(c) = w.downcast_ref::<gtk::ComboBoxText>() {
+                if combo_has(c, "") {
+                    fail("「会话」页里不该再有代理下拉（应挪到「常规」页）");
+                }
+            }
+        }
     }
+    println!("[2/4] 「会话」页里没有代理下拉 ✔");
 
+    /* ---- ③ 切回「常规」：「管理代理…」能开管理器（单例） ---- */
+    switch_to(&nb, "常规");
+    pump(400);
     if !click_button(conn.upcast_ref::<gtk::Widget>(), "管理代理…") {
-        fail("会话页里找不到「管理代理…」按钮");
+        fail("「常规」页里找不到「管理代理…」按钮");
     }
     pump(700);
     let mgr = win("代理 — PuTTYPlus").unwrap_or_else(|| fail("「管理代理…」没打开代理管理器"));
     if !click_button(conn.upcast_ref::<gtk::Widget>(), "管理代理…") {
-        fail("会话页里找不到「管理代理…」按钮");
+        fail("「常规」页里找不到「管理代理…」按钮");
     }
     pump(500);
     let mut n_mgr = 0;
@@ -161,8 +181,9 @@ fn main() {
     if n_mgr != 1 {
         fail(&format!("代理管理器应当只开一个，实际开了 {n_mgr} 个"));
     }
-    println!("[2/3] 「管理代理…」⇒ 打开管理器，且是单例 ✔");
+    println!("[3/4] 「管理代理…」⇒ 打开管理器，且是单例 ✔");
 
+    /* ---- ④ 加代理 ⇒ 下拉自动刷新 ＋ 选中项没被重置 ---- */
     if !click_button(mgr.upcast_ref::<gtk::Widget>(), "新建…") {
         fail("管理器里找不到「新建…」按钮");
     }
@@ -198,8 +219,8 @@ fn main() {
     if combo.active_id().as_deref() != Some("公司代理") {
         fail("刷新下拉时**当前选中项被重置**了（应当保住「公司代理」）");
     }
-    println!("[3/3] 加代理后下拉自动刷新 ＋ 选中项保住了 ✔");
+    println!("[4/4] 加代理后下拉自动刷新 ＋ 选中项保住了 ✔");
 
-    println!("[会话页代理冒烟] 全部通过");
+    println!("[代理栏位置冒烟] 全部通过");
     std::process::exit(0);
 }
