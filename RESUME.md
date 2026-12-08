@@ -6095,3 +6095,22 @@ cargo build --release
 | Windows 控制台模块（`cargo check --target x86_64-pc-windows-msvc`） | 通过 ✅ |
 | 渲染目视 | 「A中文」⇒ 西文用等宽字体、汉字用中文字体，各占整数格 ✅ |
 
+### 〇之二之一百七十八、发版 v0.9.10 踩坑：**矩阵里 arm64 一条腿挂了 ⇒ Release 没发出来**（2026-12-08）
+
+**现象**：tag 推上去后 Release 工作流里 **amd64 ✓ / Windows ✓ / arm64 ✗**
+（挂在「打包 deb」，dpkg-buildpackage 退出码 2）⇒ 「建 Release 并上传资产」
+被跳过 ⇒ **GitHub 上没有 v0.9.10 的 Release**（用户 2026-12-08 发现）。
+
+**为什么难查**：run 级日志**只有 admin 能下载** ⇒ 公开接口只给一句
+「Process completed with exit code 2」⇒ 看不到原因。
+
+**同类事故已有先例**：v0.9.9 的**第一次**发布也是矩阵一条腿挂了
+（那次是 Windows 单元测试）⇒ 当时就是**删远程 tag 重推**修好的。
+
+**处理**（按老办法）：
+1. 先确认 GitHub 上**确实没有** v0.9.10 的 Release（没有才动 tag）；
+2. 给 release.yml 的「打包 deb」**加了失败重试 2 次**＋失败日志传
+   artifact（build-deb-fail-<arch>.log）⇒ 下次不用 admin 也能查；
+3. 提交后**删远程 tag 再重推**（tag 指向带 workflow 加固的新提交）
+   ⇒ Release 工作流重跑。
+

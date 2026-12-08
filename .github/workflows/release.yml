@@ -228,12 +228,43 @@ jobs:
           export HOME="/home/$me"
           bash tools/cli_contract_check.sh
 
-      - name: 打包 deb
+      - name: 打包 deb（失败重试 2 次）
         run: |
-          set -eux
-          bash tools/build_deb.sh
+          set -uo pipefail
+          # ⚠️ **失败重试 2 次**（2026-12-08 加）：v0.9.10 那次 **arm64 这一腿**
+          #    挂在「打包 deb」（dpkg-buildpackage 退出码 2），而 **run 级日志
+          #    只有 admin 能下载** ⇒ 当时只能看到一句
+          #    「Process completed with exit code 2」，**看不出原因**。
+          #    ⇒ 先重试一次再判失败；失败则把日志尾巴留成 artifact。
+          ok=0
+          for i in 1 2; do
+            echo "=== 打包 deb（第 $i/2 次）==="
+            df -h / | tail -1
+            if bash tools/build_deb.sh > /tmp/build_deb.log 2>&1; then
+              ok=1
+              break
+            fi
+            echo "第 $i 次失败 ⇒ 日志尾部："
+            tail -40 /tmp/build_deb.log
+            # ⚠️ **留一份 artifact**：run 级日志要 admin 才能下 ⇒ 把失败日志
+            #   传上去 ⇒ 下次排查不用求人。
+            cp /tmp/build_deb.log "build-deb-fail-${{ matrix.arch }}.log" || true
+            [ "$i" = 2 ] || sleep 10
+          done
+          if [ "$ok" != 1 ]; then
+            echo "::error::打包 deb 失败（重试 2 次仍不成功）"
+            exit 1
+          fi
           # dpkg-buildpackage 把产物写在仓库目录的上一级
           cp ../puttyplus_*.deb "$GITHUB_WORKSPACE/"
+
+      - name: 上传打包失败日志（只在失败时有）
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-deb-fail-${{ matrix.arch }}
+          path: build-deb-fail-*.log
+          if-no-files-found: ignore
+        if: always()
 
       - name: 收集诊断（glibc 版本要求）
         # ⚠ 这个步骤**永远成功**：诊断不该把 CI 拖红。产物上传上去，
