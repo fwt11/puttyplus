@@ -381,6 +381,16 @@ pub const TOP_MENUS: &[(&str, &[MenuEntry])] = &[
             },
             MenuEntry::Vault,
             MenuEntry::Sep,
+            // ⚠️ 阶段 219：代理清单（名字 + 类型/主机/端口/账号/密码）独立在
+            // 连接之外，连接条目只**选**一个代理 ⇒ 入口放在「工具」里。
+            MenuEntry::Item {
+                icon: "network-transmit-receive-symbolic",
+                label: "代理…",
+                action: "proxies",
+                danger: false,
+                shortcut: None,
+                enabled: None,
+            },
             // 「快捷键一览」「关于」原属独立的「帮助」顶级菜单（阶段 41 并入这里）。
             // ⚠️ 阶段 69：首选项中心（六页）——「外观…」那个入口只是它的
             // 外观页，所以另给一个总入口，用户找得到"设置"在哪儿。

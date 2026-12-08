@@ -60,6 +60,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     cmd_tx.send(WorkerCmd::Connect {
         password: None,
         keyfile: Some(key),
+        // 阶段 218 加的代理（冒烟脚本直连 ⇒ None）
+        proxy: None,
         keepalive_sec: 0,
         auth_method: AuthMethod::default(),
         auth_order: AuthOrder::PasswordFirst,

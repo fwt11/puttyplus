@@ -43,6 +43,8 @@ pub enum ToolKind {
     Settings,
     /// 通知中心（阶段 77c-3）
     Notify,
+    /// 代理清单管理器（阶段 219）
+    Proxy,
 }
 
 impl ToolKind {
@@ -55,6 +57,7 @@ impl ToolKind {
             ToolKind::Key => "key",
             ToolKind::Settings => "settings",
             ToolKind::Notify => "notify",
+            ToolKind::Proxy => "proxy",
         }
     }
 
@@ -67,6 +70,7 @@ impl ToolKind {
             ToolKind::Key => tr("私钥 — PuTTYPlus"),
             ToolKind::Settings => tr("首选项 — PuTTYPlus"),
             ToolKind::Notify => tr("通知中心 — PuTTYPlus"),
+            ToolKind::Proxy => tr("代理 — PuTTYPlus"),
         }
     }
 }

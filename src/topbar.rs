@@ -439,6 +439,14 @@ pub fn app_menubar(
             );
         });
     }
+    {
+        let w = win.clone();
+        // ⚠️ 阶段 219：代理清单是**全局一份**的（服务器之外的基础设施），
+        // 所以入口放在「工具」里，而不是某条连接的编辑器里。
+        act!("proxies", move || {
+            crate::proxyui::open(Some(w.upcast_ref::<gtk::Window>()));
+        });
+    }
 
     // ---- 视图 / 帮助 ----
     {

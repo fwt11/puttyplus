@@ -53,8 +53,26 @@ fn main() {
             }
         }
         if let Some(nb) = nb {
-            nb.set_current_page(Some(1));
-            println!("已切到「会话」页");
+            // ⚠️ **按标题找页签**，别按序号（阶段 219 修）：页签顺序变过
+            //    （「常规 / 认证 / 转发 / 会话」），写死序号 1 会切到「认证」
+            //    ⇒ 截出来的图根本不是要看的那一页。
+            let mut hit = None;
+            for i in 0..nb.n_pages() {
+                // ⚠️ GTK4 的 `tab_label` 收的是**页签里的那个子控件**
+                //    （不是序号）⇒ 先 `nth_page(i)` 拿子控件，再问页签标题。
+                let Some(child) = nb.nth_page(Some(i)) else { continue };
+                let Some(title) = nb.tab_label_text(&child) else { continue };
+                if title.as_str() == "会话" {
+                    hit = Some(i);
+                    break;
+                }
+            }
+            let i = hit.unwrap_or_else(|| {
+                println!("没找到「会话」页签 ⇒ 退回最后一页");
+                nb.n_pages() - 1
+            });
+            nb.set_current_page(Some(i));
+            println!("已切到「会话」页（第 {i} 页）");
         }
     }
     pump(300);

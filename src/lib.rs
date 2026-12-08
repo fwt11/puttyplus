@@ -24,6 +24,8 @@ pub mod newmenu;
 pub mod notify;
 pub mod panel;
 pub mod platform;
+pub mod proxies;
+pub mod proxyui;
 pub mod pwcache;
 pub mod recent;
 pub mod replay;

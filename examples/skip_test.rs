@@ -26,6 +26,8 @@ fn main() {
             None,
             Some(&key),
             None,
+            // 阶段 218 加的代理参数（冒烟脚本直连 ⇒ None）
+            None,
             30,
             AuthMethod::default(),
             AuthOrder::default(),
