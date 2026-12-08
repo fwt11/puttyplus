@@ -7,7 +7,7 @@
 
 - 项目：**PuTTYPlus**（Rust + GTK4 的 SSH 终端 / SFTP 客户端），
   crate 在仓库根，GitHub 上直接发布（`git push` 即发布）。
-- 版本：**v0.9.12 开发中**（阶段 219）⇒ 阶段 218 发的是 **v0.9.11**。
+- 版本：**v0.9.12 已发布**（阶段 219）⇒ 下一个补丁版是 **v0.9.13**。
   ⚠️ deb 包名与版本来自 `debian/changelog`，**不是** `Cargo.toml`（v0.2.0 翻过车）。
 - 日常命令（AGENTS.md 第 25 行起）：`cargo test --lib` ＋ `cargo check --examples`
   ＋ `bash tools/disk_hygiene_check.sh`；⚠️ **不许写裸 `cargo test`**。
@@ -47,8 +47,10 @@
 
 ## 下一步
 
-- 阶段 219：**发版 v0.9.12**（补丁号）⇒ 打完 tag 后 GitHub Actions 会出
-  6 个资产（两个 deb / 两个 tar.gz / Windows 安装包 / SHA256SUMS）。
+- 阶段 219 **已发版 v0.9.12**（补丁号）⇒ **GitHub Release 已产出**（run 48082662812
+  四个作业全绿；6 个资产齐全：两个 deb / 两个 tar.gz / Windows 安装包 / SHA256SUMS）。
+  ⚠️ 为此**重打了两次 tag**：中间发现两个 UI bug（详见 TASKS.md）⇒ 修好后
+  删 tag 重推（旧的 run 会被自动 cancel）。
 - 阶段 218 **已发版 v0.9.11**（补丁号）⇒ GitHub Release 已产出（6 个资产齐全）。
 - 阶段 217 待办：**在真机 Windows 上复验**两件事（黑窗口真的没了？选
   FiraCode 时汉字还在？）。
