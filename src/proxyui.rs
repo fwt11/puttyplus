@@ -339,11 +339,19 @@ fn edit_dialog<F: FnOnce(Option<ProxyEntry>) + 'static>(
     // 走，后面再触发就是 None（不会重复回调）。
     let done = RefCell::new(Some(done));
     dlg.connect_response(move |dlg, resp| {
+        // ⚠️⚠️ **先调 done，再 close()**（顺序反了 ⇒ 回调根本不会执行）
+        //
+        // GTK4 的 `gtk_window_close()` 是**销毁**窗口（不是 GTK3 的 hide）⇒
+        // 对话框一销毁，**连着信号闭包一起没了** ⇒ 闭包持有的 `done`
+        // （RefCell<Option<F>>）当场被丢弃 ⇒ 后面再调 `done(...)` 已经没
+        // 东西可调了 ⇒ **用户点「保存」什么也不会发生**。
+        //
+        // ⇒ 所以：**把回调先跑掉，再关窗口**。
         if resp != gtk::ResponseType::Ok {
-            dlg.close();
             if let Some(done) = done.borrow_mut().take() {
                 done(None);
             }
+            dlg.close();
             return;
         }
         let kind = w_kind
@@ -376,9 +384,10 @@ fn edit_dialog<F: FnOnce(Option<ProxyEntry>) + 'static>(
         if name.is_empty() {
             name = proxies::suggest_name(&spec);
         }
-        dlg.close();
+        // ⚠️ 同上：**先跑回调，再关窗口**（关早了回调就被丢了）。
         if let Some(done) = done.borrow_mut().take() {
             done(Some(ProxyEntry { name, spec }));
         }
+        dlg.close();
     });
 }
