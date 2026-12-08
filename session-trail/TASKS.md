@@ -20,7 +20,7 @@
       （新增设置项 ui/term_font_cjk ＋ 首选项「汉字字体」下拉）
 - [x] 阶段 217：护栏 = examples/ghostty_cjk_font_smoke.rs（像素级，已进 CI）
       ＋ 单测（termview 字体规则 / ghostty_view 分段）
-- [ ] 阶段 217：**发版 v0.10.0**（功能版）⇒ 用户才能拿到
+- [x] 阶段 217：**发版 v0.9.10**（用户拍板用补丁号；tag 已推 ⇒ Actions 出 Release）
 - [!] 阶段 217：**真机 Windows 复验**（黑窗口真的没了？换字体后汉字还在？）
 - [ ] 阶段 218（候选）：把「真实环境看像素」推广到基线/行距等其它维度；
       并考虑在 CI 的「真实字体」那条腿上跑一遍 cjk_stroke_check.sh
