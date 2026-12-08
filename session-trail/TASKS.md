@@ -54,6 +54,8 @@
 - [x] 阶段 219：**补上阶段 218 漏的坑** —— 11 个 example 冒烟脚本没跟上
       `conn::connect` 的 proxy 参数 / `WorkerCmd::Connect` 的 proxy 字段
       ⇒ `cargo check --examples` 是红的 ⇒ 全部补齐（`proxy: None`）
+- [x] 阶段 219：自审抓到并修掉代理管理器「改名」的两个真 bug
+      （改的内容没生效 ＋ 多出重复代理；新建时重名静默覆盖）⇒ 补回归测试
 - [ ] 阶段 219：**发版 v0.9.12** ⇒ GitHub Release 应产出 6 个资产
       （两个 deb / 两个 tar.gz / Windows 安装包 / SHA256SUMS）
 
