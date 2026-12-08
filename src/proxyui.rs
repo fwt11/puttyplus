@@ -139,6 +139,16 @@ pub fn open(parent: Option<&gtk::Window>) {
                 let refresh = refresh.clone();
                 edit_dialog(parent_arg.as_ref(), None, move |opt| {
                     if let Some(e) = opt {
+                        // ⚠️ **重名要拒绝**：`proxies::save` 是「有就覆盖」的
+                        //    upsert ⇒ 不挡一下就会**静默覆盖**别人那条代理
+                        //    （用户以为新建了一条，其实把旧的改了）。
+                        if proxies::find(&e.name).is_some() {
+                            crate::term::alert(
+                                parent.as_ref(),
+                                &tr("保存代理失败（可能名字重复，或没有写权限）。"),
+                            );
+                            return;
+                        }
                         if !proxies::save(&e) {
                             crate::term::alert(
                                 parent.as_ref(),
@@ -173,14 +183,19 @@ pub fn open(parent: Option<&gtk::Window>) {
                         // ⚠️ **改名** ⇒ 旧名字的引用要跟着改（proxies::rename
                         //    干这件事）⇒ 这里只在名字没变时直接存。
                         if e.name != cur.name {
-                            if !proxies::rename(&cur.name, &e.name) {
+                            let new_name = e.name.clone();
+                            if !proxies::rename(&cur.name, &new_name) {
                                 crate::term::alert(
                                     parent.as_ref(),
                                     &tr("改名失败（可能新名字已经被别的代理用了）。"),
                                 );
                                 return;
                             }
-                            e.name = cur.name.clone();
+                            // ⚠️ 改名成功后，**新名字**才是这条代理的名字。
+                            //    （早先写的是 `e.name = cur.name.clone()` ⇒ 又把
+                            //    旧名字存了一份 ⇒ 改名等于没改，还多出一条重复
+                            //    的代理，连接引用也跟着乱。）
+                            e.name = new_name;
                         }
                         let _ = proxies::save(&e);
                     }

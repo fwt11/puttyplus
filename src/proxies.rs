@@ -655,6 +655,47 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    /// 改名**之后**再存新内容 ⇒ **只剩新名字**（代理管理器的「修改」流程
+    /// 依赖这个语义）。
+    ///
+    /// ⚠️ 这个语义曾经被搞坏过：改名的回调里把名字又改回了**旧名** ⇒
+    ///    旧名被重新存了一份 ⇒ **① 用户改的内容没生效**（连接引用的新名
+    ///    还是旧内容）＋ **② 多出一条重复的代理**。
+    #[test]
+    fn 改名后存新内容只剩新名字() {
+        let path = std::env::temp_dir().join(format!("pp_proxies_ren2_{}.ini", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let entry = ProxyEntry {
+            name: "旧名".into(),
+            spec: ProxySpec {
+                kind: ProxyKind::Socks5,
+                host: "proxy.corp".into(),
+                port: 1080,
+                user: String::new(),
+                password: None,
+            },
+        };
+        assert!(save_to(&path, &entry));
+        // 改名
+        assert!(rename_in(&path, "旧名", "新名"));
+        // 改名后把内容改了，**存回新名字**（管理器就是这么做的）
+        let mut spec = find_in(&path, "新名").expect("改名后应当能按新名字找到");
+        spec.host = "10.0.0.9".into();
+        assert!(save_to(
+            &path,
+            &ProxyEntry {
+                name: "新名".into(),
+                spec,
+            }
+        ));
+        // ⇒ 只剩一条，名字是新的，内容是改过的
+        let list = load_from(&path);
+        assert_eq!(list.len(), 1, "不该多出重复条目：{list:?}");
+        assert_eq!(list[0].name, "新名");
+        assert_eq!(list[0].spec.host, "10.0.0.9", "改名后保存的内容要生效");
+        let _ = std::fs::remove_file(&path);
+    }
+
     /// **老格式迁移**：连接里的老键 ⇒ 清单条目 ＋ 连接改成引用。
     #[test]
     fn 老格式能迁进清单() {
