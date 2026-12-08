@@ -328,6 +328,11 @@ fn edit_dialog<F: FnOnce(Option<ProxyEntry>) + 'static>(
     root.append(&crate::panel::dialogs::form_row(tr("密码"), &w_pass));
     dlg.content_area().append(&root);
 
+    // ⚠️ **必须 present()**：`gtk::Dialog::with_buttons` 只是**造**了对话框，
+    //    不 present 它就**永远不会出现** ⇒ 点「新建…」看起来「点了没用」。
+    //    （本项目其它对话框都是这么开的，见 settingsui / keyui / vaultui。）
+    dlg.present();
+
     let parent = parent.cloned();
     // ⚠️ `connect_response` 的回调是 **Fn**（可能被调多次），而 `done` 是
     // **FnOnce**（只能被消费一次）⇒ 用 `Option` 包一层，第一次触发就 take
