@@ -47,6 +47,16 @@ const MARKER: &str = "puttyplus-cjk-nohint";
 /// 逃生门的环境变量：设成 `keep` ⇒ 保留系统的 hinting（不装覆盖）。
 pub const ENV_KEEP: &str = "PUTTYPLUS_CJK_HINTING";
 
+/// 中文相关的 fontconfig 语言标签。
+///
+/// ⚠️ `compare="contains"` 对 lang 属性是**子串**匹配 ⇒ 光一个 `"zh"` 就能覆盖
+///    `zh-cn` / `zh-tw` / `zh-sg` / `zh-hk` …；这里仍把常见的几个显式写上，
+///    免得哪天 fontconfig 改成精确匹配就漏掉一半。
+/// ⚠️ 一个 `<test>` 里**只能放一个值**（放多个 fontconfig 会警告
+///    `Having multiple values in <test> isn't supported`）⇒ 每个标签一个独立的
+///    `<match>` 块（块与块之间是「或」）。
+const ZH_LANG_TAGS: [&str; 5] = ["zh", "zh-cn", "zh-tw", "zh-sg", "zh-hk"];
+
 /// 系统默认的 fontconfig 主配置（Linux/BSD 通用路径）。
 const SYSTEM_FONTCONFIG: &str = "/etc/fonts/fonts.conf";
 
@@ -133,42 +143,77 @@ fn base_from_our_own(path: &Path) -> Option<PathBuf> {
 
 /// 覆盖文件的内容。
 ///
-/// ⚠️ **只对"含中日韩字形"的字体关 hinting**：
-///    西文与等宽字体照旧 hinting ⇒ 终端观感不变（终端用等宽字体）。
-///    目标匹配用 `charset`（字体**含有**这些码位）而不是 family
-///    ⇒ 不依赖具体字体名，换一台机器照样管用。
+/// ⚠️ **只对「含中日韩字形」的字体关 hinting**：
+///    西文与纯等宽字体照旧 hinting ⇒ 终端观感不变。
+///
+/// ⚠️⚠️ **匹配方式从 `charset`（码位）换成了 `lang`（语言标签）** ——
+///    原因是一次实测（2026-12-10，fontconfig 2.17.1）：
+///
+///    1. fontconfig 的合法 compare 取值只有
+///       `eq / not_eq / less / less_eq / more / more_eq / contains / not_contains`
+///       —— **没有 `subset`** ⇒ 原来那句 `compare="subset"` 会被 fontconfig
+///       **整个 test 丢掉**（启动时打 `invalid test compare "subset"`）
+///       ⇒ 这个 `<match>` 退化成**无条件匹配** ⇒ **所有字体**（含西文与终端字体）
+///       的 hinting 都被关了 —— 与本文件的本意正好相反。
+///    2. 换成 `compare="contains"` + `<charset>U+4E00-U+9FFF</charset>` 也不行：
+///       fontconfig ≥ 2.13 的 test 解析器**不认 `<charset>` 表达式**
+///       （报 `missing test expression`）⇒「按码位匹配」在现代 fontconfig 上走不通。
+///    3. `lang` 这条**实测有效**：fontconfig 认、没有警告、只命中真正声明了
+///       中文支持的字体 ⇒ 改用它。
+///
+///    ⚠️ 代价：CJK 字体里**也含汉字的等宽字体**（如 Maple Mono NF CN）同样会被关掉
+///       hinting —— 但它本来就含汉字，符合本规则的本意。
+///    ⚠️ 一个 `<test>` 里**只能放一个值** ⇒ 多个语言标签写成
+///       **多个独立的 `<match>` 块**（块与块之间是「或」）。
 pub fn override_xml(base: &Path) -> String {
-    format!(
+    let mut xml = format!(
         r#"<?xml version="1.0"?>
 <!DOCTYPE fontconfig SYSTEM "fonts.dtd">
 <!-- {MARKER}: 只给含中日韩字形的字体关掉 hinting（细横画会被对齐舍成 0 而抹掉） -->
 <fontconfig>
   <!-- 底配置原样 include ⇒ 用户的字体映射一个字都不改 -->
   <include ignore_missing="yes">{}</include>
-  <match target="font">
-    <test name="charset" compare="subset">
-      <charset>U+4E00-U+9FFF</charset>
-    </test>
-    <edit name="hinting" mode="assign"><bool>false</bool></edit>
-  </match>
-</fontconfig>
 "#,
         base = base.display()
-    )
+    );
+    for tag in ZH_LANG_TAGS {
+        xml.push_str(&format!(
+            r#"  <match target="font">
+    <test name="lang" compare="contains"><string>{tag}</string></test>
+    <edit name="hinting" mode="assign"><bool>false</bool></edit>
+  </match>
+"#,
+            tag = tag
+        ));
+    }
+    xml.push_str("</fontconfig>
+");
+    xml
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     #[test]
-    fn 覆盖文件只对含汉字的字体关_hinting() {
+    fn 覆盖文件按语言标签匹配_而不是失效的_charset() {
         let xml = override_xml(Path::new("/etc/fonts/fonts.conf"));
         assert!(xml.contains(MARKER), "覆盖文件要有标记（免得把自己当底配置）");
         assert!(
-            xml.contains(r#"<charset>U+4E00-U+9FFF</charset>"#),
-            "要按码位范围限定（不能写死字体名）"
+            !xml.contains(r#"compare="subset""#),
+            "⚠️ fontconfig 没有 subset 这个 compare 取值 ⇒ test 会被丢掉 ⇒ 退化成无条件匹配"
         );
+        assert!(
+            !xml.contains("<charset>"),
+            "⚠️ fontconfig ≥ 2.13 的 test 不认 <charset> 表达式 ⇒ 按码位匹配走不通"
+        );
+        for tag in ZH_LANG_TAGS {
+            assert!(
+                xml.contains(&format!("<string>{tag}</string>")),
+                "要覆盖语言标签 {tag}"
+            );
+        }
         assert!(
             xml.contains(r#"<edit name="hinting" mode="assign"><bool>false</bool></edit>"#),
             "要关掉 hinting"
@@ -177,6 +222,89 @@ mod tests {
             xml.contains(r#"<include ignore_missing="yes">/etc/fonts/fonts.conf</include>"#),
             "要原样 include 底配置（用户的字体映射不能丢）"
         );
+    }
+
+    /// ⚠️ **行为级护栏**（2026-12-10 加）
+    ///
+    /// 为什么需要它：光断言 XML 字符串**抓不到**这次的 bug ——
+    /// 原来的 `<test name="charset" compare="subset">` 字符串全对，
+    /// 但 fontconfig 根本不认 ⇒ 覆盖被静默降级成「无条件匹配」。
+    /// ⇒ 这里真的去调 fontconfig，比对「加覆盖前 / 加覆盖后」的差别。
+    #[test]
+    fn 覆盖文件真能让中文字体关掉_hinting_且不误伤西文() {
+        if !cfg!(target_os = "linux") {
+            return; // Windows 没有 fontconfig
+        }
+        // 没有 fc-match（精简容器）⇒ 跳过，不让 CI 假红
+        if Command::new("fc-match").arg("--version").output().is_err() {
+            return;
+        }
+        // 找一个真的声明了中文的字体；找不到（容器没装中文字体）⇒ 跳过
+        let cjk = Command::new("fc-list")
+            .args([":lang=zh-cn", "family"])
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default();
+        if cjk.is_empty() {
+            return;
+        }
+        // 纯西文字体（CI 与开发机都装了 fonts-dejavu-core）
+        let western = Command::new("fc-list")
+            .args(["DejaVu Sans", "family"])
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default();
+        if western.is_empty() {
+            return;
+        }
+
+        let conf = std::env::temp_dir().join(format!(
+            "puttyplus-fontfix-test-{}.conf",
+            std::process::id()
+        ));
+        std::fs::write(&conf, override_xml(Path::new("/etc/fonts/fonts.conf"))).unwrap();
+
+        let hinting_of = |pattern: &str, conf: &Path| -> (String, String) {
+            let out = Command::new("fc-match")
+                .arg("-v")
+                .arg(pattern)
+                .env("FONTCONFIG_FILE", conf)
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+            let hinting = stdout
+                .lines()
+                .find(|l| l.trim_start().starts_with("hinting:"))
+                .unwrap_or("(没找到 hinting 行)")
+                .trim()
+                .to_string();
+            (hinting, String::from_utf8_lossy(&out.stderr).to_string())
+        };
+
+        // ① 加覆盖后：中文字体必须被关掉 hinting
+        let (hinting, err) = hinting_of(":lang=zh-cn", &conf);
+        assert!(
+            !err.contains("invalid test compare")
+                && !err.contains("missing test expression")
+                && !err.contains("Having multiple values"),
+            "⚠️ fontconfig 抱怨我们的覆盖 ⇒ 它被降级了：
+{err}"
+        );
+        assert!(
+            hinting.starts_with("hinting: False"),
+            "中文字体应该被关掉 hinting（实际：{hinting}）"
+        );
+
+        // ② 西文字体：不该被误伤（终端观感靠它）
+        let (hinting, _) = hinting_of("DejaVu Sans", &conf);
+        assert!(
+            hinting.starts_with("hinting: True"),
+            "西文字体不该被误伤（实际：{hinting}）"
+        );
+
+        let _ = std::fs::remove_file(&conf);
     }
 
     #[test]

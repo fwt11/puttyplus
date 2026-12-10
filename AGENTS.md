@@ -1181,7 +1181,10 @@ docker_ui_smoke` ⇒ `/tmp/x-expanded.png`），不满意就再改。
 - ⚠ **修法**（`src/fontfix.rs`）：**只给「含中日韩字形」的字体关掉 hinting**，
   **进程级**、**不动用户系统配置**：
   - 生成一份 fontconfig 覆盖文件（`FONTCONFIG_FILE` 指向它），
-    `<match target="font">` 里用 **charset**（U+4E00–U+9FFF）限定，
+    `<match target="font">` 里用 **语言标签 `lang`** 限定
+    （⚠️ **原来写的是 `charset` + `compare="subset"`，那个 compare 取值
+    fontconfig 根本不认 ⇒ 覆盖退化成「无条件匹配」⇒ 反而把**所有**字体的
+    hinting 都关了** ⇒ 2026-12-10 已改，见下面那条），
     只对含汉字的字体 `hinting=false`；
   - **西文与等宽字体照旧 hinting** ⇒ **终端观感不变**（终端用等宽字体）；
   - ⚠️ **必须在 GTK 初始化之前装**（fontconfig 只在进程里读一次配置）；
@@ -1204,6 +1207,44 @@ docker_ui_smoke` ⇒ `/tmp/x-expanded.png`），不满意就再改。
   ⇒ 断言写成「要么 None、要么真实存在」⇒ **跨平台都绿**。
 - ⚠ **阶段 215 的 `min-height: 1.9em` 保留**（它是**防挤压的安全余量**，
   **不是**修这个 bug 的）⇒ 但**别再拿它当「削字已解决」的证据**。
+
+## ⚠⚠ 阶段 216 的 fontconfig 覆盖**一直没按预期工作**（2026-12-10 记：阶段 216 的补充修正）
+
+- ⚠ **症状**：程序启动时 stderr 一直有一行
+  `Fontconfig warning: ".../fontconfig-cjk-nohint.conf", line 10: invalid test compare "subset"`。
+- ⚠⚠ **根因**：**`compare="subset"` 不是 fontconfig 的合法取值**
+  （合法只有 `eq / not_eq / less / less_eq / more / more_eq / contains / not_contains`）
+  ⇒ fontconfig **把整个 `<test>` 丢掉** ⇒ 这个 `<match>` 退化成**无条件匹配**
+  ⇒ **所有字体**（含西文与终端字体）的 `hinting` 都被关了
+  ⇒ 与阶段 216 记的「西文与等宽字体照旧 hinting ⇒ 终端观感不变」**正好相反**。
+  ⚠️ 症状（中文细横画消失）确实被治好了 ⇒ 所以当初的验证能过 ⇒
+  **这个 bug 藏了 7 天**。
+- ⚠⚠ **「按码位匹配」这条路在现代 fontconfig 上走不通**：
+  改成 `compare="contains"` + `<charset>U+4E00-U+9FFF</charset>` ⇒ 报
+  `missing test expression`（fontconfig ≥ 2.13 的 test 解析器**不认 `<charset>` 表达式**），
+  **而且同样会退化成无条件匹配**（实测：西文字体也被关了 hinting）。
+- ✅ **修法**：改用 **`lang`（语言标签）** 匹配 —— fontconfig 认、没有警告、
+  且只命中真正声明了中文支持的字体：
+  - `src/fontfix.rs` 的 `ZH_LANG_TAGS` = `zh / zh-cn / zh-tw / zh-sg / zh-hk`；
+  - ⚠️ **一个 `<test>` 里只能放一个值**（放多个 fontconfig 会警告
+    `Having multiple values in <test> isn't supported`）⇒ 每个标签写成
+    **一个独立的 `<match>` 块**（块之间是「或」）。
+  - `compare="contains"` 对 lang 属性是**子串**匹配 ⇒ 光一个 `zh` 就覆盖 `zh-cn` 等。
+- ⚠ **代价（已确认可接受）**：CJK 字体里**也含汉字的等宽字体**（如 Maple Mono NF CN）
+  同样被关掉 hinting —— 但它本来就含汉字，符合本规则本意；
+  **纯西文/纯等宽字体**（DejaVu Sans / DejaVu Sans Mono / Liberation Mono）
+  照旧 hinting ⇒ 终端观感不变。
+- ⚠⚠ **护栏升级：字符串断言 ≠ 行为断言**
+  原来那条单测只断言 XML 里有 `<charset>U+4E00-U+9FFF</charset>` 字符串
+  ⇒ **字符串全对但 fontconfig 根本不认** ⇒ 绿灯放行。
+  ⇒ 现在加了一条**行为级**单测（`覆盖文件真能让中文字体关掉_hinting_且不误伤西文`）：
+  真的去调 `fc-match`，断言 ① fontconfig **不抱怨** ② 中文字体 `hinting: False`
+  ③ 西文字体仍 `hinting: True`。
+  ⇒ **负面对照已验**：把实现换回旧的 `charset` 版本 ⇒ 这条单测**必红**
+  （报「fontconfig 抱怨我们的覆盖 ⇒ 它被降级了」）。
+- ⚠ **通用教训**：**凡是交给外部程序消费的配置文件**（fontconfig / CSS / XML …），
+  **光断言字符串不算护栏** ⇒ 必须**真的把那个程序跑起来**，比对
+  「加配置前 / 加配置后」的**差别**。
 
 ## 「削字」的**真根因**：标签的最小高度 < 中文字体的行盒（阶段 215 记，2026-12-03）
 

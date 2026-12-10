@@ -165,3 +165,37 @@
   ⇒ 删 tag 重推 ⇒ 新一轮 run 的 publish job 会**先删同名资产再上传** ⇒
   Release 页面上的 6 个资产被**换成新构建**（run 48091871371 四作业全绿；
   资产 updated_at 全部刷新、x86_64.tar.gz 由 4652040 变成 4652534 字节）。
+
+- 2026-12-10 **glibc 最低版本（实测）**：程序自身硬下限 = **GLIBC_2.34**（强符号
+  pthread_create / __libc_start_main / shm_open 等，glibc 2.34 把 libpthread 并进
+  libc 造成的）；deb 声明 `libc6 (>= 2.34)`；但**实际能跑的系统要 glibc >= 2.38**
+  —— GTK 4.18 / GLib 2.80 / VTE 0.80 自身就要 GLIBC_2.38。⇒ 对外说「最低要求」
+  一律报 2.38（Deepin 25 / Debian 13 / Ubuntu 25.04+）。
+  ⚠️ **GLIBC_2.39 是假需求**：Rust std 弱引用 pidfd_spawnp / pidfd_getpid，
+  构建机 glibc >= 2.39 时会被打标签 ⇒ deb 依赖被算成 libc6 (>= 2.39) ⇒ glibc 2.38
+  的机器装不上；`tools/strip_weak_glibc_versions.py` 摘标签解决（已在发布链路生效）。
+- 2026-12-10 **老系统（glibc 2.31 + 只有 GTK3 + 不允许装任何东西）**：当前 Rust/GTK4
+  版**无法原生运行**（三条硬约束：loader 要 2.34、bullseye 没有 GTK4 包、装不了）。
+  ⇒ **降 GTK4 版本救不了**（代码最低只能降到 GTK 4.12，而 GTK 4.12 要 GLib 2.76 ⇒
+  对应发行版 glibc >= 2.34；VTE 侧最少要 0.78）。⇒ 走**绿色包**：把 glibc 2.38 +
+  GTK4 全栈打包（88 个库 / 89 MB），用**自带的 ld.so** 启动 ⇒ 宿主 glibc / GTK3
+  完全不参与。新增 `tools/build_green_bundle.py` + `docs/老旧系统部署.md`。
+  ⚠️ **glibc 的 `--library-path` 选项实测不生效**（依赖照样落到宿主机 ld.so.cache）
+  ⇒ 启动脚本必须设 **LD_LIBRARY_PATH**。
+- 2026-12-10 **发现阶段 216 的 fontconfig 覆盖一直没按预期工作**：`src/fontfix.rs`
+  生成的 `<test name="charset" compare="subset">` 里 **subset 不是 fontconfig 的合法
+  compare 取值**（合法：eq/not_eq/less/less_eq/more/more_eq/contains/not_contains）
+  ⇒ fontconfig 丢弃该 test ⇒ `<match>` 变成**无条件匹配** ⇒ **所有字体**（含西文与
+  终端字体）都被关了 hinting，与阶段 216 记录的「只对中日韩字体关」相反。
+  实测（fontconfig 2.17.1）：`lang` 写法（`<test name="lang" compare="contains">
+  <string>zh-cn</string></test>`）有效且不误伤西文 ⇒ 候选修法，**尚未修**。
+- 2026-12-10 晚 **阶段 216 补充修正**：fontconfig 覆盖里的 `compare="subset"` **不是
+  合法取值** ⇒ fontconfig 丢掉整个 `<test>` ⇒ `<match>` 退化成**无条件匹配** ⇒
+  **所有字体**（含西文与终端字体）都被关 hinting（与阶段 216 记录相反，藏了 7 天）。
+  ⚠️ 改成 `compare="contains"` + `<charset>…</charset>` 也不行（fontconfig ≥ 2.13
+  的 test 解析器不认 `<charset>` 表达式，同样退化成无条件匹配）。
+  ⇒ **改用 `lang` 语言标签**（`zh / zh-cn / zh-tw / zh-sg / zh-hk`，一个 `<test>` 一个值、
+  多个标签写成多个独立 `<match>` 块）⇒ 实测有效且不误伤纯西文/纯等宽字体。
+  ⇒ **护栏升级**：字符串断言 ≠ 行为断言 ⇒ 新增**行为级**单测（真调 `fc-match` 比对
+  加配置前/后的差别）+ **负面对照已验**（换回旧实现必红）。
+  ⇒ 通用教训：交给外部程序消费的配置文件，必须真的把那个程序跑起来验证。
