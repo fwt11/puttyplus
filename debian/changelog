@@ -1,3 +1,19 @@
+puttyplus (0.9.14-1) unstable; urgency=medium
+
+  * **libvte 变成「运行时可选」**（用户 2026-12-11：「我们的项目并不一定使用
+    libvte……如果系统上没有 libvte 的库，我们也可以启动」）：删掉 `vte4` 依赖
+    （它硬链接 `libvte-2.91-gtk4.so.0` ⇒ 没装 libvte 的机器上，动态加载器在
+    `main` 之前就把程序拒了）⇒ 改成启动时 `dlopen` + 逐个 `dlsym`；
+    **缺任何一个必需符号就整体判为「本机没有 libvte」** ⇒ 自动退回 ghostty
+    后端，程序照常启动。
+  * PTY 层一起改：不再用 `vte4::Pty` —— 自己 `posix_openpt` 开 pty、
+    `g_spawn_async_with_fds` 起子进程；VTE 后端只拿一份 `dup` 出来的 master。
+  * deb：libvte 从 `Depends` 降级成 `Recommends`；Build-Depends 里删掉
+    `libvte-2.91-gtk4-dev`（构建不再需要它的头文件 / pkg-config）。
+  * 新增「无 vte」发布变体 `puttyplus-novte-linux-{x86_64,aarch64}.tar.gz`
+    （`--no-default-features --features ghostty`，编译期就不碰 libvte）。
+  * 护栏：CI 与 release 各一道闸门 —— 产物的 `readelf -d` 里**不许**出现 libvte。
+
 puttyplus (0.9.13-1) unstable; urgency=medium
 
   * **修掉「编辑连接 → 管理代理…」弹出来的窗口点不动**（用户 2026-12-09 报的）：
