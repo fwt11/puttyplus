@@ -44,8 +44,18 @@ opt-level = "s"
 #
 # ⚠️ Windows 上**必须**有它（Windows 没有 VTE）⇒ 即使用
 #    `--no-default-features` 也编不出终端 ⇒ Windows 上别关这个特性。
-default = ["ghostty"]
+default = ["ghostty", "vte"]
 ghostty = ["dep:ghostty-vt"]
+
+# ⚠️ 阶段 221（2026-12-11）：**libvte 变成运行时可选** —— 不再依赖 `vte4`
+#    crate（它会硬链接 `libvte-2.91-gtk4.so.0` ⇒ 没装 libvte 的机器上
+#    程序**根本起不来**）。改成启动时 `dlopen`（见 `src/termview/vteffi.rs`）。
+#
+#    这个特性只决定「**编不编那层 dlopen 绑定**」，**不链接** libvte：
+#    - 开（默认）：本机装了 libvte 就能在设置里选它；没装 ⇒ 自动退回 ghostty；
+#    - 关（`--no-default-features --features ghostty`）：**纯 ghostty 变体**
+#      （发布里的「无 vte」包就是它）。
+vte = []
 
 # 只在 Windows 目标下被 build.rs 用来嵌图标/版本资源（阶段 120）；
 # Linux 上 build.rs 直接 return，这个依赖不参与任何编译产物。
@@ -84,10 +94,10 @@ tokio-postgres = "0.7"
 mysql_async = { version = "0.37", default-features = false, features = ["minimal-rust"] }
 futures-util = { version = "0.3", default-features = false }
 
-# VTE 只在 Linux 上有（libvte 2.91 是 Linux 专属的 GTK 库）⇒
-# 依赖按平台收口。Windows 上编译不过 vte4-sys（它要找系统的 vte-2.91）。
-[target.'cfg(target_os = "linux")'.dependencies]
-vte4 = { version = "0.10", features = ["v0_80"] }
+# ⚠️ 阶段 221：`vte4` 依赖**已删**（libvte 改成运行时 dlopen）⇒
+#    构建**不再需要** libvte 的开发包（`libvte-2.91-gtk4-dev` / pkg-config），
+#    产物也**不再硬链接** `libvte-2.91-gtk4.so.0`。
+#    见 `src/termview/vteffi.rs` 与 `src/platform/pty.rs`。
 
 # Windows：ConPTY 的 Win32 调用。
 #
@@ -137,3 +147,52 @@ required-features = ["ghostty"]
 [[example]]
 name = "ghostty_cjk_font_smoke"
 required-features = ["ghostty"]
+
+# ---------------------------------------------------------------------
+# ⚠️ 阶段 221：下面这些 example **直接操作 VTE 控件**（`vteffi` / `termview::vte`），
+#    ⇒ 只有编了 `vte` 特性（那层 dlopen 绑定）才存在 ⇒ 标 `required-features`，
+#    否则「无 vte 变体」（`--no-default-features --features ghostty`）里
+#    `cargo check --examples` 必红。
+#
+#    ⚠️ **它们运行期还要真的装着 libvte**（`VteTerm::new()` 返回 `None` 就直接
+#    panic 并说明原因）——编译过 ≠ 跑得起来。
+#
+#    `vte_optional_smoke` **故意不标**：两种配置下都得能编、都能跑
+#    （它验的正是「没装 libvte 也要能起」）。
+# ---------------------------------------------------------------------
+
+# 录制对拍（阶段 87/86）：直接建 VTE 控件 + 自建 pty
+[[example]]
+name = "rec_cmp"
+required-features = ["vte"]
+
+# 录制回放链路冒烟（6.1）：真 VTE → 快照 → .cast → 回放终端
+[[example]]
+name = "rec_smoke"
+required-features = ["vte"]
+
+# 录制冒烟：敲的命令在回放里 + 密码不进文件（阶段 87 续）
+[[example]]
+name = "rec_echo_smoke"
+required-features = ["vte"]
+
+# 录制长输出回归（阶段 87）：2000 行一行不落
+[[example]]
+name = "rec_long_smoke"
+required-features = ["vte"]
+
+# 录制冒烟：回放里看得到敲命令的过程（阶段 88）
+[[example]]
+name = "rec_typing_smoke"
+required-features = ["vte"]
+
+# 录制端到端冒烟（阶段 88）：真 SSH 会话 + 真 VTE 回放端
+[[example]]
+name = "rec_e2e_smoke"
+required-features = ["vte"]
+
+# VTE 后端 + 进程内 SSH（阶段 B2）：运行时强制 `PP_TERM_BACKEND=vte`，
+# 没编 vte 绑定 / 没装 libvte 时这条冒烟没有意义 ⇒ 标上。
+[[example]]
+name = "vte_inproc_smoke"
+required-features = ["vte"]

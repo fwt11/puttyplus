@@ -23,8 +23,8 @@ use gtk::prelude::*;
 use puttyplus::args::ConnOptions;
 use puttyplus::replay;
 use puttyplus::term::TermPane;
+use puttyplus::termview::vteffi::VteTerm;
 use std::time::{Duration, Instant};
-use vte4::TerminalExt;
 
 /// 跑 GTK 主循环 ms 毫秒（例子没法进 app.run()，只能自己泵）。
 fn pump(ms: u64) {
@@ -86,10 +86,11 @@ fn has_prompt(text: &str) -> bool {
 fn replay_rows(cast: &replay::Cast, n: i64) -> Vec<String> {
     let win = gtk::Window::new();
     win.set_default_size(900, 600);
-    let vt = vte4::Terminal::new();
+    // ⚠️ 阶段 221：libvte 是**运行时可选**的（dlopen）⇒ 没有就明说。
+    let vt = VteTerm::new().expect("本机没有可用的 libvte（回放端就是真 VTE）");
     vt.set_size(cast.cols.max(1), 24);
     vt.set_scrollback_lines(10_000);
-    win.set_child(Some(&vt));
+    win.set_child(Some(vt.widget()));
     win.present();
     pump(150);
     for ev in &cast.events {

@@ -19,7 +19,6 @@ use gtk::prelude::*;
 use puttyplus::args::ConnOptions;
 use puttyplus::panel;
 use puttyplus::term::TermPane;
-use vte4::TerminalExt;
 
 /// 跑 GTK 主循环 ms 毫秒（例子没法进 app.run()，只能自己泵）。
 fn pump(ms: u64) {

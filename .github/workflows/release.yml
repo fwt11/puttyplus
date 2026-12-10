@@ -26,9 +26,12 @@ jobs:
           - arch: amd64
             runner: ubuntu-latest
             tarname: puttyplus-linux-x86_64.tar.gz
+            # ⚠️ 阶段 221：「无 vte」变体（纯 ghostty，编译期就不编 dlopen 那层）
+            novte_tarname: puttyplus-novte-linux-x86_64.tar.gz
           - arch: arm64
             runner: ubuntu-24.04-arm
             tarname: puttyplus-linux-aarch64.tar.gz
+            novte_tarname: puttyplus-novte-linux-aarch64.tar.gz
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     container:
@@ -36,12 +39,15 @@ jobs:
     steps:
       - name: 装构建依赖
         # ⚠️ 见 ci.yml 的注释：libudev-dev / 字体 / openssh-client / xauth 都不能少
+        # ⚠️ 阶段 221：**不再装 libvte** —— 构建不需要它，产物也不硬链接它
+        #    （运行时 dlopen；没装的机器自动退回 ghostty 后端）。
+        #    这一步本身就是「没装 libvte 也能编出能用的程序」的证明。
         run: |
           set -eux
           apt-get update
           apt-get install -y --no-install-recommends \
             git ca-certificates curl build-essential pkg-config \
-            libgtk-4-dev libvte-2.91-gtk4-dev \
+            libgtk-4-dev \
             libudev-dev \
             openssh-client \
             fontconfig fonts-dejavu-core fonts-noto-cjk \
@@ -196,6 +202,18 @@ jobs:
       - name: 编译（release）
         run: cargo build --release --locked
 
+      - name: 回归闸门：主线产物**不许**硬链接 libvte
+        # ⚠️ 阶段 221 的核心承诺：**没装 libvte 的机器也能启动** ⇒ 产物里
+        #    绝不能有 libvte 的 NEEDED 项（否则动态加载器在 main 之前就拒启）。
+        run: |
+          set -eux
+          if readelf -d target/release/puttyplus | grep -qi 'libvte'; then
+            echo "::error::主线产物硬链接了 libvte（阶段 221 之后不允许）"
+            readelf -d target/release/puttyplus | grep -i vte
+            exit 1
+          fi
+          echo "OK：产物没有 libvte 的动态依赖（运行时 dlopen）"
+
       - name: 保存 target 缓存（**只在这一步成功之后**）
         # ⚠️ 与 ci.yml 同一套：target/ 是**产物** ⇒ 半成品可能有害
         #    ⇒ 只在编译成功后保存（run 被取消 ⇒ 不保存 ⇒ 下一轮不会拿到
@@ -319,6 +337,33 @@ jobs:
             puttyplus README.md LICENSE
           ls -l dist
 
+      - name: 编译「无 vte」变体（纯 ghostty）
+        # ⚠️ 阶段 221：主线二进制已经不硬链接 libvte（运行时 dlopen，没装就
+        #    自动退回 ghostty）。这个变体是给「**压根不想让它去试探 libvte**」
+        #    的人准备的：编译期就不编那层 dlopen 绑定 ⇒ 体积更小、行为确定。
+        #
+        # ⚠️ **顺序**：必须放在 deb 打包之后 —— 变体与主线共用
+        #    `target/release/puttyplus` 这个输出路径（先编变体会把主线产物
+        #    覆盖掉；dist/pkg 里已经拷走了主线那份，所以放在后面最安全）。
+        run: |
+          set -eux
+          cargo build --release --locked --no-default-features --features ghostty
+          # ⚠️ 与主线同一道 glibc 弱符号处理（否则 glibc 2.38 的机器起不来）
+          python3 tools/strip_weak_glibc_versions.py target/release/puttyplus
+          python3 tools/strip_weak_glibc_versions.py --check target/release/puttyplus
+          # ⚠️ 回归闸门：变体里**不许**出现任何 libvte 痕迹
+          if readelf -d target/release/puttyplus | grep -qi 'libvte'; then
+            echo "::error::无 vte 变体里竟然还有 libvte 的动态依赖"
+            readelf -d target/release/puttyplus | grep -i vte
+            exit 1
+          fi
+          mkdir -p dist/novte
+          cp target/release/puttyplus dist/novte/puttyplus
+          cp README.md LICENSE dist/novte/
+          tar -C dist/novte -czf "$GITHUB_WORKSPACE/dist/${{ matrix.novte_tarname }}" \
+            puttyplus README.md LICENSE
+          ls -l dist
+
       - name: 上传构建产物
         uses: actions/upload-artifact@v4
         with:
@@ -326,6 +371,7 @@ jobs:
           path: |
             dist/*.deb
             dist/${{ matrix.tarname }}
+            dist/${{ matrix.novte_tarname }}
           if-no-files-found: error
 
   # ---- Windows 版也编一份，资产一起挂进 Release ----
@@ -393,6 +439,10 @@ jobs:
           for t in dist/puttyplus-linux-x86_64.tar.gz dist/puttyplus-linux-aarch64.tar.gz; do
             [ -f "$t" ] || { echo "::error::缺少 $t"; exit 1; }
           done
+          # ⚠️ 阶段 221：「无 vte」变体（纯 ghostty）也必须在
+          for t in dist/puttyplus-novte-linux-x86_64.tar.gz dist/puttyplus-novte-linux-aarch64.tar.gz; do
+            [ -f "$t" ] || { echo "::error::缺少 $t"; exit 1; }
+          done
           # ⚠️ **Windows 的安装包也要在**：它跟两个 deb 一样是「用户直接
           #    下载就能用」的东西 ⇒ 少它 ⇒ Release 里就没有 Windows 版
           #    （这正是 0.5.0 发布时用户问「为什么没有 windows 版的」）。
@@ -422,7 +472,7 @@ jobs:
         run: |
           set -eux
           cd dist
-          sha256sum puttyplus_*.deb puttyplus-linux-*.tar.gz puttyplus-windows-*-setup.exe > SHA256SUMS
+          sha256sum puttyplus_*.deb puttyplus-linux-*.tar.gz puttyplus-novte-linux-*.tar.gz puttyplus-windows-*-setup.exe > SHA256SUMS
           cat SHA256SUMS
 
       - name: 建 Release 并上传资产
@@ -519,7 +569,7 @@ jobs:
             upload_url="https://uploads.github.com/repos/$REPO/releases/$rid/assets"
           }
           upload_url=$(echo "$upload_url" | sed 's/{[^}]*}//')
-          for f in puttyplus_*.deb puttyplus-linux-*.tar.gz puttyplus-windows-*-setup.exe SHA256SUMS; do
+          for f in puttyplus_*.deb puttyplus-linux-*.tar.gz puttyplus-novte-linux-*.tar.gz puttyplus-windows-*-setup.exe SHA256SUMS; do
             [ -f "$f" ] || continue
             old_id=$(api GET "https://api.github.com/repos/$REPO/releases/$rid/assets" \
                      >/dev/null 2>&1; jq -r --arg n "$f" '.[] | select(.name==$n) | .id' /tmp/api.out 2>/dev/null | head -1)

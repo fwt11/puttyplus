@@ -5,6 +5,25 @@
 
 ## 当前状态
 
+- ✅ **阶段 221（2026-12-11，代码与验证已完，只剩发版）：libvte 改成「运行时可选」**（用户：
+  「我们的项目并不一定使用 libvte……如果系统上没有 libvte 的库，我们也可以
+  启动」＋「同时加一个无 vte 发布变体」）。
+  ⇒ **删掉 `vte4` 依赖**（它硬链接 `libvte-2.91-gtk4.so.0` ⇒ 没装 libvte 的
+  机器上程序在 `main` 之前就被动态加载器拒启）⇒ 新增
+  `src/termview/vteffi.rs`（启动时 `dlopen` + 逐个 `dlsym`，缺符号即整体
+  判为不可用）＋ **PTY 层自己开 pty / 自己起子进程**（不再用 `vte4::Pty`）
+  ⇒ 没装 libvte 自动退回 ghostty。特性 `vte`（默认开）只决定编不编那层
+  dlopen；`--no-default-features --features ghostty` = 「无 vte」变体。
+  ⚠️ deb 的 libvte 从 `Depends` 降级成 `Recommends`；CI/release 加了
+  **「产物不许出现 libvte 的 NEEDED 项」**闸门。
+  ⇒ **收尾也做完了**：12 个用 `vte4` 的 example 全迁到 `vteffi`，7 个真依赖
+  VTE 的加了 `required-features = ["vte"]`；新增 `examples/vte_optional_smoke.rs`
+  （有 libvte / `PUTTYPLUS_NO_VTE=1` / `PUTTYPLUS_VTE_LIB=/nonexistent` 三种跑法全过）；
+  `cargo test --lib` 1131 绿、`cargo check --examples` 两种配置都绿、
+  `readelf -d` 里没有 libvte、主程序在「没 libvte」下能起来。
+  ⚠️ 迁移时修掉一个真坑：`vte_terminal_new()` 给的是**浮动引用** ⇒
+  `VteTerm::new` 必须先 `g_object_ref_sink`（否则控件挂进容器后句柄一析构就
+  提前 finalize；详见 DECISIONS / RESUME 阶段 221 ⑤）。
 - 项目：**PuTTYPlus**（Rust + GTK4 的 SSH 终端 / SFTP 客户端），
   crate 在仓库根，GitHub 上直接发布（`git push` 即发布）。
 - 版本：**v0.9.13 已发布**（阶段 220）⇒ 下一个补丁版是 **v0.9.14**。
@@ -54,6 +73,10 @@
   **别再拿它当「削字已解决」的证据**。
 
 ## 下一步
+
+- **阶段 221 只剩发版**：代码 / examples / 冒烟 / 验证都做完了（见上面
+  「当前状态」）⇒ **等用户拍板**发 **v0.9.14**（打 tag 前先写
+  `docs/发布说明/v0.9.14.md`；release 会多产「无 vte」变体 tar.gz）。
 
 - 阶段 220 **已发版 v0.9.13**（run 48185782457 四个作业全绿；6 个资产齐全：两个 deb / 两个 tar.gz / Windows 安装包 / SHA256SUMS）⇒ 修好的模态行为已经进到 GitHub Release。
 - 阶段 219 **已发版 v0.9.12**（补丁号）⇒ **GitHub Release 已产出**（run 48082662812

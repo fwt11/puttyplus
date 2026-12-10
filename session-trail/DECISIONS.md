@@ -199,3 +199,55 @@
   ⇒ **护栏升级**：字符串断言 ≠ 行为断言 ⇒ 新增**行为级**单测（真调 `fc-match` 比对
   加配置前/后的差别）+ **负面对照已验**（换回旧实现必红）。
   ⇒ 通用教训：交给外部程序消费的配置文件，必须真的把那个程序跑起来验证。
+
+- 2026-12-11 **阶段 221：libvte 从「硬依赖」改成「运行时可选（dlopen）」**
+  （用户拍板：① 要**运行时**可选——同一个二进制在没装 libvte 的机器上也要能
+  启动；② 同时加一个「无 vte」发布变体）。
+  ⇒ **删掉 `vte4` / `vte4-sys` 依赖**：它们用 pkg-config **硬链接**
+  `libvte-2.91-gtk4.so.0` ⇒ 动态加载器在 `main` 之前就要它 ⇒ 没装的机器上
+  「error while loading shared libraries」，**改 Cargo feature 救不了这一点**
+  （编译期可选只解决「构建机没装」，不解决「运行机没装」）。
+  ⇒ 新增 `src/termview/vteffi.rs`：自己声明用到的三十来个 C 函数，启动时
+  `dlopen` + `dlsym`；**任何一个必需符号取不到 ⇒ 整体判为不可用**
+  （宁可退回 ghostty，也不要半残运行）；用
+  `vte_terminal_get_termprop_string`（0.78+）当**版本下限闸门**
+  （libvte 没有 `vte_get_*_version` 可问）。
+  ⇒ **PTY 层必须一起改**：改造前 Linux 的 `PtySession` 建在 `vte4::Pty` 上
+  （VTE 开 pty、VTE 起子进程）⇒ 只要开终端会话就离不开 libvte。现在**自己
+  `posix_openpt` + `g_spawn_async_with_fds`**（子进程里 `setsid` +
+  `ioctl(TIOCSCTTY)`）⇒ VTE 后端只拿一份 `dup` 出来的 master
+  （`vte_pty_new_foreign_sync`）。
+  ⇒ ⚠️ `G_SPAWN_DO_NOT_REAP_CHILD` 必须加，且**只能有一个收尸的**：VTE 后端
+  走 `vte_terminal_watch_child`（发 `child-exited`），ghostty 后端自己加
+  `glib::child_watch_add_local` 只收尸（退出事件由读线程报）——两处都收会
+  抢 waitpid。
+  ⇒ 打包：deb 的 libvte `Depends` → `Recommends`；**Build-Depends 里删掉**
+  `libvte-2.91-gtk4-dev`（构建不再需要头文件）；release 多产一份
+  `puttyplus-novte-linux-*.tar.gz`（纯 ghostty）。
+  ⇒ 护栏：CI 与 release 各一道 `readelf -d | grep libvte` **必须为空**的闸门；
+  自测环境变量 `PUTTYPLUS_NO_VTE=1` / `PUTTYPLUS_VTE_LIB=<路径>`
+  （指到不存在的文件即可在装了 libvte 的机器上模拟「没装」）。
+  ⇒ **examples**：直接操作 VTE 控件的 7 个（rec_cmp / rec_smoke / rec_echo_smoke /
+  rec_long_smoke / rec_typing_smoke / rec_e2e_smoke / vte_inproc_smoke）标
+  `required-features = ["vte"]`；`ghostty_vt_smoke` 的 VTE 对拍段用
+  `#[cfg(all(target_os="linux", feature="vte"))]` ＋ 运行时 `None` 就跳过；
+  `vte_optional_smoke` **不标**（两种配置都要能编、能跑）。
+
+- 2026-12-11 **阶段 221 补：`VteTerm::new()` 必须先 `g_object_ref_sink`**
+  （迁移 examples 时实测出来的真坑，不是理论推演）。
+  `vte_terminal_new()` 返回的是 **GtkWidget**（`GInitiallyUnowned`）⇒ 那份
+  引用是**浮动**的（谁都不拥有，等容器 `set_child` 时 GTK 才 sink）。
+  ⇒ 直接 `from_glib_full` 接管它 = 谎称「这份引用归我」⇒ 控件挂进容器之后
+  我们这份句柄一析构就 `g_object_unref` ⇒ **容器手里的控件被提前 finalize**
+  （use-after-free）；没挂容器时是 GLib 警告「A floating object was finalized」
+  （`rec_smoke` 里实测到两条）。
+  ⇒ `vte4` crate 原来用 `from_glib_none`（自己再 ref，不 sink）⇒ 不崩，但
+  **没挂容器的终端永远不释放**（泄漏）。
+  ⇒ 决定：`g_object_ref_sink(ptr)` 之后才 `from_glib_full`（浮动的转成我们
+  持有的普通引用；已坐实的再加一份）⇒ 两种情况都拿到**我们自己的一份**。
+  回归护栏：`vte_optional_smoke` 第 ⑥ 步（句柄先 `drop`，再从容器里把控件
+  摸回来接着喂字节）。
+  ⇒ 顺带按 gir 核实过所有权：`vte_terminal_set_pty` 的 pty 与
+  `vte_terminal_search_set_regex` 的 regex 都是 **transfer none**；
+  `vte_pty_new_foreign_sync` 返回 **transfer full** 且**接管 fd** ⇒
+  `VtePty` / `RegexHandle` 现有的 ref/unref 是对的。

@@ -7,7 +7,8 @@
 #
 # 产物：../puttyplus_<版本>_<架构>.deb（放在仓库根目录下）。
 # 依赖：cargo / pkg-config / build-essential / libgtk-4-dev /
-#       libvte-2.91-gtk4-dev / debhelper（dpkg-buildpackage）
+#       debhelper（dpkg-buildpackage）
+#       ⚠️ 阶段 221：不再需要 libvte-2.91-gtk4-dev（运行时 dlopen）
 set -euo pipefail
 
 cd "$(dirname "$(readlink -f "$0")")/.."   # -> 仓库根目录

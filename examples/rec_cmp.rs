@@ -14,13 +14,11 @@
 //!   · 有没有 `x`（退出码）事件
 //!
 //! 运行：cargo run --example rec_cmp -- <输出路径>
-use gtk::gio;
 use gtk::glib;
 use gtk::prelude::*;
 use puttyplus::replay;
-use puttyplus::term;
+use puttyplus::termview::vteffi::VteTerm;
 use std::time::{Duration, Instant};
-use vte4::prelude::*;
 
 const CMD: &str = "seq 1 20";
 
@@ -45,14 +43,19 @@ fn main() {
 
     let win = gtk::Window::new();
     win.set_default_size(900, 500);
-    let t = vte4::Terminal::new();
+    // ⚠️ 阶段 221：libvte 是**运行时可选**的（dlopen）⇒ 建控件 / 交 pty 都要
+    //    先问一句「本机有没有 libvte」。这个对拍工具本来就指着 VTE，
+    //    没有就明说，别悄悄跑成别的后端。
+    let t = VteTerm::new().expect("本机没有可用的 libvte（rec_cmp 是 VTE 对拍工具）");
     t.set_size(80, 24);
     t.set_scrollback_lines(10_000);
-    win.set_child(Some(&t));
+    win.set_child(Some(t.widget()));
     win.present();
 
-    let pty = vte4::Pty::new_sync(vte4::PtyFlags::empty(), None::<&gio::Cancellable>).unwrap();
-    t.set_pty(Some(&pty));
+    // ⚠️ 阶段 221：pty 与子进程**我们自己开**（不再用 `vte4::Pty`）⇒
+    //    VTE 只拿一份 `dup` 出来的 master 去读。
+    let pty = puttyplus::platform::pty::PtySession::new().unwrap();
+    t.set_pty(&pty.vte_pty().expect("本机没有可用的 libvte"));
     // ⚠ 命令**自己带**：别去读什么外部脚本文件（跑的人不一定有，
     // 而且那个文件要是没了，示例就变成了"编译能过、跑起来没输出"）。
     let cmd = format!("sleep 0.6; {CMD}");
@@ -60,16 +63,13 @@ fn main() {
     let argv_ref: Vec<&str> = argv.iter().copied().collect();
     let env: Vec<String> = std::env::vars().map(|(k, v)| format!("{k}={v}")).collect();
     let env_ref: Vec<&str> = env.iter().map(String::as_str).collect();
-    pty.spawn_async(
-        None::<&str>,
-        &argv_ref,
-        &env_ref,
-        glib::SpawnFlags::SEARCH_PATH,
-        || {},
-        -1,
-        None::<&gio::Cancellable>,
-        |_| {},
-    );
+    pty.spawn_async("/", &argv_ref, &env_ref, |res| {
+        // ⚠️ 我们起子进程带了 `G_SPAWN_DO_NOT_REAP_CHILD` ⇒ 得有人收尸，
+        //    否则子进程退出后变僵尸（这个对拍工具不 watch_child）。
+        if let Ok(pid) = res {
+            glib::child_watch_add_local(pid, |_, _| {});
+        }
+    });
 
     pump(50);
     let cols = t.column_count().max(1);

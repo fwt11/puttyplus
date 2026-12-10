@@ -75,3 +75,17 @@
 - [x] 阶段 220：**全项目排查**「从模态对话框里打开非模态窗口」⇒ 只有代理
       管理器这一处（顶栏开的那些工具窗压根点不到 ⇒ 不受影响）
 - [x] 阶段 220：**发版 v0.9.13**（用户 2026-12-09 明确要求「提交，打tag」） ⇒ run 48185782457 四个作业全绿；6 个资产齐全
+
+- [x] 阶段 221：**libvte 运行时可选（dlopen）** —— 库侧改完
+      （新增 `src/termview/vteffi.rs`、重写 `platform/pty.rs` 与 `termview/vte.rs`、
+      `settings::backend_usable` 改运行时探测、删 `vte4` 依赖、加 `vte` 特性）
+- [x] 阶段 221：examples 迁到 `vteffi`（12 个直接用 `vte4` 的冒烟）＋
+      `Cargo.toml` 里给 7 个真依赖 VTE 的加 `required-features = ["vte"]`
+- [x] 阶段 221：补「没装 libvte 也能起」的冒烟（`examples/vte_optional_smoke.rs`，
+      `PUTTYPLUS_NO_VTE=1` / `PUTTYPLUS_VTE_LIB=/nonexistent` 两种模拟全过）
+      ＋ `cargo test --lib`（1131 绿）/ `cargo check --examples`（两种配置）全绿
+- [x] 阶段 221：验证产物**不硬链接** libvte（`readelf -d` 为空）；顺手修掉
+      **浮动引用**坑（`VteTerm::new` 先 `g_object_ref_sink`，见 DECISIONS）
+- [ ] 阶段 221：**发版 v0.9.14**（等用户拍板；打 tag 前要写
+      `docs/发布说明/<tag>.md`；deb 的 libvte 已降级成 Recommends，
+      release 会多产「无 vte」变体 tar.gz）

@@ -2668,15 +2668,15 @@ pub(crate) fn new_term_backend() -> TermView {
         }
     }
     if forced.eq_ignore_ascii_case("vte") {
-        // ⚠️ **VTE 只有 Linux 有**（Windows 上 `vte4-sys` 编不过）。
-        #[cfg(target_os = "linux")]
+        // ⚠️ 阶段 221：VTE 是**运行时**可选的（dlopen）⇒ 「编进去了」≠「本机有」。
+        #[cfg(all(target_os = "linux", feature = "vte"))]
         {
-            return TermView::new();
+            if let Some(t) = TermView::new_vte() {
+                return t;
+            }
         }
-        #[cfg(not(target_os = "linux"))]
-        {
-            eprintln!("PP_TERM_BACKEND=vte 但本平台没有 VTE（只有 ghostty）");
-        }
+        // ⚠️ 说了要用 VTE 却用不了 ⇒ 说清楚，别静默换一个后端
+        eprintln!("PP_TERM_BACKEND=vte 但本机没有可用的 libvte（退回默认后端）");
     }
 
     // ② **设置项**（2026-11-10，用户拍板）：两个后端都编进了同一个二进制
@@ -2817,7 +2817,9 @@ pub fn backend_supports_inproc() -> bool {
     match crate::settings::effective_term_backend() {
         crate::settings::BACKEND_GHOSTTY => cfg!(feature = "ghostty"),
         // ⚠️ **阶段 B2**：VTE 也能用进程内 SSH 了（假 pty 接入）。
-        crate::settings::BACKEND_VTE => cfg!(target_os = "linux"),
+        // ⚠️ 阶段 221：改成**运行时**判（`effective_term_backend()` 走到这一项
+        //    说明本机确实有 libvte；假 pty 那层也编进去了）。
+        crate::settings::BACKEND_VTE => crate::termview::vte_available(),
         _ => false,
     }
 }

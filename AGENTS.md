@@ -3,7 +3,8 @@
 PuTTY 兼容的 SSH 终端 + SFTP 图形客户端，**双实现并存且功能必须保持一致**：
 
 - **仓库根就是 crate**（`Cargo.toml` / `src/` / `examples/` / `debian/` / `tools/` /
-  `docs/`）—— Rust 主线（GTK4 + vte4 + russh + russh-sftp），lib+bin 结构，885 个单测。
+  `docs/`）—— Rust 主线（GTK4 + russh + russh-sftp；**libvte 运行时可选**，
+  阶段 221 起不再依赖 `vte4` crate），lib+bin 结构，885 个单测。
   ⚠️ **2026-11-01 起没有 `rust/` 子目录了**：本仓库**直接就是** GitHub 上的发布
   仓库（`git@github.com:fwt11/puttyplus.git`），改完 push 即发布。
 - `c/` — 对照基线。C（GTK3 + VTE + libssh），**已冻结**（Rust 的功能改动不再反向
@@ -34,8 +35,22 @@ export ZIG=$HOME/.cache/puttyplus-zig/bin/zig
 ```
 
 ⇒ **每个阶段的第一条命令都要先 export 这个**（新开的 shell 不会自动有）。
-⚠️ **Windows 上不能 `--no-default-features`**（那儿没有 VTE，终端后端
-只能是 ghostty ⇒ 关掉就编不过）；Linux 上可以（省 Zig）。
+⚠️ **Windows 上不能关 `ghostty`**（那儿没有 VTE，终端后端只能是它 ⇒
+关掉就编不过）；Linux 上可以（省 Zig）。
+
+⚠️ **阶段 221（2026-12-11）：libvte 变成运行时可选** —— 不再依赖 `vte4`
+crate（它硬链接 `libvte-2.91-gtk4.so.0` ⇒ 没装 libvte 的机器上程序根本
+起不来）。改成启动时 `dlopen`（`src/termview/vteffi.rs`）⇒ **没装 libvte
+也能启动**，自动退回 ghostty。特性 `vte`（默认开）只决定编不编那层 dlopen
+绑定；`--no-default-features --features ghostty` = 「无 vte」变体。
+构建**不再需要** `libvte-2.91-gtk4-dev`；CI 与 release 都有闸门：**产物里
+不许出现 libvte 的 NEEDED 项**（`readelf -d`）。
+
+⚠️ 直接操作 VTE 控件的 **7 个 example 标了 `required-features = ["vte"]`**
+（`vte_optional_smoke` **故意不标**：两种配置都要能编、能跑）；
+`vteffi::VteTerm::new` 里**先 `g_object_ref_sink` 再 `from_glib_full`** ——
+`vte_terminal_new()` 给的是**浮动引用**，直接接管会让挂进容器的控件被提前
+finalize（详见 RESUME.md 阶段 221 的 ⑤）。
 
 ```bash
 cargo build --release && cargo test --lib        # Rust（release 已带 strip/LTO/ring 配置）
@@ -48,6 +63,9 @@ bash tools/cli_contract_check.sh              # 命令行契约对照黄金基�
 bash tools/build_deb.sh                        # 打 deb 包（产物在仓库根目录）
 bash tools/clean_build.sh                     # 回收构建产物（examples/incremental；见下）
 bash tools/disk_hygiene_check.sh              # 构建产物卫生检查（防裸 cargo test 复发）
+readelf -d target/debug/puttyplus | grep libvte    # ⚠️ 阶段 221：必须**为空**（不硬链接 libvte）
+PUTTYPLUS_NO_VTE=1 PUTTYPLUS_EXPECT_NO_VTE=1 \
+    xvfb-run -a cargo run --example vte_optional_smoke   # 模拟「系统没装 libvte」也要能起
 xvfb-run -a cargo run --example db_ui_smoke         # 数据库工作台 GUI 冒烟（不连库）
 xvfb-run -a cargo run --example db_conn_smoke       # 数据库连接树冒烟（多连接/树形/老格式）
 xvfb-run -a cargo run --example db_ui_e2e -- <ssh_host> <ssh_port> <ssh_user> \

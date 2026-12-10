@@ -1,12 +1,13 @@
 #!/usr/bin/make -f
 # 把 Rust 主线打成 deb（在本目录上一级即 rust/ 里执行）：
 #     dpkg-buildpackage -us -uc -b
-# 构建依赖：cargo / pkg-config / build-essential / libgtk-4-dev /
-#            libvte-2.91-gtk4-dev
+# 构建依赖：cargo / pkg-config / build-essential / libgtk-4-dev
+#            （⚠️ 阶段 221：**不需要** libvte-2.91-gtk4-dev 了 —— libvte
+#             改成运行时 dlopen，产物不硬链接它）
 #
 # release profile（Cargo.toml）已带 strip + fat LTO + opt-level=s +
 # panic=abort，产物是单文件、静态打进 SSH/crypto 实现，不依赖
-# libssh/libcrypto，只需 GTK4 / VTE4 运行库。
+# libssh/libcrypto，只需 GTK4 运行库（libvte 是**可选**的运行时增强）。
 
 export DEB_BUILD_MAINT_OPTIONS = hardening=+all
 

@@ -62,12 +62,15 @@ jobs:
           #    libgl1-mesa-dri —— GSK 的软件渲染后备，headless 下要它；
           #    xauth —— **Debian 的 xvfb 包不依赖它**，而 xvfb-run 找不到
           #      xauth 就直接 exit 3（"xauth command not found"）。
+          #    libvte-2.91-gtk4-0（**运行时库**，阶段 221 起构建**不需要**它的
+          #      开发包）—— 留着是为了让 VTE 后端那条路的冒烟也能跑；装不装
+          #      都不影响构建（libvte 改成运行时 dlopen 了）。
           #    xdotool —— **真鼠标事件**（阶段 220 加）：模态 grab 的 bug 出在
           #      **事件投递**那一层 ⇒ `emit_clicked()` 那种「程序内部
           #      直接触发」**测不到** ⇒ 必须能发真 X 事件（`proxy_modal_smoke`）。
           apt-get install -y --no-install-recommends \
             git ca-certificates curl build-essential pkg-config \
-            libgtk-4-dev libvte-2.91-gtk4-dev \
+            libgtk-4-dev libvte-2.91-gtk4-0 \
             libudev-dev \
             openssh-client \
             fontconfig fonts-dejavu-core fonts-noto-cjk \
@@ -246,7 +249,9 @@ jobs:
           rustc --version || echo "!! 没有 rustc"
           cargo --version || echo "!! 没有 cargo"
           pkg-config --modversion gtk4 || echo "!! 找不到 gtk4.pc"
-          pkg-config --modversion vte-2.91-gtk4 || echo "!! 找不到 vte-2.91-gtk4.pc"
+          # ⚠️ 阶段 221：构建**不用** vte 的 pkg-config 了（运行时 dlopen）⇒
+          #    这里改成看运行时库在不在（诊断用，不拖红 CI）。
+          ldconfig -p | grep -m1 'libvte-2.91-gtk4' || echo "!! 本机没有 libvte 运行时库（VTE 后端会退回 ghostty）"
           "$ZIG" version || echo "!! 没有 zig"
           echo "HOME=$HOME"
           echo "PATH=$PATH"
@@ -303,6 +308,19 @@ jobs:
             exit "$rc"
           fi
           echo "编译成功"
+
+      - name: 回归闸门：产物**不许**硬链接 libvte
+        # ⚠️ 阶段 221 的核心承诺：**系统上没有 libvte 也能启动** ⇒ 产物里
+        #    绝不能出现 libvte 的 NEEDED 项（否则动态加载器在 main 之前就
+        #    拒启，用户看到的还是「error while loading shared libraries」）。
+        run: |
+          set -euo pipefail
+          if readelf -d target/release/puttyplus | grep -qi 'libvte'; then
+            echo "::error::产物硬链接了 libvte（阶段 221 之后不允许）"
+            readelf -d target/release/puttyplus | grep -i vte
+            exit 1
+          fi
+          echo "OK：产物没有 libvte 的动态依赖（运行时 dlopen）"
 
       - name: 上传编译日志（失败时）
         # ⚠️ **注解可能被截断**（GitHub 对单条注解有长度上限）⇒ **再留一份
@@ -381,6 +399,12 @@ jobs:
               "$(grep -E '^test result:' /tmp/test.log | sed 's/%/%25/g' | tr '\n' '%0A')"
             exit 1
           }
+
+      - name: 「无 vte」变体也得能编（--no-default-features --features ghostty）
+        # ⚠️ 阶段 221：发布里有「纯 ghostty」变体（编译期就不编 dlopen 那层）
+        #    ⇒ 平时默认特性全绿、变体编不过 = 发版当天才炸 ⇒ 这里提前拦。
+        #    只做 check（不链接），很快。
+        run: cargo check --lib --locked --no-default-features --features ghostty
 
       - name: 编译全部 example（158 个冒烟都得能编）
         # ⚠️ **为什么单独一步**：单测（`cargo test --lib`）与 `cargo build

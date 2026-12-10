@@ -3,16 +3,30 @@
 //! ## 为什么要有这一层
 //!
 //! 终端会话是「**跑一个 ssh 子进程，把它的输出接到终端上**」：
-//! - Linux：`forkpty`（VTE 自带的 `vte::Pty`）；
+//! - Linux：**自己开 pty**（`posix_openpt` 那套）+ 自己起子进程；
 //! - Windows：**ConPTY**（阶段 C4）——Windows 上**没有** forkpty，
 //!   跑交互式子进程必须走 ConPTY。
 //!
 //! 这两者的 API 差得远 ⇒ 统一收口在这里，应用层（`term.rs`）只管
 //! 「起会话、读输出、写输入、问它是不是 raw 了」。
 //!
+//! ## ⚠️ 阶段 221：Linux 的 PTY 层**不再依赖 libvte**
+//!
+//! 改造前 Linux 的 `PtySession` 是**建在 `vte4::Pty` 上的**（VTE 开 pty、
+//! VTE 起子进程）⇒ 只要程序要用终端会话，就得硬链接 libvte ⇒ 没装
+//! libvte 的机器上**程序根本起不来**。
+//!
+//! 现在：**pty 与子进程都由我们自己来**（POSIX 那套 + glib 的
+//! `g_spawn_async_with_fds`）⇒ **libvte 变成纯粹的「终端控件」**，
+//! 运行时可选（见 `termview::vteffi`）：
+//!
+//! - **VTE 后端**：我们 `dup` 一份 master fd 交给 VTE
+//!   （`vte_pty_new_foreign_sync`），VTE 自己读它；
+//! - **ghostty 后端**：我们自己起读线程（`spawn_reader`）喂给内核。
+//!
 //! ## Linux 上的两个坑（都保留原有行为）
 //!
-//! 1. **spawn 之前要把 pty 交给终端控件**（`set_pty`）——VTE 自己读 master。
+//! 1. **spawn 之前要把 pty 交给终端控件**（VTE 后端）——VTE 自己读 master。
 //! 2. **pty 的 master 与 slave 共用同一份 termios**：ssh 认证通过后把
 //!    slave 切到 raw，master 的 `c_lflag` 同步变了 ⇒ 拿 master fd 查就行。
 //!
@@ -32,7 +46,7 @@ use std::io;
 /// 当指针存）⇒ 同一个 `glib::Pid` 在两个平台上**内部类型不一样**
 /// ⇒ 任何 `glib::Pid(整数)` 的写法在 Windows 上都编不过（E0308）。
 ///
-/// ⇒ Linux 上就是 `glib::Pid`（VTE 的 `spawn_async` 直接给这个）；
+/// ⇒ Linux 上就是 `glib::Pid`（`child_watch_add` 要它）；
 ///    别的平台自己用 `u32` 表示（ghostty 后端不看它 ⇒ 值无所谓）。
 #[cfg(target_os = "linux")]
 pub type ChildPid = glib::Pid;
@@ -45,7 +59,16 @@ pub type ChildPid = u32;
 #[cfg(target_os = "linux")]
 #[derive(Clone)]
 pub struct PtySession {
-    pty: vte4::Pty,
+    inner: std::sync::Arc<PtyInner>,
+}
+
+/// Linux PTY 的**共享**内容（克隆出来的会话指着同一对 fd）。
+#[cfg(target_os = "linux")]
+struct PtyInner {
+    /// master 端（我们一直拿着：读 / 写 / 查 termios / 设窗口大小）。
+    master: std::os::fd::OwnedFd,
+    /// slave 的路径（起子进程时现开，用完立刻关）。
+    slave_path: std::ffi::CString,
 }
 
 /// 一个 PTY 会话。
@@ -72,22 +95,42 @@ impl PtySession {
         // ⇒ 没设过就是 NULL ⇒ `g_utf8_make_valid(NULL)` ⇒
         // **每开一个终端都喷一条 GLib-CRITICAL**。
         //
-        // ⇒ 放在这里而不是只放在 `main` 里：**所有**开 pty 的路径
-        // （主程序 + 各个冒烟示例）都从这里过 ⇒ 一处设，处处生效。
-        // 详见 `crate::util::init_prgname`。
+        // ⚠️ 阶段 221：子进程**不再由 VTE 起**了，但程序名该设还得设
+        // （别处也可能用到，且设了没坏处）。
         crate::util::init_prgname();
-        let pty = vte4::Pty::new_sync(vte4::PtyFlags::empty(), None::<&gtk::gio::Cancellable>)
-            .map_err(|e| io::Error::other(e.to_string()))?;
-        Ok(Self { pty })
+        let (master, slave_path) = open_pty_master()?;
+        Ok(Self {
+            inner: std::sync::Arc::new(PtyInner { master, slave_path }),
+        })
     }
 
-    /// VTE 后端要用的那个 `vte::Pty`（**只有 VTE 后端能调**）。
-    #[cfg(target_os = "linux")]
-    pub fn vte_pty(&self) -> &vte4::Pty {
-        &self.pty
+    /// master 端的 fd（**只读**用途：查 termios / 设窗口大小）。
+    pub fn master_fd(&self) -> std::os::fd::RawFd {
+        use std::os::fd::AsRawFd;
+        self.inner.master.as_raw_fd()
+    }
+
+    /// **VTE 后端要用的那个 `VtePty`**（只有 VTE 后端能调）。
+    ///
+    /// ⚠️ 交给 VTE 的是一份 **`dup` 出来的** master：VTE 接管那个 fd
+    /// （finalize 时关它），我们自己那份照旧留着（`is_raw` / `write` /
+    /// `set_size` 都要用）。
+    ///
+    /// 返回 `None` = 本机没有可用的 libvte（见 `termview::vteffi`）。
+    #[cfg(feature = "vte")]
+    pub fn vte_pty(&self) -> Option<crate::termview::vteffi::VtePty> {
+        // SAFETY：dup 出来的 fd 归我们，转手交给 VtePty（它接管所有权）。
+        let fd = unsafe { libc::dup(self.master_fd()) };
+        if fd < 0 {
+            return None;
+        }
+        crate::termview::vteffi::VtePty::from_fd(fd)
     }
 
     /// 起子进程（异步）。回调拿到子进程 pid。
+    ///
+    /// ⚠️ 回调**不在调用栈上立刻跑**（推到主循环下一轮）——保持与改造前
+    /// 「VTE 的 spawn 是 GTask 异步」一致的时序，别让上层依赖的顺序翻车。
     pub fn spawn_async(
         &self,
         cwd: &str,
@@ -95,16 +138,112 @@ impl PtySession {
         env: &[&str],
         cb: impl FnOnce(Result<ChildPid, String>) + 'static,
     ) {
-        self.pty.spawn_async(
-            Some(cwd),
-            argv,
-            env,
-            gtk::glib::SpawnFlags::SEARCH_PATH,
-            || {},
-            -1,
-            None::<&gtk::gio::Cancellable>,
-            move |res| cb(res.map_err(|e| e.to_string())),
-        );
+        let res = self.spawn_now(cwd, argv, env);
+        gtk::glib::idle_add_local_once(move || cb(res));
+    }
+
+    /// 真正起子进程（同步）。
+    ///
+    /// ## 为什么用 glib 的 `g_spawn_async_with_fds`
+    ///
+    /// 与改造前（VTE 内部也是走 glib 的 spawn）**同一套语义**：
+    /// `G_SPAWN_SEARCH_PATH`（按 `PATH` 找程序）、环境变量整体替换、
+    /// 工作目录、**子进程里把 >2 的 fd 全关掉**（别把我们的 socket / GTK
+    /// 句柄漏给 ssh）。
+    ///
+    /// ## 控制终端怎么给
+    ///
+    /// `stdin/stdout/stderr` 都给**slave fd**（glib 负责 dup2 到 0/1/2），
+    /// `child_setup` 里只做两件事：`setsid()` + `ioctl(0, TIOCSCTTY)`
+    /// ⇒ 子进程成为**会话首进程**且**这个 pty 是它的控制终端**。
+    ///
+    /// ## ⚠️ `G_SPAWN_DO_NOT_REAP_CHILD`
+    ///
+    /// 不让 glib 自动收尸 ⇒ 由**看子进程的那一方**收：
+    /// VTE 后端走 `vte_terminal_watch_child`（发 `child-exited`），
+    /// ghostty 后端走 `glib::child_watch_add_local`（只收尸，
+    /// 退出事件由读线程报）。
+    fn spawn_now(&self, cwd: &str, argv: &[&str], env: &[&str]) -> Result<ChildPid, String> {
+        use std::ffi::{c_char, c_void, CString};
+        use std::os::fd::AsRawFd;
+
+        if argv.is_empty() {
+            return Err("argv 为空".into());
+        }
+        let cwd_c = CString::new(cwd).map_err(|e| format!("工作目录非法：{e}"))?;
+        let argv_c: Vec<CString> = argv
+            .iter()
+            .map(|s| CString::new(*s).map_err(|e| format!("argv 含 NUL：{e}")))
+            .collect::<Result<_, _>>()?;
+        let env_c: Vec<CString> = env
+            .iter()
+            .map(|s| CString::new(*s).map_err(|e| format!("env 含 NUL：{e}")))
+            .collect::<Result<_, _>>()?;
+
+        let mut argv_ptrs: Vec<*mut c_char> =
+            argv_c.iter().map(|s| s.as_ptr() as *mut c_char).collect();
+        argv_ptrs.push(std::ptr::null_mut());
+        let mut env_ptrs: Vec<*mut c_char> =
+            env_c.iter().map(|s| s.as_ptr() as *mut c_char).collect();
+        env_ptrs.push(std::ptr::null_mut());
+
+        // slave：现开一个，用完**必须关掉**（否则子进程退出后 master 读
+        // 不到 EOF/EIO ⇒ 「子进程没了」永远检测不出来）。
+        // SAFETY：路径是我们自己 ptsname_r 拿到的。
+        let slave = unsafe { libc::open(self.inner.slave_path.as_ptr(), libc::O_RDWR) };
+        if slave < 0 {
+            return Err(format!(
+                "打开 pty slave 失败：{}",
+                io::Error::last_os_error()
+            ));
+        }
+
+        let mut pid: libc::c_int = 0;
+        let mut err: *mut gtk::glib::ffi::GError = std::ptr::null_mut();
+        let flags = gtk::glib::ffi::G_SPAWN_SEARCH_PATH
+            | gtk::glib::ffi::G_SPAWN_DO_NOT_REAP_CHILD;
+        // SAFETY：argv/envp 都是 NULL 结尾的 C 串数组；slave fd 有效；
+        //         child_setup 只碰 fd 0（glib 已经把 slave dup2 到 0/1/2）。
+        let ok = unsafe {
+            gtk::glib::ffi::g_spawn_async_with_fds(
+                cwd_c.as_ptr(),
+                argv_ptrs.as_mut_ptr(),
+                env_ptrs.as_mut_ptr(),
+                flags,
+                Some(child_setup_ctty),
+                std::ptr::null_mut::<c_void>(),
+                &mut pid,
+                slave,
+                slave,
+                slave,
+                &mut err,
+            )
+        };
+        // ⚠️ 无论成败，父进程里的 slave fd 都要关（子进程已经有自己那份）。
+        // SAFETY：slave 是上面打开的 fd，父进程不再需要它。
+        unsafe { libc::close(slave) };
+
+        if ok == 0 {
+            let msg = if err.is_null() {
+                "起子进程失败".to_string()
+            } else {
+                // SAFETY：err 是 glib 填的 GError*，读完必须 g_error_free。
+                let m = unsafe {
+                    let m = if (*err).message.is_null() {
+                        String::new()
+                    } else {
+                        std::ffi::CStr::from_ptr((*err).message)
+                            .to_string_lossy()
+                            .into_owned()
+                    };
+                    gtk::glib::ffi::g_error_free(err);
+                    m
+                };
+                format!("起子进程失败：{m}")
+            };
+            return Err(msg);
+        }
+        Ok(gtk::glib::Pid(pid))
     }
 
     /// 本地行规程是不是已经切到 **raw 模式**（ICANON / ECHO 关掉）。
@@ -113,30 +252,20 @@ impl PtySession {
     /// （屏幕上凭空多一行命令）并**缓冲**，等切了 raw 才转发给远端 ——
     /// 那会儿远端可能还停在登录流程里，命令就被吃掉了。
     pub fn is_raw(&self) -> bool {
-        #[cfg(unix)]
-        {
-            use std::os::fd::AsRawFd;
-            let mut tio: libc::termios = unsafe { std::mem::zeroed() };
-            // SAFETY：`tio` 是本函数栈上的零初始化结构；fd 由 pty 持有且有效；
-            // `tcgetattr` 只往里写，不读未初始化内存。
-            let rc = unsafe { libc::tcgetattr(self.pty.fd().as_raw_fd(), &mut tio) };
-            if rc != 0 {
-                // 取不到 ⇒ 当作还没切 raw（宁可多等，也别写出本地回显的噪声）
-                return false;
-            }
-            tio.c_lflag & libc::ICANON == 0 && tio.c_lflag & libc::ECHO == 0
+        let mut tio: libc::termios = unsafe { std::mem::zeroed() };
+        // SAFETY：`tio` 是本函数栈上的零初始化结构；fd 由 pty 持有且有效；
+        // `tcgetattr` 只往里写，不读未初始化内存。
+        let rc = unsafe { libc::tcgetattr(self.master_fd(), &mut tio) };
+        if rc != 0 {
+            // 取不到 ⇒ 当作还没切 raw（宁可多等，也别写出本地回显的噪声）
+            return false;
         }
-        #[cfg(not(unix))]
-        {
-            // ConPTY 没有本地行规程 ⇒ 不存在「本地回显 + 缓冲」
-            true
-        }
+        tio.c_lflag & libc::ICANON == 0 && tio.c_lflag & libc::ECHO == 0
     }
 
     /// 写给子进程（用户敲的键）。
     pub fn write(&self, bytes: &[u8]) -> io::Result<()> {
-        use std::os::fd::AsRawFd;
-        let fd = self.pty.fd().as_raw_fd();
+        let fd = self.master_fd();
         let mut off = 0usize;
         while off < bytes.len() {
             // SAFETY：fd 由 pty 持有且有效；buf 是本函数的切片。
@@ -155,6 +284,22 @@ impl PtySession {
             if err.kind() == io::ErrorKind::Interrupted {
                 continue;
             }
+            if err.kind() == io::ErrorKind::WouldBlock {
+                // ⚠️ VTE 接管过 master 之后会把**同一个 open file description**
+                // 设成非阻塞（我们 dup 出去的那份共享标志位）⇒ 写满缓冲时
+                // 会 EAGAIN ⇒ 等可写再写，别把用户的输入丢了。
+                let mut pfd = libc::pollfd {
+                    fd,
+                    events: libc::POLLOUT,
+                    revents: 0,
+                };
+                // SAFETY：pfd 是栈上的结构；poll 只往 revents 写。
+                let rc = unsafe { libc::poll(&mut pfd, 1, 100) };
+                if rc < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                    return Err(io::Error::last_os_error());
+                }
+                continue;
+            }
             return Err(err);
         }
         Ok(())
@@ -165,14 +310,13 @@ impl PtySession {
     /// ⚠️ **只有 ghostty 后端才调**（VTE 自己读 master，两边抢着读
     /// 会把输出撕成两半）。
     pub fn spawn_reader(&self, on_data: Box<dyn Fn(&[u8]) + Send + 'static>) -> io::Result<()> {
-        use std::os::fd::AsRawFd;
-        let fd = self.pty.fd().as_raw_fd();
+        let fd = self.master_fd();
         std::thread::Builder::new()
             .name("pp-pty-reader".into())
             .spawn(move || {
                 let mut buf = [0u8; 8192];
                 loop {
-                    // ⚠️⚠️ **master fd 是非阻塞的**（VTE 建 pty 时就这么设的，
+                    // ⚠️⚠️ **master fd 可能是非阻塞的**（VTE 建 pty 时就那么设的，
                     // 因为它自己是用事件轮询读的）⇒ 直接 `read` 会立刻返回
                     // **EAGAIN**，一个字节都读不到。
                     // ⇒ 先 `poll` 等有数据（或挂断）再读。
@@ -224,8 +368,6 @@ impl PtySession {
     /// 80×24 排版）。VTE 后端不用管（VTE 自己设），ghostty 后端必须
     /// 自己在尺寸变化时调。
     pub fn set_size(&self, cols: u16, rows: u16) -> io::Result<()> {
-        use std::os::fd::AsRawFd;
-        let fd = self.pty.fd().as_raw_fd();
         let ws = libc::winsize {
             ws_row: rows,
             ws_col: cols,
@@ -233,11 +375,23 @@ impl PtySession {
             ws_ypixel: 0,
         };
         // SAFETY：`ws` 是栈上的零初始化结构；fd 有效。
-        let rc = unsafe { libc::ioctl(fd, libc::TIOCSWINSZ, &ws) };
+        let rc = unsafe { libc::ioctl(self.master_fd(), libc::TIOCSWINSZ, &ws) };
         if rc != 0 {
             return Err(io::Error::last_os_error());
         }
         Ok(())
+    }
+}
+
+/// `child_setup`：**在子进程里**跑（glib 已经把 slave dup2 到 0/1/2）。
+///
+/// ⚠️ 这里只能调**异步信号安全**的函数（`setsid` / `ioctl` 都是）。
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn child_setup_ctty(_data: *mut std::ffi::c_void) {
+    // SAFETY：子进程里，fd 0 是 pty 的 slave。
+    unsafe {
+        libc::setsid();
+        libc::ioctl(0, libc::TIOCSCTTY, 0);
     }
 }
 
@@ -257,7 +411,7 @@ impl PtySession {
 /// ⇒ 自己开**一对** fd（`posix_openpt` + `grantpt` + `unlockpt` +
 /// `ptsname_r` + `open`）：
 ///
-/// - **master 交给 VTE**（`vte4::Pty::foreign_sync`）⇒ 它往里写键盘
+/// - **master 交给 VTE**（`vte_pty_new_foreign_sync`）⇒ 它往里写键盘
 ///   字节、从里面读显示内容；
 /// - **slave 留给我们** ⇒ 从里面读出来的就是「用户敲的键」⇒ 转给 SSH。
 ///
@@ -278,19 +432,19 @@ impl PtySession {
 /// - `ISIG` 不关 ⇒ Ctrl-C 变成本地信号（本地没有前台进程组，信号
 ///   没人收 ⇒ 远程根本收不到中断）。
 ///
-/// ⚠️ **只能建在 GTK 主线程**（`vte4::Pty::foreign_sync` 内部有
+/// ⚠️ **只能建在 GTK 主线程**（VTE 的 `foreign_sync` 内部有
 ///    `assert_initialized_main_thread!`）⇒ 别在单测里建（单测跑在
 ///    工作线程上 ⇒ 会 panic）⇒ 用 `examples/vte_inproc_smoke.rs` 验。
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "vte"))]
 pub struct FakePty {
     /// VTE 接管的那一半（master）。
-    vte: vte4::Pty,
+    vte: crate::termview::vteffi::VtePty,
     /// 我们这一半（slave）+ 停止标志（读线程用）。
     inner: std::sync::Arc<FakeInner>,
 }
 
 /// 假 pty 的**可共享部分**（读线程拿一份 `Arc` ⇒ 主体被丢了也不影响它）。
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "vte"))]
 struct FakeInner {
     /// slave 端（读键盘字节）。
     slave: std::os::fd::OwnedFd,
@@ -298,16 +452,17 @@ struct FakeInner {
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "vte"))]
 impl FakePty {
     /// 开一对 pty，把 **master 交给 VTE**。
     pub fn new() -> io::Result<Self> {
-        use std::os::fd::AsRawFd;
+        use std::os::fd::{AsRawFd, IntoRawFd};
         let (master, slave) = open_pty_pair()?;
         set_raw_termios(slave.as_raw_fd())?;
-        // ⚠️ **master 交给 VTE 之后就不能再自己关它**（VTE finalize 时关）。
-        let vte = vte4::Pty::foreign_sync(master, None::<&gtk::gio::Cancellable>)
-            .map_err(|e| io::Error::other(e.to_string()))?;
+        // ⚠️ **master 交给 VTE 之后就不能再自己关它**（VTE finalize 时关）
+        //    ⇒ `into_raw_fd` 把所有权转出去。
+        let vte = crate::termview::vteffi::VtePty::from_fd(master.into_raw_fd())
+            .ok_or_else(|| io::Error::other("本机没有可用的 libvte（假 pty 交不出 master）"))?;
         Ok(Self {
             vte,
             inner: std::sync::Arc::new(FakeInner {
@@ -317,8 +472,8 @@ impl FakePty {
         })
     }
 
-    /// VTE 那边要用的那个 `vte::Pty`（**master**）。
-    pub fn vte_pty(&self) -> &vte4::Pty {
+    /// VTE 那边要用的那个 `VtePty`（**master**）。
+    pub fn vte_pty(&self) -> &crate::termview::vteffi::VtePty {
         &self.vte
     }
 
@@ -403,15 +558,15 @@ impl FakePty {
     }
 }
 
-/// 开一对 pty（**master** + **slave**）。
+/// 开一个 pty 的 **master**（拿到 master fd + slave 的路径）。
 ///
 /// ⚠️ **不用 `openpty`**：它在 **libutil** 里（老 glibc 要 `-lutil`，
 ///    Rust 的 `libc` crate 不会自动加这个链接参数）⇒ 用 POSIX 那套
-///    （`posix_openpt` + `grantpt` + `unlockpt` + `ptsname_r` + `open`），
+///    （`posix_openpt` + `grantpt` + `unlockpt` + `ptsname_r`），
 ///    全在 libc 本身里。
 #[cfg(target_os = "linux")]
-fn open_pty_pair() -> io::Result<(std::os::fd::OwnedFd, std::os::fd::OwnedFd)> {
-    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+fn open_pty_master() -> io::Result<(std::os::fd::OwnedFd, std::ffi::CString)> {
+    use std::os::fd::{FromRawFd, OwnedFd};
     // SAFETY：只是打开 /dev/ptmx，返回的 fd 由我们自己接管。
     let master = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY) };
     if master < 0 {
@@ -419,6 +574,7 @@ fn open_pty_pair() -> io::Result<(std::os::fd::OwnedFd, std::os::fd::OwnedFd)> {
     }
     // SAFETY：master 是上面拿到的有效 fd。
     let master = unsafe { OwnedFd::from_raw_fd(master) };
+    use std::os::fd::AsRawFd;
     // SAFETY：fd 有效。
     if unsafe { libc::grantpt(master.as_raw_fd()) } != 0 {
         return Err(io::Error::last_os_error());
@@ -434,8 +590,16 @@ fn open_pty_pair() -> io::Result<(std::os::fd::OwnedFd, std::os::fd::OwnedFd)> {
         return Err(io::Error::from_raw_os_error(rc));
     }
     // SAFETY：ptsname_r 写的是 NUL 结尾的路径。
-    let path = unsafe { std::ffi::CStr::from_ptr(name.as_ptr()) };
-    // SAFETY：path 是有效的路径字符串（带 NUL）。
+    let path = unsafe { std::ffi::CStr::from_ptr(name.as_ptr()) }.to_owned();
+    Ok((master, path))
+}
+
+/// 开一对 pty（**master** + **slave**）—— 假 pty 用（两边都要留）。
+#[cfg(all(target_os = "linux", feature = "vte"))]
+fn open_pty_pair() -> io::Result<(std::os::fd::OwnedFd, std::os::fd::OwnedFd)> {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    let (master, path) = open_pty_master()?;
+    // SAFETY：path 是 ptsname_r 给的有效路径（带 NUL）。
     let slave = unsafe { libc::open(path.as_ptr(), libc::O_RDWR | libc::O_NOCTTY) };
     if slave < 0 {
         return Err(io::Error::last_os_error());
@@ -448,7 +612,7 @@ fn open_pty_pair() -> io::Result<(std::os::fd::OwnedFd, std::os::fd::OwnedFd)> {
 ///
 /// ⚠️ 切成 raw 之后：`ICANON`/`ECHO`/`ISIG`/`OPOST` 全关 ⇒
 ///    「敲键即发、不回显、Ctrl-C 当字节送远程、远程字节原样显示」。
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "vte"))]
 fn set_raw_termios(fd: std::os::fd::RawFd) -> io::Result<()> {
     let mut tio: libc::termios = unsafe { std::mem::zeroed() };
     // SAFETY：tio 是本函数栈上的零初始化结构；fd 有效；`tcgetattr` 只往里写。

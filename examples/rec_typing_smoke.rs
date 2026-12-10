@@ -14,8 +14,8 @@ use gtk::glib;
 use gtk::prelude::*;
 use puttyplus::replay;
 use puttyplus::term;
+use puttyplus::termview::vteffi::VteTerm;
 use std::time::{Duration, Instant};
-use vte4::prelude::*;
 
 fn pump(ms: u64) {
     let ctx = glib::MainContext::default();
@@ -51,7 +51,7 @@ fn plain(s: &str) -> String {
 }
 
 /// 取终端前 `n` 行的可见文字。
-fn screen(t: &vte4::Terminal, n: i64) -> Vec<String> {
+fn screen(t: &VteTerm, n: i64) -> Vec<String> {
     (0..n)
         .map(|r| {
             puttyplus::termview::vte::ansi_rows(t, r, r)
@@ -66,10 +66,11 @@ fn screen(t: &vte4::Terminal, n: i64) -> Vec<String> {
 fn replay_screen(cast: &replay::Cast, rows: i64) -> Vec<String> {
     let win = gtk::Window::new();
     win.set_default_size(900, 500);
-    let vt = vte4::Terminal::new();
+    // ⚠️ 阶段 221：libvte 是**运行时可选**的（dlopen）⇒ 没有就明说。
+    let vt = VteTerm::new().expect("本机没有可用的 libvte（回放端就是真 VTE）");
     vt.set_size(cast.cols.max(1), rows.max(1));
     vt.set_scrollback_lines(10_000);
-    win.set_child(Some(&vt));
+    win.set_child(Some(vt.widget()));
     win.present();
     pump(120);
     for ev in &cast.events {
@@ -109,10 +110,10 @@ fn main() {
     /* ================= 第一段：一个字一个字地敲 ================= */
     let win = gtk::Window::new();
     win.set_default_size(900, 500);
-    let t = vte4::Terminal::new();
+    let t = VteTerm::new().expect("本机没有可用的 libvte（rec_typing_smoke 验的是真 VTE）");
     t.set_size(80, 24);
     t.set_scrollback_lines(10_000);
-    win.set_child(Some(&t));
+    win.set_child(Some(t.widget()));
     win.present();
     pump(150);
 
@@ -208,10 +209,10 @@ fn main() {
     let _ = std::fs::remove_file(&path2);
     let win2 = gtk::Window::new();
     win2.set_default_size(900, 500);
-    let t2 = vte4::Terminal::new();
+    let t2 = VteTerm::new().expect("本机没有可用的 libvte（rec_typing_smoke 验的是真 VTE）");
     t2.set_size(80, 24);
     t2.set_scrollback_lines(10_000);
-    win2.set_child(Some(&t2));
+    win2.set_child(Some(t2.widget()));
     win2.present();
     pump(150);
 

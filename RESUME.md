@@ -15,6 +15,90 @@
 > ⚠️ **下面的第二节及以后是 2026-10-27 那轮的历史记录**（阶段 19/20 的收尾），
 > 留着是为了别把当时的坑忘了；**当前状态看第一节**。
 
+## 〇之二之二二一、libvte 变成**运行时可选**（阶段 221，2026-12-11）
+
+> 用户：「我们的项目并不一定使用 libvte，那么能不能把 libvte 做成可选的，
+> 就是如果系统上没有 libvte 的库，我们也可以启动？」
+> ⇒ 拍板：**运行时**可选（dlopen 自动降级）＋ 额外产出一个「无 vte」发布变体。
+
+### ① 为什么不能只加 Cargo feature
+
+`vte4` / `vte4-sys` 是 **pkg-config 硬链接** `libvte-2.91-gtk4.so.0` ⇒
+动态加载器在 `main` **之前**就要把它找出来 ⇒ 没装 libvte 的机器上程序根本
+起不来。**编译期可选只解决「构建机没装」，不解决「运行机没装」**。
+
+### ② 改法
+
+- 新增 `src/termview/vteffi.rs`：自己声明用到的三十来个 C 函数，启动时
+  `dlopen` + 逐个 `dlsym`；**缺任何一个必需符号 ⇒ 整体判为不可用**
+  （退回 ghostty，绝不半残运行）；用 `vte_terminal_get_termprop_string`
+  （0.78+）当版本下限闸门。`VteTerm` / `VtePty` / `RegexHandle` 三个封装，
+  信号用 `g_signal_connect_data` + Box 跳板（回调里的 panic 不许穿过 C 栈）。
+- **PTY 层一起改**（这块最实）：`src/platform/pty.rs` 不再用 `vte4::Pty` ——
+  自己 `posix_openpt` 开 pty、`g_spawn_async_with_fds` 起子进程
+  （`child_setup` 里 `setsid` + `ioctl(0, TIOCSCTTY)`）；VTE 后端只拿一份
+  `dup` 出来的 master（`vte_pty_new_foreign_sync`）。
+- `settings::backend_usable(BACKEND_VTE)` 从 `cfg!(target_os="linux")` 改成
+  **运行时探测** `termview::vte_available()`（进程内缓存）。
+- 特性 `vte`（默认开）只决定编不编那层 dlopen；
+  `--no-default-features --features ghostty` = 「无 vte」变体；
+  两个都关 ⇒ `compile_error!`。
+
+### ③ 护栏
+
+- CI 与 release 各一道闸门：**`readelf -d` 里不许出现 libvte**（主线与变体都查）。
+- 自测环境变量：`PUTTYPLUS_NO_VTE=1`（直接判不可用）、
+  `PUTTYPLUS_VTE_LIB=<路径>`（指到不存在的文件 = 在装了 libvte 的机器上模拟「没装」）。
+- 打包：deb 的 libvte `Depends` → `Recommends`；Build-Depends 删掉
+  `libvte-2.91-gtk4-dev`；release 多产 `puttyplus-novte-linux-*.tar.gz`。
+
+### ④ 收尾（2026-12-11 已做完）
+
+- **examples 迁移**：12 个直接用 `vte4` 的冒烟全部改成走
+  `vteffi`（`VteTerm::new().expect(...)` / `t.widget()` /
+  `puttyplus::platform::pty::PtySession` + `vte_pty()`）；
+  `text_range_format` 不再返回元组（`unwrap_or_default()` 拿 `String`）。
+  只 `use vte4::TerminalExt` 的 4 个（`fileops_smoke` / `open_term_cd_smoke`
+  / `state_dot_shot` / `term_reconnect_smoke`）直接删掉那行 import ——
+  它们用的是 `TermView` 的跨后端 API，两个后端都能跑。
+- **`Cargo.toml`**：给 7 个真依赖 VTE 的 example 加
+  `required-features = ["vte"]`（rec_cmp / rec_smoke / rec_echo_smoke /
+  rec_long_smoke / rec_typing_smoke / rec_e2e_smoke / vte_inproc_smoke）；
+  `ghostty_vt_smoke` 的 VTE 对拍段改成 `#[cfg(all(target_os="linux", feature="vte"))]`
+  ＋ 运行时 `VteTerm::new()` 返回 `None` 就跳过；
+  `vte_optional_smoke` **故意不标**（两种配置都得能编、能跑）。
+- **验证全绿**：`cargo test --lib`（1131 条）/ `cargo check --examples`
+  （默认与 `--no-default-features --features ghostty` 两种配置）/
+  `readelf -d target/debug/puttyplus | grep libvte` **为空**；
+  `vte_optional_smoke` 三种跑法（有 libvte / `PUTTYPLUS_NO_VTE=1` /
+  `PUTTYPLUS_VTE_LIB=/nonexistent`）全过；`rec_smoke`（VTE + 自建 pty +
+  `watch_child`）照旧通过；主程序在 `PUTTYPLUS_NO_VTE=1` 下能起来并一直活着。
+
+### ⑤ ⚠️ 迁移时踩到的真坑：`vte_terminal_new()` 给的是**浮动引用**
+
+`vte_terminal_new()` 返回 **GtkWidget**（`GInitiallyUnowned`）⇒ 那份引用
+是**浮动**的：谁都不拥有，等容器 `set_child` 时 GTK 才 `g_object_ref_sink`。
+
+- 直接 `from_glib_full`（=「这份引用归我」）⇒ 控件**挂进容器之后**，我们
+  这份句柄一析构就 `g_object_unref` ⇒ 计数掉到 0 ⇒ **容器手里的控件被提前
+  finalize**（后面谁碰谁崩）；没挂容器时则是 GLib 警告
+  「A floating object was finalized」（`rec_smoke` 里实测到过两条）。
+- `vte4` crate 原来用 `from_glib_none`（自己再 ref 一次，不 sink）⇒ 不崩，
+  但没挂容器的终端**永远不释放**（泄漏）。
+
+⇒ 现在的做法：`g_object_ref_sink(ptr)` 之后才 `from_glib_full` —— 浮动的
+转成**我们持有的普通引用**（计数不变），已经坐实的就再加一份；两种情况之后
+拿到的都是**我们自己的一份**，析构 unref 正好。回归护栏：
+`vte_optional_smoke` 第 ⑥ 步（句柄先 `drop`，再从容器里把控件摸回来接着喂
+字节）。
+（顺带核实过 gir：`set_pty` 的 pty 与 `search_set_regex` 的 regex 都是
+**transfer none**，`vte_pty_new_foreign_sync` 返回 **transfer full** 且
+**接管 fd** ⇒ `VtePty` / `RegexHandle` 的所有权处理是对的。）
+
+### ⑥ 还剩
+
+**发版 v0.9.14**（用户拍板才发）：要写 `docs/发布说明/<tag>.md` 再打 tag。
+
 ## 〇之二之一八十四、SQL 区**不记住**是否展开过（阶段 207）
 
 > 用户 2026-11-29 晚：「**SQL区不用记住是否展开过**」⇒ 阶段 200 遗留

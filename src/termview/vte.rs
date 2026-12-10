@@ -6,11 +6,17 @@
 //! ⚠️ 搬过来时**连注释一起搬**：那些坑（VTE 的 HTML 导出取到的是
 //! 会话历史最前面几行、`cursor_position()` 返回 (列, 行)……）
 //! 是踩过的，丢了注释就等于丢了知识。
+//!
+//! ## ⚠️ 阶段 221：这里的类型不再是 `vte4::Terminal`
+//!
+//! libvte 变成**运行时可选**（dlopen）⇒ 控件类型换成
+//! [`crate::termview::vteffi::VteTerm`]（自己声明的那几十个 C 函数的
+//! 安全封装）。**语义没变**，只是不再硬链接 libvte。
 
 use gtk::gdk;
 use gtk::prelude::*;
-use vte4 as vte;
-use vte4::prelude::*;
+
+use crate::termview::vteffi::{CursorBlinkMode, Format, RegexHandle, VteTerm};
 
 /// VTE 的**光标绝对行号**。
 ///
@@ -22,7 +28,7 @@ use vte4::prelude::*;
 ///      而是**会话历史最前面的 rows 行**——那几行早就滚走了，
 ///      之后再也不会变 ⇒ 采样多少次都是"没变化" ⇒ **什么也录不下来**。
 ///      （实测：一次性 2000 行输出，老实现录到 **0 行**。）
-pub fn cursor_row(term: &vte::Terminal) -> i64 {
+pub fn cursor_row(term: &VteTerm) -> i64 {
     term.cursor_position().1
 }
 
@@ -30,13 +36,12 @@ pub fn cursor_row(term: &vte::Terminal) -> i64 {
 ///
 /// 行数 = `end - start + 1`。区间前头若超出滚动缓冲保留范围，
 /// 那几行取回来是**空串**——那部分是真丢了（`rec_poll` 里在数）。
-pub fn ansi_rows(term: &vte::Terminal, start: i64, end: i64) -> Vec<String> {
+pub fn ansi_rows(term: &VteTerm, start: i64, end: i64) -> Vec<String> {
     if end < start {
         return Vec::new();
     }
     let cols = term.column_count().max(1);
-    let (html, _) = term.text_range_format(vte::Format::Html, start, 0, end, cols - 1);
-    match html {
+    match term.text_range_format(Format::Html, start, 0, end, cols - 1) {
         Some(h) => crate::replay::ansi_lines(&h),
         None => Vec::new(),
     }
@@ -46,18 +51,16 @@ pub fn ansi_rows(term: &vte::Terminal, start: i64, end: i64) -> Vec<String> {
 ///
 /// 与 `examples/fileops_smoke.rs` 的 `screen_text` 同一个读法
 /// （VTE 0.80 还没有 `text()`，只能按区域取）。
-pub fn screen_text(term: &vte::Terminal, rows: i64, cols: i64) -> String {
-    term.text_range_format(vte::Format::Text, 0, 0, rows.max(1) - 1, cols.max(1) - 1)
-        .0
-        .map(|s| s.to_string())
+pub fn screen_text(term: &VteTerm, rows: i64, cols: i64) -> String {
+    term.text_range_format(Format::Text, 0, 0, rows.max(1) - 1, cols.max(1) - 1)
         .unwrap_or_default()
 }
 
 /// 读**可见屏幕**的全部文字。
 ///
 /// ⚠️ 返回 `None` = 取不到（不是「屏幕是空的」）——日志与自动应答都靠它。
-pub fn visible_text(term: &vte::Terminal) -> Option<String> {
-    term.text_format(vte::Format::Text).map(|s| s.to_string())
+pub fn visible_text(term: &VteTerm) -> Option<String> {
+    term.text_format(Format::Text)
 }
 
 /// 字号与响铃（1.5 会话级覆盖）。两处都要即时生效：开标签时一次，
@@ -67,36 +70,38 @@ pub fn visible_text(term: &vte::Terminal) -> Option<String> {
 /// 全局兜底放在这里（而不是每个调用点各自拼）——会话选项改完要**立即**
 /// 生效，那条路径也得用全局默认值，否则"没设过字号"的会话在改一次响铃后
 /// 字号会跳回 10.5。
-pub fn set_appearance(term: &vte::Terminal, font_size: Option<f64>, bell: Option<bool>) {
+pub fn set_appearance(term: &VteTerm, font_size: Option<f64>, bell: Option<bool>) {
     // ⚠️ 字体规则（字体名 + 字号 + 优先级）**两个后端共用一份**
     // （`termview::font_description`）—— 各写一份迟早漂。
-    term.set_font(Some(&crate::termview::font_description(font_size)));
+    term.set_font(&crate::termview::font_description(font_size));
     term.set_audible_bell(bell.unwrap_or(true));
 }
 
 /// 终端配色（4.1）。与界面主题各选各的：界面浅色不代表终端也要浅色。
-pub fn apply_colors(term: &vte::Terminal) {
+pub fn apply_colors(term: &VteTerm) {
     apply_palette(term, crate::theme::palette());
 }
 
 /// 按指定配色方案刷终端配色。
-pub fn apply_palette(term: &vte::Terminal, p: crate::theme::Palette) {
+pub fn apply_palette(term: &VteTerm, p: crate::theme::Palette) {
     let (fgs, bgs, hex) = p.colors();
-    let pal: Vec<gdk::RGBA> = hex.iter().filter_map(|h| gdk::RGBA::parse(*h).ok()).collect();
-    let pal_ref: Vec<&gdk::RGBA> = pal.iter().collect();
+    let pal: Vec<gdk::RGBA> = hex
+        .iter()
+        .filter_map(|h| gdk::RGBA::parse(*h).ok())
+        .collect();
     let fg = gdk::RGBA::parse(fgs).unwrap();
     let bg = gdk::RGBA::parse(bgs).unwrap();
-    term.set_colors(Some(&fg), Some(&bg), &pal_ref);
+    term.set_colors(Some(&fg), Some(&bg), &pal);
 }
 
 /// 复制选区到剪贴板（纯文本）。
-pub fn copy_selection(term: &vte::Terminal) {
-    term.copy_clipboard_format(vte::Format::Text);
+pub fn copy_selection(term: &VteTerm) {
+    term.copy_clipboard_format(Format::Text);
 }
 
 /// 从剪贴板粘贴。
-pub fn paste_clipboard(term: &vte::Terminal) {
-    <vte::Terminal as vte::TerminalExt>::paste_clipboard(term);
+pub fn paste_clipboard(term: &VteTerm) {
+    term.paste_clipboard();
 }
 
 /// 设置查找模式。
@@ -111,17 +116,13 @@ pub fn paste_clipboard(term: &vte::Terminal) {
 ///    `VTE-CRITICAL: assertion 'regex == nullptr ||
 ///    _vte_regex_has_purpose(regex, Purpose::eSearch)' failed`）
 ///    ⇒ **搜索永远搜不到东西**（Linux 主终端的 Ctrl+F 也一样废）。
-pub fn search_set_pattern(term: &vte::Terminal, pattern: Option<&str>) {
-    let rx = pattern.map(|p| {
+pub fn search_set_pattern(term: &VteTerm, pattern: Option<&str>) {
+    let rx = pattern.and_then(|p| {
         let pat = regex_escape(p);
-        vte::Regex::for_search(&pat, 0).ok()
+        RegexHandle::for_search(&pat, 0)
     });
-    match rx {
-        // 模式是空 ⇒ 取消查找（VTE 收 None）
-        None => term.search_set_regex(None, 0),
-        Some(None) => term.search_set_regex(None, 0),
-        Some(Some(r)) => term.search_set_regex(Some(&r), 0),
-    }
+    // 模式是空 / 建不出正则 ⇒ 取消查找（VTE 收 None）
+    term.search_set_regex(rx.as_ref(), 0);
 }
 
 /// 接上**进程内 SSH 通道**（阶段 B2：VTE 后端走**假 pty**）。
@@ -146,7 +147,7 @@ pub fn search_set_pattern(term: &vte::Terminal, pattern: Option<&str>) {
 /// `false` = 接不上（假 pty 开不出来 / 读线程起不来）⇒ 调用方自己决定
 /// 怎么办（一般是弹个框说「这个后端不支持进程内 SSH」）。
 pub fn attach_shell_fake(
-    term: &vte::Terminal,
+    term: &VteTerm,
     chan: crate::backend::shell::ShellChannel,
     rx: async_channel::Receiver<crate::backend::shell::ShellEvent>,
     on_exit: Box<dyn Fn(i32)>,
@@ -157,7 +158,7 @@ pub fn attach_shell_fake(
     };
     // ⚠️ **VTE 接管 master**：它往里写键盘字节；显示内容它也从里面读，
     //    但我们**不往 slave 写** ⇒ 它读不到东西 ⇒ 显示走下面的 `feed`。
-    term.set_pty(Some(fake.vte_pty()));
+    term.set_pty(fake.vte_pty());
 
     // 尺寸先同步一次（远程 pty 是按**申请时**的尺寸建的 ⇒ 不发
     // window-change 的话远程会一直按那个尺寸排版）。
@@ -228,24 +229,24 @@ pub fn attach_shell_fake(
 ///
 /// ⚠️ **恢复默认用 `System` 而不是 `On`** ⇒ 用户在系统里关了闪烁，我们
 ///   不会硬给他闪回来。
-pub fn set_cursor_blink(term: &vte::Terminal, on: Option<bool>) {
+pub fn set_cursor_blink(term: &VteTerm, on: Option<bool>) {
     term.set_cursor_blink_mode(blink_mode(on));
 }
 
 /// 「要不要闪」⇒ VTE 的模式（**纯函数** ⇒ 好测）。
-pub fn blink_mode(on: Option<bool>) -> vte::CursorBlinkMode {
+pub fn blink_mode(on: Option<bool>) -> CursorBlinkMode {
     match on {
-        Some(true) => vte::CursorBlinkMode::On,
-        Some(false) => vte::CursorBlinkMode::Off,
-        None => vte::CursorBlinkMode::System,
+        Some(true) => CursorBlinkMode::On,
+        Some(false) => CursorBlinkMode::Off,
+        None => CursorBlinkMode::System,
     }
 }
 
 /// 读回**当前的光标闪烁状态**（跨后端统一的那个枚举）。
-pub fn cursor_blink(term: &vte::Terminal) -> crate::termview::CursorBlink {
+pub fn cursor_blink(term: &VteTerm) -> crate::termview::CursorBlink {
     match term.cursor_blink_mode() {
-        vte::CursorBlinkMode::On => crate::termview::CursorBlink::On,
-        vte::CursorBlinkMode::Off => crate::termview::CursorBlink::Off,
+        CursorBlinkMode::On => crate::termview::CursorBlink::On,
+        CursorBlinkMode::Off => crate::termview::CursorBlink::Off,
         _ => crate::termview::CursorBlink::Default,
     }
 }
@@ -286,8 +287,8 @@ mod tests {
     fn 光标闪烁模式映射正确() {
         // ⚠️ **恢复默认必须是 `System`**（不是 `On`）⇒ 用户在系统里关了
         //   闪烁，我们不能硬给他闪回来。
-        assert_eq!(blink_mode(Some(false)), vte::CursorBlinkMode::Off);
-        assert_eq!(blink_mode(Some(true)), vte::CursorBlinkMode::On);
-        assert_eq!(blink_mode(None), vte::CursorBlinkMode::System);
+        assert_eq!(blink_mode(Some(false)), CursorBlinkMode::Off);
+        assert_eq!(blink_mode(Some(true)), CursorBlinkMode::On);
+        assert_eq!(blink_mode(None), CursorBlinkMode::System);
     }
 }

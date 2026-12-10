@@ -955,12 +955,14 @@ pub fn set_term_ssh(v: Option<&str>) {
     }
 }
 
-/// 这个平台上**能不能**用某个后端。
+/// 本机**能不能**用某个后端。
 ///
-/// ⚠️ 纯逻辑（好单测）：Windows 上 VTE 不可用 ⇒ 设置里选它等于没选。
+/// ⚠️ 阶段 221：VTE 这一项**不再是编译期常量** —— libvte 变成运行时
+///    dlopen（见 `termview::vteffi`）⇒ 「编进去了」≠「本机有」。
+///    探测结果在进程内缓存（第一次问的时候 dlopen 一次）。
 pub fn backend_usable(kind: &str) -> bool {
     match kind {
-        BACKEND_VTE => cfg!(target_os = "linux"),
+        BACKEND_VTE => crate::termview::vte_available(),
         BACKEND_GHOSTTY => cfg!(feature = "ghostty"),
         _ => false,
     }

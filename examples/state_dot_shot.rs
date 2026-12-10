@@ -18,7 +18,6 @@ use puttyplus::active::TermState;
 use puttyplus::args::ConnOptions;
 use puttyplus::panel;
 use puttyplus::theme::{self, State, Theme};
-use vte4::TerminalExt;
 
 fn pump(ms: u64) {
     let ctx = gtk::glib::MainContext::default();

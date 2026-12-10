@@ -32,7 +32,13 @@
 //! Linux 上也可以用 `ghostty` 特性**试跑 ghostty 后端**（自测用，
 //! 见 `examples/ghostty_view_smoke.rs`）。
 
-#[cfg(target_os = "linux")]
+/// libvte 的**运行时**绑定（dlopen）——阶段 221：libvte 变成**可选**依赖，
+/// 没装 libvte 的机器上程序照常启动（退回 ghostty 后端）。
+#[cfg(all(target_os = "linux", feature = "vte"))]
+pub mod vteffi;
+
+/// VTE 后端（Linux；**运行时**探测，见 [`vteffi::available`]）。
+#[cfg(all(target_os = "linux", feature = "vte"))]
 pub mod vte;
 
 /// ghostty 终端内核（跨平台版 阶段 C2 起）。
@@ -50,11 +56,15 @@ pub mod ghostty_view;
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 compile_error!("目前只支持 Linux 与 Windows（macOS 待在后续版本做）");
 
+/// ⚠️ 阶段 221：**至少要有一个终端后端**（ghostty，或 Linux 上的 vte）。
+#[cfg(not(any(feature = "ghostty", all(target_os = "linux", feature = "vte"))))]
+compile_error!("至少要有一个终端后端：ghostty，或（Linux 上）vte");
+
 // ⚠️ `gtk::prelude` 是**无条件**导入：字体规则（`family_installed`
 // 那些）两个平台都要用（阶段 217）。
 use gtk::prelude::*;
-#[cfg(target_os = "linux")]
-use vte4::prelude::*;
+#[cfg(all(target_os = "linux", feature = "vte"))]
+use vteffi::VteTerm;
 #[cfg(feature = "ghostty")]
 use gtk::glib::prelude::*;
 
@@ -69,9 +79,10 @@ use ghostty::GhosttyTerm;
 /// `vte::Terminal` 的克隆语义一致。
 #[derive(Clone)]
 pub enum TermView {
-    /// Linux：VTE 终端控件。
-    #[cfg(target_os = "linux")]
-    Vte(vte4::Terminal),
+    /// Linux：VTE 终端控件（**运行时**探测：本机没装 libvte 时压根不会有
+    /// 这种句柄，`TermView::new()` 直接给 ghostty）。
+    #[cfg(all(target_os = "linux", feature = "vte"))]
+    Vte(VteTerm),
     /// Windows（以及 Linux 上的自测）：ghostty 自绘终端。
     #[cfg(feature = "ghostty")]
     Ghostty(GhosttyView),
@@ -291,18 +302,43 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+/// 本机**运行时**能不能用 libvte（dlopen 探测，结果缓存）。
+///
+/// ⚠️ 阶段 221：编译期我们**不知道**运行时有没有这个库 ⇒ 后端可用性
+/// （`settings::backend_usable`）必须问这里，而不是 `cfg!(target_os)`。
+pub fn vte_available() -> bool {
+    #[cfg(all(target_os = "linux", feature = "vte"))]
+    {
+        vteffi::available()
+    }
+    #[cfg(not(all(target_os = "linux", feature = "vte")))]
+    {
+        false
+    }
+}
+
 impl TermView {
     /// 新建一个终端控件（还没接 PTY、没设外观）。
     pub fn new() -> Self {
-        // Linux 走 VTE（主线零回归）；其它平台走 ghostty 自绘。
-        #[cfg(target_os = "linux")]
+        // ⚠️ 阶段 221：**运行时**决定 —— 本机有 libvte 才走 VTE（主线零回归），
+        //    没有就退回 ghostty（程序照常启动，不再因为缺库起不来）。
+        #[cfg(all(target_os = "linux", feature = "vte"))]
         {
-            TermView::Vte(vte4::Terminal::new())
+            if let Some(t) = VteTerm::new() {
+                return TermView::Vte(t);
+            }
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(feature = "ghostty")]
         {
-            TermView::Ghostty(GhosttyView::new())
+            return TermView::Ghostty(GhosttyView::new());
         }
+        unreachable!("至少要有一个终端后端（见模块顶部的 compile_error!）")
+    }
+
+    /// **新建一个 VTE 后端的终端**（本机没有可用的 libvte ⇒ `None`）。
+    #[cfg(all(target_os = "linux", feature = "vte"))]
+    pub fn new_vte() -> Option<Self> {
+        VteTerm::new().map(TermView::Vte)
     }
 
     /// **新建一个 ghostty 后端的终端**（Windows 默认走这个）。
@@ -317,8 +353,8 @@ impl TermView {
     ///
     /// ⚠️ **Linux 专用**：给那些直接操作 VTE 控件的工具用
     /// （录制比对的 example 等）。跨平台的后端应当用 [`TermView::new`]。
-    #[cfg(target_os = "linux")]
-    pub fn from_vte(t: vte4::Terminal) -> Self {
+    #[cfg(all(target_os = "linux", feature = "vte"))]
+    pub fn from_vte(t: VteTerm) -> Self {
         TermView::Vte(t)
     }
 
@@ -327,8 +363,8 @@ impl TermView {
     /// 终端控件本体（塞进容器 / 挂控制器都用它）。
     pub fn widget(&self) -> &gtk::Widget {
         match self {
-            #[cfg(target_os = "linux")]
-            TermView::Vte(t) => t.upcast_ref::<gtk::Widget>(),
+            #[cfg(all(target_os = "linux", feature = "vte"))]
+            TermView::Vte(t) => t.widget(),
             #[cfg(feature = "ghostty")]
             TermView::Ghostty(v) => v.widget(),
         }
@@ -336,9 +372,9 @@ impl TermView {
 
     /// 这个控件**是不是一个终端**（快速命令弹层据此决定弹层指向哪）。
     pub fn is_terminal_widget(w: &gtk::Widget) -> bool {
-        #[cfg(target_os = "linux")]
+        #[cfg(all(target_os = "linux", feature = "vte"))]
         {
-            if w.is::<vte4::Terminal>() {
+            if VteTerm::is_instance(w) {
                 return true;
             }
         }
@@ -363,10 +399,10 @@ impl TermView {
     /// });
     /// ```
     pub fn from_widget(w: &gtk::Widget) -> Option<TermView> {
-        #[cfg(target_os = "linux")]
+        #[cfg(all(target_os = "linux", feature = "vte"))]
         {
-            if let Some(t) = w.downcast_ref::<vte4::Terminal>() {
-                return Some(TermView::Vte(t.clone()));
+            if let Some(t) = VteTerm::from_widget(w) {
+                return Some(TermView::Vte(t));
             }
         }
         #[cfg(feature = "ghostty")]
@@ -381,8 +417,8 @@ impl TermView {
     /// 挂一个事件控制器（按键、手势、焦点……）。
     pub fn add_controller(&self, c: impl IsA<gtk::EventController>) {
         match self {
-            #[cfg(target_os = "linux")]
-            TermView::Vte(t) => t.add_controller(c),
+            #[cfg(all(target_os = "linux", feature = "vte"))]
+            TermView::Vte(t) => t.widget().add_controller(c),
             #[cfg(feature = "ghostty")]
             TermView::Ghostty(v) => v.area().add_controller(c),
         }
@@ -391,9 +427,9 @@ impl TermView {
     /// 把焦点抢到终端上。
     pub fn grab_focus(&self) {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "vte"))]
             TermView::Vte(t) => {
-                t.grab_focus();
+                t.widget().grab_focus();
             }
             #[cfg(feature = "ghostty")]
             TermView::Ghostty(v) => {
@@ -405,10 +441,10 @@ impl TermView {
     /// 撑满容器（VTE 必须显式 expand，否则最大化后右边留白）。
     pub fn set_expand(&self, hexpand: bool, vexpand: bool) {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "vte"))]
             TermView::Vte(t) => {
-                t.set_hexpand(hexpand);
-                t.set_vexpand(vexpand);
+                t.widget().set_hexpand(hexpand);
+                t.widget().set_vexpand(vexpand);
             }
             #[cfg(feature = "ghostty")]
             TermView::Ghostty(v) => {
@@ -423,7 +459,7 @@ impl TermView {
     /// 字号与响铃（会话级覆盖）。
     pub fn set_appearance(&self, font_size: Option<f64>, bell: Option<bool>) {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "vte"))]
             TermView::Vte(t) => vte::set_appearance(t, font_size, bell),
             #[cfg(feature = "ghostty")]
             TermView::Ghostty(v) => {
@@ -453,7 +489,7 @@ impl TermView {
     ///   默认状态 ⇒ 用户在系统里关了闪烁，我们不会硬给他闪回来。
     pub fn set_cursor_blink(&self, on: Option<bool>) {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "vte"))]
             TermView::Vte(t) => vte::set_cursor_blink(t, on),
             #[cfg(feature = "ghostty")]
             TermView::Ghostty(v) => v.set_cursor_blink(on),
@@ -463,7 +499,7 @@ impl TermView {
     /// **光标闪烁的当前状态**（读回来 ⇒ 冒烟/单测能断言）。
     pub fn cursor_blink(&self) -> CursorBlink {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "vte"))]
             TermView::Vte(t) => vte::cursor_blink(t),
             #[cfg(feature = "ghostty")]
             TermView::Ghostty(v) => v.cursor_blink(),
@@ -473,7 +509,7 @@ impl TermView {
     /// 按当前配色方案刷终端配色。
     pub fn apply_colors(&self) {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "vte"))]
             TermView::Vte(t) => vte::apply_colors(t),
             #[cfg(feature = "ghostty")]
             TermView::Ghostty(v) => {
@@ -488,7 +524,7 @@ impl TermView {
     /// 按指定配色方案刷终端配色。
     pub fn apply_palette(&self, p: crate::theme::Palette) {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "vte"))]
             TermView::Vte(t) => vte::apply_palette(t, p),
             #[cfg(feature = "ghostty")]
             TermView::Ghostty(v) => v.set_palette(p),
@@ -498,7 +534,7 @@ impl TermView {
     /// 鼠标滚到底自动隐藏指针。
     pub fn set_mouse_autohide(&self, on: bool) {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "vte"))]
             TermView::Vte(t) => t.set_mouse_autohide(on),
             #[cfg(feature = "ghostty")]
             TermView::Ghostty(v) => {
@@ -512,7 +548,7 @@ impl TermView {
     /// 回滚缓冲行数。
     pub fn set_scrollback_lines(&self, n: i64) {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "vte"))]
             TermView::Vte(t) => t.set_scrollback_lines(n),
             #[cfg(feature = "ghostty")]
             TermView::Ghostty(v) => {
@@ -528,7 +564,7 @@ impl TermView {
     /// 当前回滚缓冲行数（录制时用来判断「行被挤掉了没有」）。
     pub fn scrollback_lines(&self) -> i64 {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "vte"))]
             TermView::Vte(t) => t.scrollback_lines(),
             #[cfg(feature = "ghostty")]
             TermView::Ghostty(v) => v.scrollback_lines(),
@@ -540,7 +576,7 @@ impl TermView {
     /// 把**远程来的字节**喂给终端。
     pub fn feed(&self, bytes: &[u8]) {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "vte"))]
             TermView::Vte(t) => t.feed(bytes),
             #[cfg(feature = "ghostty")]
             TermView::Ghostty(v) => v.feed(bytes),
@@ -550,7 +586,7 @@ impl TermView {
     /// 把**用户敲的字节**写给子进程。
     pub fn feed_child(&self, bytes: &[u8]) {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "vte"))]
             TermView::Vte(t) => t.feed_child(bytes),
             #[cfg(feature = "ghostty")]
             TermView::Ghostty(v) => v.feed_child(bytes),
@@ -560,7 +596,7 @@ impl TermView {
     /// 清屏 / 复位（重连时用）。
     pub fn reset(&self, hard: bool, clear: bool) {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "vte"))]
             TermView::Vte(t) => t.reset(hard, clear),
             #[cfg(feature = "ghostty")]
             TermView::Ghostty(v) => v.reset(hard, clear),
@@ -572,7 +608,7 @@ impl TermView {
     /// 行数。
     pub fn row_count(&self) -> i64 {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "vte"))]
             TermView::Vte(t) => t.row_count(),
             #[cfg(feature = "ghostty")]
             TermView::Ghostty(v) => v.row_count(),
@@ -582,7 +618,7 @@ impl TermView {
     /// 列数。
     pub fn column_count(&self) -> i64 {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "vte"))]
             TermView::Vte(t) => t.column_count(),
             #[cfg(feature = "ghostty")]
             TermView::Ghostty(v) => v.column_count(),
@@ -592,7 +628,7 @@ impl TermView {
     /// 设置终端尺寸（列 × 行）。
     pub fn set_size(&self, cols: i64, rows: i64) {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "vte"))]
             TermView::Vte(t) => t.set_size(cols, rows),
             #[cfg(feature = "ghostty")]
             TermView::Ghostty(v) => v.set_size(cols, rows),
@@ -617,7 +653,7 @@ impl TermView {
     /// 语义一致；**越过后录制会丢行**（不影响显示）。
     pub fn cursor_row(&self) -> i64 {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "vte"))]
             TermView::Vte(t) => vte::cursor_row(t),
             #[cfg(feature = "ghostty")]
             TermView::Ghostty(v) => v.cursor_row(),
@@ -635,7 +671,7 @@ impl TermView {
     /// 回滚上限之后」的录制，不影响显示）。
     pub fn ansi_rows(&self, start: i64, end: i64) -> Vec<String> {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "vte"))]
             TermView::Vte(t) => vte::ansi_rows(t, start, end),
             #[cfg(feature = "ghostty")]
             TermView::Ghostty(v) => v.ansi_rows(start, end),
@@ -645,7 +681,7 @@ impl TermView {
     /// 取屏幕文字（粗判「看见提示符了吗」用，不带样式）。
     pub fn screen_text(&self, rows: i64, cols: i64) -> String {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "vte"))]
             TermView::Vte(t) => vte::screen_text(t, rows, cols),
             #[cfg(feature = "ghostty")]
             TermView::Ghostty(v) => v.screen_text(rows, cols),
@@ -658,7 +694,7 @@ impl TermView {
     /// 终端日志与 PTY 自动应答都靠它扫屏幕。
     pub fn visible_text(&self) -> Option<String> {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "vte"))]
             TermView::Vte(t) => vte::visible_text(t),
             #[cfg(feature = "ghostty")]
             TermView::Ghostty(v) => v.visible_text(),
@@ -670,7 +706,7 @@ impl TermView {
     /// 设置查找模式（**普通文本**，不是正则）。
     pub fn search_set_pattern(&self, text: Option<&str>) {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "vte"))]
             TermView::Vte(t) => vte::search_set_pattern(t, text),
             #[cfg(feature = "ghostty")]
             TermView::Ghostty(v) => v.search_set_pattern(text),
@@ -680,7 +716,7 @@ impl TermView {
     /// 找下一个（找到返回 true）。
     pub fn search_find_next(&self) -> bool {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "vte"))]
             TermView::Vte(t) => t.search_find_next(),
             #[cfg(feature = "ghostty")]
             TermView::Ghostty(v) => v.search_find_next(),
@@ -690,7 +726,7 @@ impl TermView {
     /// 找上一个（找到返回 true）。
     pub fn search_find_previous(&self) -> bool {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "vte"))]
             TermView::Vte(t) => t.search_find_previous(),
             #[cfg(feature = "ghostty")]
             TermView::Ghostty(v) => v.search_find_previous(),
@@ -702,7 +738,7 @@ impl TermView {
     /// 复制选区到剪贴板。
     pub fn copy_selection(&self) {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "vte"))]
             TermView::Vte(t) => vte::copy_selection(t),
             #[cfg(feature = "ghostty")]
             TermView::Ghostty(v) => {
@@ -716,7 +752,7 @@ impl TermView {
     /// 从剪贴板粘贴。
     pub fn paste_clipboard(&self) {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "vte"))]
             TermView::Vte(t) => vte::paste_clipboard(t),
             #[cfg(feature = "ghostty")]
             TermView::Ghostty(v) => v.paste_clipboard(),
@@ -728,12 +764,23 @@ impl TermView {
     /// 接管子进程（ssh 起来之后调用，让终端知道 pid）。
     pub fn watch_child(&self, pid: crate::platform::pty::ChildPid) {
         match self {
-            #[cfg(target_os = "linux")]
-            TermView::Vte(t) => t.watch_child(pid),
+            #[cfg(all(target_os = "linux", feature = "vte"))]
+            TermView::Vte(t) => t.watch_child(pid.0),
             #[cfg(feature = "ghostty")]
             TermView::Ghostty(v) => {
                 // ⚠️ ghostty 后端不接管子进程——**我们自己管**（PTY 读
                 // 线程结束时就知道子进程没了）。
+                //
+                // ⚠️⚠️ 阶段 221：子进程现在是我们自己 spawn 的，而且带了
+                // `G_SPAWN_DO_NOT_REAP_CHILD`（VTE 后端要靠
+                // `vte_terminal_watch_child` 收尸并发 `child-exited`）
+                // ⇒ **ghostty 这条路必须自己收尸**，否则每开一个终端留一个
+                // 僵尸进程。退出事件仍由读线程报（pty 关闭），这里**只收尸**，
+                // 不重复上报。
+                #[cfg(target_os = "linux")]
+                {
+                    gtk::glib::child_watch_add_local(pid, |_, _| {});
+                }
                 let _ = pid;
                 v.watch_child();
             }
@@ -743,9 +790,9 @@ impl TermView {
     /// 子进程退出回调（参数是退出状态码）。
     pub fn connect_child_exited<F: Fn(i32) + 'static>(&self, cb: F) {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "vte"))]
             TermView::Vte(t) => {
-                t.connect_child_exited(move |_t, status| cb(status));
+                t.connect_child_exited(cb);
             }
             #[cfg(feature = "ghostty")]
             TermView::Ghostty(v) => v.connect_child_exited(cb),
@@ -755,13 +802,14 @@ impl TermView {
     /// 远程标题变化回调（OSC 0/2）。
     pub fn connect_title_changed<F: Fn(&str) + 'static>(&self, cb: F) {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "vte"))]
             TermView::Vte(t) => {
-                t.connect_window_title_notify(move |t| {
-                    #[allow(deprecated)]
-                    let title = t.window_title();
-                    if let Some(title) = title.filter(|s| !s.is_empty()) {
-                        cb(&title);
+                let t2 = t.clone();
+                t.connect_window_title_notify(move || {
+                    if let Some(title) = t2.window_title() {
+                        if !title.is_empty() {
+                            cb(&title);
+                        }
                     }
                 });
             }
@@ -773,14 +821,16 @@ impl TermView {
     /// OSC 7 目录变化回调（`file://` URI）。
     pub fn connect_cwd_changed<F: Fn(&str) + 'static>(&self, cb: F) {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "vte"))]
             TermView::Vte(t) => {
-                t.connect_termprop_changed(None, move |t, prop| {
-                    if prop != "vte.current.directory" {
+                let t2 = t.clone();
+                t.connect_termprop_changed(move |prop| {
+                    // ⚠️ 0.78+ 的 termprop 名字是 `vte.cwd`；老名字
+                    //    `vte.current.directory` 也认（两个都收，别漏）。
+                    if prop != "vte.current.directory" && prop != "vte.cwd" {
                         return;
                     }
-                    #[allow(deprecated)]
-                    if let Some(uri) = t.current_directory_uri() {
+                    if let Some(uri) = t2.current_directory_uri() {
                         if !uri.is_empty() {
                             cb(&uri);
                         }
@@ -802,10 +852,13 @@ impl TermView {
     /// master 的输出喂给内核，并把 pty 留下来给「写给子进程」用。
     pub fn attach_pty(&self, pty: &crate::platform::pty::PtySession) {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "vte"))]
             TermView::Vte(t) => {
-                #[cfg(target_os = "linux")]
-                t.set_pty(Some(pty.vte_pty()));
+                // ⚠️ 阶段 221：pty 是**我们自己开的** ⇒ 给 VTE 一份 `dup`
+                //    出来的 master（它接管那份；我们那份留着查 termios / 写键盘）。
+                if let Some(vp) = pty.vte_pty() {
+                    t.set_pty(&vp);
+                }
             }
             #[cfg(feature = "ghostty")]
             TermView::Ghostty(v) => v.attach_pty(pty),
@@ -830,7 +883,7 @@ impl TermView {
         on_exit: Box<dyn Fn(i32)>,
     ) -> bool {
         match self {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "vte"))]
             TermView::Vte(t) => {
                 // ⚠️ 走**假 pty**：VTE 的键盘输入必须过一个 pty
                 //    （`vte_terminal_feed_child` 写进 pty 的 master）。

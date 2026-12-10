@@ -35,7 +35,6 @@
 use gtk::prelude::*;
 use puttyplus::args::ConnOptions;
 use puttyplus::term::TermPane;
-use vte4::TerminalExt;
 
 /// 假的 `ssh`：复刻堡垒机的登录流程。
 ///

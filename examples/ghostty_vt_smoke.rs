@@ -104,20 +104,28 @@ fn main() {
     );
     println!("[ok] 查找：greenbg 命中 {} 处", t.search_match_count());
 
-    // 5. 和 VTE 对拍（Linux + 有显示服务时才做）
+    // 5. 和 VTE 对拍（Linux + 编了 vte 绑定 + 有显示服务时才做）
+    //
+    // ⚠️ 阶段 221：libvte 是**运行时可选**的 ⇒ 三种情况都得能跑：
+    //    「无 vte 变体」里压根没编这层绑定；编了但本机没装 libvte ⇒
+    //    `VteTerm::new()` 返回 `None`（对拍函数里跳过）；没有显示服务 ⇒ 跳过。
+    #[cfg(all(target_os = "linux", feature = "vte"))]
     match gtk::init() {
         Ok(()) => vte_cross_check(&text),
         Err(_) => println!("[跳过] 没有显示服务 ⇒ 不做 VTE 对拍（ghostty 部分已全过）"),
     }
+    #[cfg(not(all(target_os = "linux", feature = "vte")))]
+    println!("[跳过] 本变体没编 libvte 绑定（或不是 Linux）⇒ 不做 VTE 对拍（ghostty 部分已全过）");
 
     println!("\nghostty_vt_smoke: 全部通过");
 }
 
 /// 同一段字节喂给 VTE，比屏幕文字是否一致。
+#[cfg(all(target_os = "linux", feature = "vte"))]
 fn vte_cross_check(ghostty_text: &str) {
     use gtk::glib;
     use gtk::prelude::*;
-    use vte4::prelude::*;
+    use puttyplus::termview::vteffi::{Format, VteTerm};
 
     /// 泵一会儿主循环（GTK 的布局与 realize 都要主循环转起来）。
     fn pump(ms: u64) {
@@ -136,8 +144,12 @@ fn vte_cross_check(ghostty_text: &str) {
     // （踩过：对照时 VTE 侧是空的，还以为是两个引擎不一致）。
     let win = gtk::Window::new();
     win.set_default_size(800, 500);
-    let term = vte4::Terminal::new();
-    win.set_child(Some(&term));
+    // ⚠️ 阶段 221：本机没装 libvte（或版本太老）⇒ `None` ⇒ 跳过对拍。
+    let Some(term) = VteTerm::new() else {
+        println!("[跳过] 本机没有可用的 libvte ⇒ 不做 VTE 对拍（ghostty 部分已全过）");
+        return;
+    };
+    win.set_child(Some(term.widget()));
     win.present();
     pump(300);
     term.set_size(80, 24);
@@ -147,9 +159,7 @@ fn vte_cross_check(ghostty_text: &str) {
     pump(100);
 
     let vte_text = term
-        .text_range_format(vte4::Format::Text, 0, 0, 23, 79)
-        .0
-        .map(|s| s.to_string())
+        .text_range_format(Format::Text, 0, 0, 23, 79)
         .unwrap_or_default();
 
     let a = norm_lines(ghostty_text);

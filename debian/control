@@ -11,12 +11,14 @@ Maintainer: fwt11 <wutong.feng@qq.com>
 #    （缺了就报一句人话 + 装法），由打包环境自己提供 Zig。
 #    装法：官方 tarball https://ziglang.org/download/0.17.1/
 #          或 `pip install ziglang==0.17.1`（同一个 Zig 二进制）。
+# ⚠️ 阶段 221（2026-12-11）：**libvte 不再是构建依赖** —— 改成运行时
+#    dlopen（见 src/termview/vteffi.rs）⇒ 构建既不需要 libvte 的头文件/
+#    pkg-config，产物也**不硬链接** libvte-2.91-gtk4.so.0。
 Build-Depends: debhelper-compat (= 13),
                cargo,
                pkg-config,
                build-essential,
                libgtk-4-dev (>= 4.18.0),
-               libvte-2.91-gtk4-dev (>= 0.80.0),
                libx11-dev,
                libudev-dev
 Standards-Version: 4.7.0
@@ -24,11 +26,14 @@ Rules-Requires-Root: no
 
 Package: puttyplus
 Architecture: any
+# ⚠️ 阶段 221：**libvte 从 Depends 降级成 Recommends** —— 程序启动时
+#    dlopen 它；装了就多一个可选的 libvte 终端后端，没装也照常启动
+#    （自动用 ghostty 后端）。
 Depends: ${shlibs:Depends},
          libglib2.0-0t64 (>= 2.54.0) | libglib2.0-0 (>= 2.54.0),
-         libgtk-4-1 (>= 4.18.0),
-         libvte-2.91-gtk4-0 (>= 0.80.0)
-Recommends: hicolor-icon-theme
+         libgtk-4-1 (>= 4.18.0)
+Recommends: hicolor-icon-theme,
+            libvte-2.91-gtk4-0 (>= 0.80.0)
 Suggests: adwaita-icon-theme, gnome-icon-theme
 Description: PuTTY 兼容的 SSH 终端与 SFTP 图形客户端
  PuTTYPlus 是 PuTTY 兼容的 SSH 客户端：主窗为会话侧边栏 + 多标签布局，

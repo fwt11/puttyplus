@@ -8,13 +8,11 @@
 //!   按 `[prev_row, cur_row-1]` 这个区间去取，滚动缓冲里还留着的行也取得到。
 //!
 //! 运行：cargo run --example rec_long_smoke
-use gtk::gio;
 use gtk::glib;
 use gtk::prelude::*;
 use puttyplus::replay;
-use puttyplus::term;
+use puttyplus::termview::vteffi::{Format, VteTerm};
 use std::time::{Duration, Instant};
-use vte4::prelude::*;
 
 const TOTAL: i64 = 2000;
 
@@ -35,29 +33,27 @@ fn main() {
 
     let win = gtk::Window::new();
     win.set_default_size(900, 500);
-    let t = vte4::Terminal::new();
+    // ⚠️ 阶段 221：libvte 是**运行时可选**的（dlopen）⇒ 没有就明说。
+    let t = VteTerm::new().expect("本机没有可用的 libvte（rec_long_smoke 验的是 VTE 长输出）");
     t.set_size(80, 24);
     // 与应用里一致（term.rs 建终端时就是 10000 行）
     t.set_scrollback_lines(10_000);
-    win.set_child(Some(&t));
+    win.set_child(Some(t.widget()));
     win.present();
 
-    let pty = vte4::Pty::new_sync(vte4::PtyFlags::empty(), None::<&gio::Cancellable>).unwrap();
-    t.set_pty(Some(&pty));
+    // ⚠️ 阶段 221：pty 与子进程我们自己开，VTE 只拿一份 `dup` 的 master。
+    let pty = puttyplus::platform::pty::PtySession::new().unwrap();
+    t.set_pty(&pty.vte_pty().expect("本机没有可用的 libvte"));
     let argv = ["/bin/sh", "-c", "sleep 1; seq 1 2000; sleep 10"];
     let argv_ref: Vec<&str> = argv.iter().copied().collect();
     let env: Vec<String> = std::env::vars().map(|(k, v)| format!("{k}={v}")).collect();
     let env_ref: Vec<&str> = env.iter().map(String::as_str).collect();
-    pty.spawn_async(
-        None::<&str>,
-        &argv_ref,
-        &env_ref,
-        glib::SpawnFlags::SEARCH_PATH,
-        || {},
-        -1,
-        None::<&gio::Cancellable>,
-        |_| {},
-    );
+    pty.spawn_async("/", &argv_ref, &env_ref, |res| {
+        // ⚠️ `G_SPAWN_DO_NOT_REAP_CHILD` ⇒ 得有人收尸（这里不 watch_child）。
+        if let Ok(pid) = res {
+            glib::child_watch_add_local(pid, |_, _| {});
+        }
+    });
 
     // 基线：开始录制时的光标行号
     pump(Instant::now() + Duration::from_millis(300));
@@ -103,8 +99,9 @@ fn main() {
     // 这正是修复前"录到 0 行"的根因，留着当护栏。
     let rows = t.row_count().max(1);
     let cols = t.column_count().max(1);
-    let (old_html, _) = t.text_range_format(vte4::Format::Html, 0, 0, rows - 1, cols - 1);
-    let old = old_html.map(|h| h.to_string()).unwrap_or_default();
+    let old = t
+        .text_range_format(Format::Html, 0, 0, rows - 1, cols - 1)
+        .unwrap_or_default();
     assert!(
         !old.contains("2000"),
         "老做法取的是历史最前面几行，不该拿到末尾（若 VTE 改了语义，这条要重估）"
@@ -124,9 +121,9 @@ fn main() {
     // 回放终端要**上窗口**：没上窗口时 VTE 不分配网格，喂多少行都读不出来
     let rwin = gtk::Window::new();
     rwin.set_default_size(900, 500);
-    let rt = vte4::Terminal::new();
+    let rt = VteTerm::new().expect("本机没有可用的 libvte");
     rt.set_size(cast.cols, cast.rows);
-    rwin.set_child(Some(&rt));
+    rwin.set_child(Some(rt.widget()));
     rwin.present();
     for ev in &cast.events {
         if ev.kind == replay::EventKind::Output {
@@ -134,10 +131,7 @@ fn main() {
         }
     }
     pump(Instant::now() + Duration::from_secs(2));
-    let text = rt
-        .text_format(vte4::Format::Text)
-        .unwrap_or_default()
-        .to_string();
+    let text = rt.text_format(Format::Text).unwrap_or_default();
     println!(
         "回放终端可见 {} 字符，末行 = {:?}",
         text.len(),

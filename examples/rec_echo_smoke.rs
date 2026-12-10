@@ -11,9 +11,8 @@
 use gtk::glib;
 use gtk::prelude::*;
 use puttyplus::replay;
-use puttyplus::term;
+use puttyplus::termview::vteffi::VteTerm;
 use std::time::{Duration, Instant};
-use vte4::prelude::*;
 
 fn pump(ms: u64) {
     let ctx = glib::MainContext::default();
@@ -27,7 +26,7 @@ fn pump(ms: u64) {
 }
 
 /// 抓一次"新渲染出来的行"（与 `term::rec_poll` 同一套逻辑）。
-fn capture(t: &vte4::Terminal, prev: &mut i64) -> Vec<String> {
+fn capture(t: &VteTerm, prev: &mut i64) -> Vec<String> {
     let cur = puttyplus::termview::vte::cursor_row(t);
     if cur <= *prev {
         return Vec::new();
@@ -43,10 +42,11 @@ fn main() {
     }
     let win = gtk::Window::new();
     win.set_default_size(900, 500);
-    let t = vte4::Terminal::new();
+    // ⚠️ 阶段 221：libvte 是**运行时可选**的（dlopen）⇒ 没有就明说。
+    let t = VteTerm::new().expect("本机没有可用的 libvte（rec_echo_smoke 验的是 VTE 屏幕）");
     t.set_size(80, 24);
     t.set_scrollback_lines(10_000);
-    win.set_child(Some(&t));
+    win.set_child(Some(t.widget()));
     win.present();
 
     let dir = std::env::temp_dir().join("pp_rec_echo_smoke");
