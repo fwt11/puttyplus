@@ -86,9 +86,8 @@
       ＋ `cargo test --lib`（1131 绿）/ `cargo check --examples`（两种配置）全绿
 - [x] 阶段 221：验证产物**不硬链接** libvte（`readelf -d` 为空）；顺手修掉
       **浮动引用**坑（`VteTerm::new` 先 `g_object_ref_sink`，见 DECISIONS）
-- [ ] 阶段 221：**发版 v0.9.14**（等用户拍板；打 tag 前要写
-      `docs/发布说明/<tag>.md`；deb 的 libvte 已降级成 Recommends，
-      release 会多产「无 vte」变体 tar.gz）
+- [x] 阶段 221：**发版 v0.9.14**（2026-12-11 已发布；deb 的 libvte 降级成
+      Recommends，release 多产「无 vte」变体 tar.gz）
 
 - [x] 阶段 222：**数据库「全局清单」存储层** —— `src/backend/dbstore.rs` 新增
       `[dbs]` / `[dbs/<名字>]`（`DbEntry` / `PwSrc` / `VaultLike` / `RealVault`、
@@ -104,4 +103,6 @@
       `dbmgr_modal_smoke` 6）全绿 ＋ 登记进 CI ＋ 受影响老冒烟同步更新并跑通
 - [x] 阶段 222：**反向验证三条**（规则 11）＋ `cargo test --lib` **1144 绿** ＋
       `cargo check --examples` 0 错 ＋ 磁盘卫生检查通过 ＋ 出 release 可执行文件
-- [ ] 阶段 222（可选）：**发版**——用户本阶段明确说**不发版、不打包、不安装**
+- [x] 阶段 222：**发版 v0.9.15**（用户 2026-12-11 晚拍板「发版」）—— 版本号三处
+      一致（`Cargo.toml` 0.9.15 ⟷ `debian/changelog` 0.9.15-1 ⟷ tag）、
+      `cli_contract_check` 73 条全过、发布说明 `docs/发布说明/v0.9.15.md` 已写好
