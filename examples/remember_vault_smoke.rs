@@ -260,12 +260,6 @@ fn main() {
                 }),
             ),
             (
-                "数据库新建连接",
-                probe_visible_remember("数据库新建连接", expect_visible, || {
-                    dbconn::ui_new(None, SAVED_SESSION, None, |_k, _n| {});
-                }),
-            ),
-            (
                 "数据库密码提示框",
                 probe_visible_remember("数据库密码提示框", expect_visible, || {
                     dialogs::ask_password_remember(
@@ -290,6 +284,19 @@ fn main() {
                 detail
             );
         }
+
+        // ⚠️ 阶段 222：新建对话框存的是**全局清单** ⇒「保存密码」**始终可见可勾**，
+        //    不随凭据库状态变（存不进去就退明文，由界面上的说明文字讲清楚）。
+        let r = probe_visible_remember("数据库新建连接（全局清单）", true, || {
+            dbconn::ui_new(None, SAVED_SESSION, None, |_k, _n| {});
+        });
+        let ok = r.is_ok();
+        let detail = r.err().unwrap_or_default();
+        check!(
+            &format!("{name} / 数据库新建连接（全局清单）：「保存密码」始终可见"),
+            ok,
+            detail
+        );
     }
 
     // ---- ④ 堡垒机会话：所有地方都不出现「记住密码」（用户 2026-11-03）----
@@ -316,12 +323,6 @@ fn main() {
 
     let bastion_probes: Vec<(&str, Result<(), String>)> = vec![
         (
-            "数据库新建连接（堡垒机会话）",
-            probe_visible_remember("数据库新建连接（堡垒机会话）", false, || {
-                dbconn::ui_new(None, BASTION_SESSION, None, |_k, _n| {});
-            }),
-        ),
-        (
             "数据库密码提示框（堡垒机会话）",
             probe_visible_remember("数据库密码提示框（堡垒机会话）", false, || {
                 dialogs::ask_password_remember(
@@ -344,6 +345,19 @@ fn main() {
             detail
         );
     }
+
+    // ⚠️ 阶段 222：全局清单**不绑会话** ⇒ 堡垒机会话里新建也照样摆「保存密码」
+    //    （这正是「堡垒机每次端口不同、密码存不下来」要修的那件事）。
+    let r = probe_visible_remember("数据库新建连接（堡垒机会话 / 全局清单）", true, || {
+        dbconn::ui_new(None, BASTION_SESSION, None, |_k, _n| {});
+    });
+    let ok = r.is_ok();
+    let detail = r.err().unwrap_or_default();
+    check!(
+        "数据库新建连接（堡垒机会话 / 全局清单）：「保存密码」照旧出现",
+        ok,
+        detail
+    );
 
     // 对照组：同样凭据库状态、同样界面，换成**已保存**的会话 ⇒
     // 「记住密码」照旧出现（别把普通用户也误伤了）。

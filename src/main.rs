@@ -165,6 +165,11 @@ fn main() {
         // 定死**的 ⇒ 晚一步就按标准档建出来了（列宽 160 而不是 120）。
         // ⇒ 主题仍留在建窗之后（它要刷已有控件的配色）。
         density::load_saved();
+        // ⚠️ 阶段 222：把「按会话保存」的老数据库连接**一次性**收进全局清单
+        //    （打过 migrated 标记就不再碰；老条目一条都不删）。
+        //    只在 GUI 路径跑——命令行模式（--print-config / --askpass …）
+        //    不该动用户的配置文件。
+        let _ = backend::dbstore::migrate_sessions_to_global();
         let (tabs, win) = build_main_window(app);
         // ⚠️ 窗口是**刚建出来的** ⇒ `load_saved()` 里那次套类时它还不存在
         // ⇒ 得补一次（不然要等 150ms 的巡检器才套上 ⇒ 首帧闪一下标准档）。

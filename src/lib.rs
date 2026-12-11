@@ -9,6 +9,7 @@ pub mod backend;
 pub mod bridge;
 pub mod config;
 pub mod connmgr;
+pub mod dbmgr;
 pub mod density;
 pub mod emptystate;
 pub mod findbar;

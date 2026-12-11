@@ -15,6 +15,71 @@
 > ⚠️ **下面的第二节及以后是 2026-10-27 那轮的历史记录**（阶段 19/20 的收尾），
 > 留着是为了别把当时的坑忘了；**当前状态看第一节**。
 
+## 〇之二之二二二、数据库「全局清单」（阶段 222，2026-12-11）
+
+> 用户：「数据库连接也要像代理那样有一份独立的清单……点一下选一条就连，地址端口
+> 账号库名密码都存下来」；堡垒机每次启动端口都不同，配置不该跟着丢。
+> ⇒ 拍板四条：①密码**优先凭据库**、不可用才明文 ②**一个**「数据库」窗口（同代理
+> 管理器）③启动时**一次性**自动导入老的按会话连接（按内容去重、老条目不删）
+> ④**新建一律进全局清单**。
+
+### ① 存储层 `src/backend/dbstore.rs`
+
+- `databases.ini` 新增父组 `[dbs]` ＋ 子组 `[dbs/<名字>]`，键 `proto / host / port /
+  user / dbname / pw_src / password`；类型 `DbEntry` / `PwSrc`（`Vault` / `Plain` /
+  `None`）/ `VaultLike` trait（测试可替换）/ `RealVault`。
+- `global_list / get / save / remove / rename`、`store_password / forget_password /
+  global_resolve_password`、`migrate_sessions_to_global`（一次性，`[dbs] migrated=true`）、
+  `add_change_hook / notify_changed`。
+- 统一原子写 `write_kf`（临时文件 ＋ `set_private_file` 600 ＋ rename），`save_to` /
+  `remove_from` 也都改走它 ⇒ **老写路径不会把 `[dbs]` 弄丢**（有单测钉住）。
+
+### ② 密码落点（混合）与两个真坑
+
+- 存：**优先凭据库**（键 `dbg:<名字>`）；写不进去（库锁着/不可用）才**退明文**存
+  `databases.ini`（600），并在对话框里明说会落到哪儿（`password_landing_text` 纯函数）。
+- 读：**只认 `pw_src`**（不跨源回退）⇒ 标着凭据库而读不出来就当没存、弹框问。
+- ⚠️ **坑一**：`vault::put/get` 要求凭据库「已解锁」——**明文库（`State::Plain`）也是**
+  ⇒ 新增 `RealVault::ensure_plain_unlocked()`：明文库时自动 `vault::unlock("")`；
+  否则界面说「会存进凭据库」而实际退进明文，**自相矛盾**。加密库锁着时**绝不**自动解锁。
+- ⚠️ **坑二**：改名时密码在凭据库而读不出来 ⇒ **拒绝改名且不写盘**（否则凭据库里的
+  键对不上，密码静默丢失）。
+
+### ③ 管理窗口 `src/dbmgr.rs`（新）
+
+`ToolKind::Db`、单例、`open(parent, tabs, prefer_session)`；列表 ＋ 连接 / 新建… /
+修改… / 删除、**双击即连**、连上自动关窗；会话下拉**只列已开的 SSH 会话**；子对话框
+父窗口 = **管理器自己**且模态（阶段 219/220 的铁律）；订阅 `dbstore::add_change_hook`
+刷新；**唯一连接入口** `dbmgr::connect_entry(st, name)`。
+
+### ④ 面板侧与各入口
+
+- `src/panel/dbui.rs`：`ConnSrc { Session, Global }`、`current_src`、`set_current_global`、
+  `use_global`（不自弹窗）、`do_connect_inner` 全局分支（只读清单、口袋键 `"g:"+name`
+  与老条目隔离、密码走 `global_resolve_password`、**只对 Session 记 `last_db_connection`**）、
+  `on_need_password` 全局分支、`last_probe` ＋ 冒烟钩子。
+- `src/panel/dbconn.rs`：`GlobalDraft`（`effective_name` / `validate` / `to_entry`）、
+  `stash_global_password`、`ui_entry` / `ui_new` 行为改全局（**签名不变**）；
+  `src/panel/dialogs.rs` 新增 `ask_password_save`。
+- 入口：顶栏数据库按钮、「工具 → 数据库…」、标签右键、侧栏右键、新建菜单、空态 CTA、
+  `panel::on_open_db_page`（没有老连接 ⇒ 开管理窗口）；`main.rs` 启动调
+  `backend::dbstore::migrate_sessions_to_global()`。
+
+### ⑤ 验证（全部实测）
+
+- `cargo test --lib` **1144 绿**（dbstore 新增 24 条）；`cargo check --examples` 0 错。
+- 新冒烟三个全绿并登记进 CI：`dbmgr_ui_smoke`（9 项）、`dbmgr_connect_smoke`（4 项）、
+  `dbmgr_modal_smoke`（6 项，xdotool 真点）；受影响的老冒烟（`dbconn_dialog_smoke` /
+  `dbconn_pw_smoke` / `dlgsize_smoke` / `db_workspace_empty_smoke` / `remember_vault_smoke` /
+  `db_conn_dlg_e2e`）同步更新后跑通（补了 `PUTTYPLUS_VAULT` 隔离）。
+- ⚠️ **反向验证三条**（规则 11）：① 去掉改名时的凭据库检查 ⇒
+  `rename_refuses_when_vault_password_unreadable` **红**；② 全局条目回落到按会话那份 ⇒
+  `dbmgr_connect_smoke` **红**（probe host 变成 10.9.9.9）；③ 全局密码解析改 `None` ⇒
+  冒烟**红**（「发出去的连接**没带密码**」）。
+- ⚠️ 冒烟**按名字**选列表行（清单按名字排序，靠行号会选错）。
+- i18n：补 38 条英文译文，`src/i18n_en.rs` 重新生成（2400 条）。
+- 本阶段**不发版、不打包、不安装**（用户拍板）。
+
 ## 〇之二之二二一、libvte 变成**运行时可选**（阶段 221，2026-12-11）
 
 > 用户：「我们的项目并不一定使用 libvte，那么能不能把 libvte 做成可选的，

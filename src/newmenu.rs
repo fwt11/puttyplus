@@ -9,7 +9,6 @@
 //! - **动作的实现**只有一份，在这里（[`run_in`] / [`run`]）；
 //! - 各入口只是"从表的哪个角度看"（[`crate::topmenus::NewEntry`]）。
 
-use std::rc::Rc;
 use gtk::prelude::*;
 
 use crate::panel::PanelState;
@@ -52,9 +51,13 @@ impl NewCtx {
     /// 这个动作现在能不能点。
     pub fn allows(&self, action: &str) -> bool {
         match action {
-            // ⚠️ **都要有会话**：「新建终端」「新建数据库连接」「容器页」
-            //   都作用在**当前这条连接**上 ⇒ 没会话时点了没反应 ⇒ 置灰。
-            "new_term" | "new_db" | "docker" => self.has_session,
+            // ⚠️ **都要有会话**：「新建终端」「容器页」都作用在**当前这条
+            //   连接**上 ⇒ 没会话时点了没反应 ⇒ 置灰。
+            //
+            // ⚠️ 阶段 222：「连接数据库…」**恒可用** —— 清单是全局一份，
+            //    没会话也能先管清单（新建 / 修改 / 删除）。
+            "new_term" | "docker" => self.has_session,
+            "new_db" => true,
             _ => true,
         }
     }
@@ -96,7 +99,7 @@ fn run_in_ctx(tabs: &std::rc::Rc<Tabs>, st: Option<&std::rc::Rc<PanelState>>, ac
     match action {
         "new" => new_connection(tabs, st),
         "new_term" => new_terminal(tabs),
-        "new_db" => new_db_connection(st),
+        "new_db" => open_db_manager(tabs, st),
         // ⚠️ **容器页**（阶段 141）：挂在**当前这条连接**上（复用它的 SSH
         //   连接开 exec 通道）⇒ 跟「新建数据库连接」一样要 `st`。
         //   ⇒ 没有会话时菜单项是**置灰**的（见 `NewCtx::allows`）⇒ 这里
@@ -128,17 +131,13 @@ fn new_terminal(tabs: &std::rc::Rc<Tabs>) {
     tabs.new_term_page(&page);
 }
 
-/// 在**指定会话**里新建数据库连接（建好直接打开工作台并连上）。
-fn new_db_connection(st: Option<&std::rc::Rc<PanelState>>) {
-    let Some(st) = st else { return };
-    let key = crate::backend::dbstore::session_key(&st.opts);
-    let parent = st.topwin();
-    let st2 = st.clone();
-    crate::panel::dbconn::ui_new(parent.as_ref(), &key, Some(Rc::clone(st)), move |k, name| {
-        // 建好之后打开工作台并连上（用户刚建的就是要用的那条）
-        crate::panel::on_open_db_page(&st2);
-        crate::panel::dbui::use_profile(&st2, &k, &name);
-    });
+/// 打开**数据库清单**窗口（阶段 222：清单是全局一份，不绑会话）。
+///
+/// 有当前会话 ⇒ 预选它（连接时走它的通道）；没有 ⇒ 窗口照开，先管清单。
+fn open_db_manager(tabs: &std::rc::Rc<Tabs>, st: Option<&std::rc::Rc<PanelState>>) {
+    let parent = st.and_then(|s| s.topwin());
+    let prefer = st.map(|s| crate::backend::dbstore::session_key(&s.opts));
+    crate::dbmgr::open(parent.as_ref(), Some(tabs.clone()), prefer.as_deref());
 }
 
 /// 导入 PuTTY 会话（选目录）。
@@ -199,7 +198,7 @@ mod tests {
     fn 会话级动作没会话时要置灰() {
         let empty = NewCtx::empty();
         let with = NewCtx::with_session();
-        for act in ["new_term", "new_db", "docker"] {
+        for act in ["new_term", "docker"] {
             assert!(!empty.allows(act), "没有会话时「{act}」不该可用");
             assert!(with.allows(act), "有会话时「{act}」该可用");
         }
@@ -207,6 +206,12 @@ mod tests {
         for act in ["new", "import"] {
             assert!(empty.allows(act), "「{act}」不该被置灰");
             assert!(with.allows(act), "「{act}」不该被置灰");
+        }
+        // ⚠️ 阶段 222：「连接数据库…」也是全局动作（清单不绑会话）⇒
+        //    没会话时也**不许置灰**，否则用户没法先管清单。
+        for act in ["new_db"] {
+            assert!(empty.allows(act), "没有会话时「{act}」也该可用");
+            assert!(with.allows(act), "有会话时「{act}」该可用");
         }
     }
 }

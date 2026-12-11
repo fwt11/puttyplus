@@ -106,6 +106,28 @@ impl TreeToggle {
     }
 }
 
+/// 「当前连接」是**哪一份**（阶段 222）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnSrc {
+    /// 老模型：按会话键存在 databases.ini 里的那条（侧栏树 / 连接管理器）。
+    Session,
+    /// 全局「数据库清单」里的那条（[dbs/<名字>]）。
+    Global,
+}
+
+/// 最近一次 DbConnect **真正发出去**的参数摘要（冒烟断言用）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConnectProbe {
+    pub proto: DbProto,
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub dbname: String,
+    /// 这次有没有**带密码**（= 不用每次输密码）。
+    pub has_password: bool,
+    pub src: ConnSrc,
+}
+
 pub struct DbUi {
     /// **宿主窗口**（阶段 12：数据库工作台是连接页里的子标签，不再是独立
     /// 窗口）——各种对话框挂在它下面。
@@ -116,6 +138,10 @@ pub struct DbUi {
     pub tab_id: Cell<u64>,
     /// 当前选中的数据库连接（**连接信息不在工作台里编辑**）
     current: RefCell<Option<DbProfile>>,
+    /// 「当前连接」是哪一份（阶段 222：老条目 / 全局清单）。
+    current_src: Cell<ConnSrc>,
+    /// 最近一次发起连接时真正发出去的参数摘要（冒烟断言用）。
+    last_probe: RefCell<Option<ConnectProbe>>,
     // 「当场输入 / 临时连接」的密码**不在这里**——它挂在 `PanelState.db_pass`
     // 上（会话级的：工作台页签关掉再打开，密码还在，不用再问一遍）。
     /// 上一次导入的结果（冒烟测试读它）
@@ -1718,6 +1744,8 @@ fn build(st: &Rc<PanelState>) -> DbUi {
         page: root.clone().upcast(),
         tab_id: Cell::new(0),
         current: RefCell::new(current),
+        current_src: Cell::new(ConnSrc::Session),
+        last_probe: RefCell::new(None),
         last_import: RefCell::new(None),
         last_detail: RefCell::new(Vec::new()),
         import_err: RefCell::new(None),
@@ -2012,15 +2040,19 @@ pub fn refresh_empty(st: &Rc<PanelState>, ui: &DbUi) {
     //   的数据库连接流程，不在测试中复制一份逻辑」）⇒ 这里只**调**它。
     {
         let weak = Rc::downgrade(st);
+        let key = ui.session_key.clone();
         d.primary.connect_clicked(move |_| {
             let Some(st) = weak.upgrade() else { return };
-            let Some(tabs) = crate::tabs::current_tabs() else { return };
-            crate::newmenu::run_in_session(&tabs, &st, "new_db");
+            // ⚠️ 阶段 222：空态 CTA = 打开**全局清单**窗口（会话预选当前这条）
+            let tabs = crate::tabs::current_tabs();
+            let parent = st.topwin();
+            crate::dbmgr::open(parent.as_ref(), tabs, Some(&key));
         });
     }
     if let Some(btn) = &d.secondary {
         let weak = Rc::downgrade(st);
         let key = ui.session_key.clone();
+        let src = ui.current_src.get();
         let name = cur.as_ref().map(|p| p.name.clone()).unwrap_or_default();
         btn.connect_clicked(move |_| {
             let Some(st) = weak.upgrade() else { return };
@@ -2028,7 +2060,16 @@ pub fn refresh_empty(st: &Rc<PanelState>, ui: &DbUi) {
                 return;
             }
             // ⚠️ **重新走一遍连接流程**（不是自己重连）⇒ 复用既有那条路。
-            use_profile(&st, &key, &name);
+            let err = match src {
+                ConnSrc::Global => use_global(&st, &name),
+                ConnSrc::Session => {
+                    use_profile(&st, &key, &name);
+                    None
+                }
+            };
+            if let Some(msg) = err {
+                report_unmounted(&st, &msg, true);
+            }
         });
     }
 
@@ -2482,6 +2523,7 @@ fn set_current_conn(st: &Rc<PanelState>, ui: &DbUi, key: &str, name: &str) {
     }
     *st.db_active.borrow_mut() = None;
     *ui.current.borrow_mut() = Some(p.clone());
+    ui.current_src.set(ConnSrc::Session);
     ui.tree.set_proto(p.proto);
     // 记住这次选了哪条：下次打开工作台还选它
     crate::settings::set_last_db_connection(&ui.session_key, &p.name);
@@ -2491,6 +2533,57 @@ fn set_current_conn(st: &Rc<PanelState>, ui: &DbUi, key: &str, name: &str) {
     update_buttons(ui);
     // 空态跟着换（阶段 51：副标题写的是"连接 XX"）
     refresh_empty(st, ui);
+}
+
+/// 设定「当前连接」为**全局清单**里的一条（阶段 222）。
+///
+/// 与 [set_current_conn] 同构，差别只有两处：
+/// - 配置从**清单**读（不按会话键）；
+/// - **不写** settings::last_db_connection（清单自己就是稳定的，不需要记）。
+///
+/// 返回 Some(原因) = 清单里没有这条（当场错，调用方自己决定怎么提示）。
+fn set_current_global(st: &Rc<PanelState>, ui: &DbUi, name: &str) -> Option<String> {
+    let Some(e) = dbstore::global_get(name) else {
+        return Some(trf!("清单里找不到「{name}」。", name = name));
+    };
+    if ui.connected.get() {
+        if let Some(tx) = st.tx.borrow().as_ref() {
+            let _ = tx.send(WorkerCmd::DbClose);
+        }
+        ui.connected.set(false);
+        clear_tabs(ui, false);
+        ui.tree.clear();
+    }
+    *st.db_active.borrow_mut() = None;
+    let p = e.profile;
+    ui.tree.set_proto(p.proto);
+    *ui.current.borrow_mut() = Some(p.clone());
+    ui.current_src.set(ConnSrc::Global);
+    update_tab_title(st, ui);
+    set_status(ui, &trf!("当前连接：{v0}", v0 = conn_label_of(&p)), false);
+    update_buttons(ui);
+    refresh_empty(st, ui);
+    None
+}
+
+/// 切到**全局清单**里的某条并**直接连上**（阶段 222）。
+///
+/// 「数据库」窗口的「连接」按钮与双击都走这里（**唯一入口**）。
+///
+/// 返回 Some(当场错) = 现在就能发现的错（清单里没了 / SSH 未就绪…）；
+/// **自己不弹窗**——管理窗口要拿这个返回值决定关不关窗。
+/// 异步的连接结果（连不上 / 密码错）照旧由工作台那边弹。
+pub fn use_global(st: &Rc<PanelState>, name: &str) -> Option<String> {
+    let slot = st.db_ui.borrow();
+    let Some(ui) = slot.as_ref() else {
+        return Some(tr("数据库工作台还没准备好。").to_string());
+    };
+    if let Some(msg) = set_current_global(st, ui, name) {
+        return Some(msg);
+    }
+    let msg = trf!("正在连接 {v0}…", v0 = name);
+    set_status(ui, &msg, false);
+    do_connect(st, ui)
 }
 
 /// 页签标题写上当前连接名：`数据库 · 本地 PG`。
@@ -2528,14 +2621,30 @@ fn do_connect_inner(st: &Rc<PanelState>, ui: &DbUi, keep_pages: bool) -> Option<
     // **连接信息来自「当前连接」**（阶段 13：不在工作台里填表了）。
     // 没有选中连接 → 说清楚下一步该做什么，而不是默默失败。
     let Some(cur) = ui.current.borrow().clone() else {
-        let msg = tr("还没有选中数据库连接：先在会话树 / 连接管理器里加一个（右键会话树 →「新建数据库连接…」）");
+        let msg = tr("还没有选中数据库连接：点顶栏的「连接数据库…」，从清单里选一条或者新建一条。");
         set_status(ui, msg, true);
         return Some(msg.to_string());
     };
     // 现读一次配置：连接管理器里可能**改过**地址 / 端口 / 库名，
     // 缓存里的那份是旧的（用户明明改了，却还在拿旧地址去连）。
     // 读不到（比如临时连接没落盘）就用缓存的那份。
-    let p = dbstore::get(&ui.session_key, &cur.name).unwrap_or(cur);
+    //
+    // ⚠️ 阶段 222：**全局清单里的条目只读清单**，不回落按会话那份——
+    //    同名的老条目还在的话，回落就会连错库。
+    let src = ui.current_src.get();
+    // 密码口袋键：全局条目带 "g:" 前缀，与同名老条目隔开（否则两边串密码）
+    let pocket_key = match src {
+        ConnSrc::Global => format!("g:{}", cur.name),
+        ConnSrc::Session => cur.name.clone(),
+    };
+    let global_entry = match src {
+        ConnSrc::Global => dbstore::global_get(&cur.name),
+        ConnSrc::Session => None,
+    };
+    let p = match src {
+        ConnSrc::Global => global_entry.clone().map(|e| e.profile).unwrap_or(cur),
+        ConnSrc::Session => dbstore::get(&ui.session_key, &cur.name).unwrap_or(cur),
+    };
     if p.host.trim().is_empty() {
         let msg = tr("这条连接的数据库地址是空的（去连接管理器里改）");
         set_status(ui, msg, true);
@@ -2553,11 +2662,20 @@ fn do_connect_inner(st: &Rc<PanelState>, ui: &DbUi, keep_pages: bool) -> Option<
     }
     // 密码：先看「当场输入过 / 临时连接」的（不进凭据库），
     // 再看凭据库里记住的（冒烟测试的临时连接走前者 —— 它不进凭据库）
-    let password = match st.db_pass.borrow().get(&p.name).cloned() {
+    //
+    // 阶段 222：老条目看凭据库；全局条目看 pw_src 说的那个地方
+    // （**不猜、不跨源回退**，见 dbstore 的说明）。
+    let password = match st.db_pass.borrow().get(&pocket_key).cloned() {
         Some(pw) => Some(pw),
-        None if p.remember => stored_password(&ui.session_key, &p.name),
-        None => None,
+        None => match src {
+            ConnSrc::Global => global_entry
+                .as_ref()
+                .and_then(dbstore::global_resolve_password),
+            ConnSrc::Session if p.remember => stored_password(&ui.session_key, &p.name),
+            ConnSrc::Session => None,
+        },
     };
+    let has_password = password.is_some();
     let cfg = DbConfig {
         proto: p.proto,
         host: p.host.clone(),
@@ -2566,15 +2684,27 @@ fn do_connect_inner(st: &Rc<PanelState>, ui: &DbUi, keep_pages: bool) -> Option<
         dbname: p.dbname.clone(),
         password,
     };
+    // ⚠️ 发出去之前把参数摘要记一份（冒烟断言「真的带了密码」用）
+    *ui.last_probe.borrow_mut() = Some(ConnectProbe {
+        proto: p.proto,
+        host: p.host.clone(),
+        port: p.port,
+        user: p.user.clone(),
+        dbname: p.dbname.clone(),
+        has_password,
+        src,
+    });
     // **历史的分组键在这里定死**：按「会话 + 数据库连接名」分——同一个 SSH
     // 会话下挂了几个库，历史要能分开（Navicat 的 History 就是按连接分的）。
-    *ui.hist_key.borrow_mut() = dbhist::hist_key(&ui.session_key, &p.name);
+    // （全局条目用带 "g:" 的口袋键 ⇒ 与同名老条目的历史不混。）
+    *ui.hist_key.borrow_mut() = dbhist::hist_key(&ui.session_key, &pocket_key);
     // 记住这次连的是哪条：下次打开工作台还选它。
     //
     // ⚠️ **只记已存的连接**：冒烟测试塞进来的临时连接不在 databases.ini 里，
     // 记进用户设置就是测试污染了用户配置（"上次用的连接"指向一条并不存在
     // 的连接，下次打开工作台还会去选它）。
-    if dbstore::get(&ui.session_key, &p.name).is_some() {
+    // ⚠️ 「上次用的连接」只记老条目：全局条目由清单自己记（不绑会话）。
+    if src == ConnSrc::Session && dbstore::get(&ui.session_key, &p.name).is_some() {
         crate::settings::set_last_db_connection(&ui.session_key, &p.name);
     }
 
@@ -7563,6 +7693,40 @@ pub fn on_connected(st: &Rc<PanelState>, result: Result<String, String>) {
 ///
 /// **实测背景（2026-10）**：PG 驱动在这种情况下抛的是 `Kind::Config`，
 /// 原文 "invalid configuration"——用户完全看不懂，只能来问人。
+/// 全局清单条目在密码框里回来之后的那一串（阶段 222）。
+///
+/// - 勾了「保存这条数据库的密码」⇒ **混合落点**（优先凭据库，写不进去退明文）；
+/// - 口袋键带 "g:" 前缀 ⇒ 与同名老条目隔开；
+/// - 这次连接就用刚输的密码（哪怕没存住）。
+fn after_global_password(st: &Rc<PanelState>, pw: Option<String>, save: bool, name: &str) {
+    let Some(pw) = pw else {
+        {
+            let slot = st.db_ui.borrow();
+            let Some(ui) = slot.as_ref() else { return };
+            set_status(ui, tr("没输入密码，连接已取消。"), true);
+            update_buttons(ui);
+        }
+        report_unmounted(st, tr("没输入密码，连接已取消。"), false);
+        return;
+    };
+    let pw = zeroize::Zeroizing::new(pw);
+    if save {
+        if let Some(mut e) = dbstore::global_get(name) {
+            dbstore::store_password(&mut e, pw.as_str());
+            dbstore::global_save(&e);
+        }
+    }
+    let err = {
+        let slot = st.db_ui.borrow();
+        let Some(ui) = slot.as_ref() else { return };
+        st.db_pass.borrow_mut().insert(format!("g:{name}"), pw);
+        do_connect(st, ui)
+    };
+    if let Some(msg) = err {
+        report_unmounted(st, &msg, true);
+    }
+}
+
 pub fn on_need_password(st: &Rc<PanelState>, detail: String) {
     let slot = st.db_ui.borrow();
     let Some(ui) = slot.as_ref() else { return };
@@ -7579,6 +7743,21 @@ pub fn on_need_password(st: &Rc<PanelState>, detail: String) {
     let msg = trf!("{detail}\n\n请输入这条连接的数据库密码（{v0}@{v1}:{v2}/{v3}）。", detail = detail, v0 = p.user, v1 = p.host, v2 = p.port, v3 = p.dbname);
     set_status(ui, tr("数据库要求密码：请在上面对话框里输入"), false);
     update_buttons(ui);
+    // ⚠️ 阶段 222：全局清单里的条目走「保存这条数据库的密码」那条路
+    //    （**不按堡垒机会话判定**：清单是全局一份，密码就该存下来）。
+    if ui.current_src.get() == ConnSrc::Global {
+        let st2 = Rc::clone(st);
+        let name2 = name.clone();
+        let parent = st.topwin();
+        dialogs::ask_password_save(
+            parent.as_ref(),
+            tr("数据库需要密码"),
+            &msg,
+            true,
+            move |pw, save| after_global_password(&st2, pw, save, &name2),
+        );
+        return;
+    }
     let st2 = Rc::clone(st);
     // ⚠️ 父窗口用**主窗口**：工作台页面这时还没挂（没连上不许显示），
     //    `ui.win` 在独立窗口模式下是个还没映射的窗口 ⇒ 当 transient parent
@@ -10628,6 +10807,22 @@ pub fn use_profile(st: &Rc<PanelState>, key: &str, name: &str) {
     if let Some(msg) = err {
         report_unmounted(st, &msg, true);
     }
+}
+
+/// 冒烟用：当前选中的连接 + 它是**哪一份**（阶段 222）。
+pub fn current_conn_now(st: &Rc<PanelState>) -> Option<(DbProfile, ConnSrc)> {
+    let slot = st.db_ui.borrow();
+    let ui = slot.as_ref()?;
+    let p = ui.current.borrow().clone()?;
+    Some((p, ui.current_src.get()))
+}
+
+/// 冒烟用：最近一次 DbConnect **真正发出去**的参数摘要（阶段 222）。
+///
+/// 断言「密码真带上了」靠它 —— 光看清单里存了密码不够，得看发出去的那份。
+pub fn last_connect_probe_now(st: &Rc<PanelState>) -> Option<ConnectProbe> {
+    let slot = st.db_ui.borrow();
+    slot.as_ref()?.last_probe.borrow().clone()
 }
 
 /// 冒烟测试用：把 SQL 放进编辑器并按「执行」（走**真实**路径，会记进历史）。

@@ -1266,11 +1266,33 @@ impl Sidebar {
                                     .into_iter()
                                     .find(|(k, _)| *k == sk2)
                                     .map(|(_, st)| st);
+                                // ⚠️ 阶段 222：建好之后**有会话就立刻连上**
+                                //    （走清单那条路）；没有会话（那个标签没开）
+                                //    ⇒ 提示去清单里连，别让用户以为没存上。
+                                let st_done = st.clone();
+                                let parent3 = parent2.clone();
                                 crate::panel::dbconn::ui_new(
                                     parent2.as_ref(),
                                     &sk2,
                                     st,
-                                    move |_k, _name| sb3.reload(),
+                                    move |_k, name| {
+                                        match st_done.as_ref() {
+                                            Some(st) => {
+                                                if crate::panel::on_open_db_page(st) {
+                                                    let _ = crate::panel::dbui::use_global(st, &name);
+                                                }
+                                            }
+                                            None => crate::panel::dialogs::info(
+                                                parent3.as_ref(),
+                                                crate::i18n::tr("已加入数据库清单"),
+                                                &crate::trf!(
+                                                    "「{name}」已存进数据库清单。从顶栏的「连接数据库…」或「工具 → 数据库…」里连它。",
+                                                    name = name
+                                                ),
+                                            ),
+                                        }
+                                        sb3.reload();
+                                    },
                                 );
                             });
                         }

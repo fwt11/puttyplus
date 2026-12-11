@@ -147,6 +147,9 @@ fn main() {
         std::env::set_var("PUTTYPLUS_SETTINGS_INI", &set_ini);
         std::env::set_var("PUTTYPLUS_CONN_INI", &conn_ini);
         std::env::set_var("PUTTYPLUS_HIST_INI", &hist_ini);
+        // ⚠️ 阶段 222：新建对话框默认勾「保存密码」⇒ 会真去写凭据库
+        //    ⇒ 必须把凭据库也指到临时文件（规则 7）。
+        std::env::set_var("PUTTYPLUS_VAULT", db_ini.with_file_name("vault.bin"));
     }
     let _g1 = IniGuard(db_ini.clone());
     let _g2 = IniGuard(set_ini.clone());
@@ -186,7 +189,7 @@ fn main() {
     });
     pump(300);
 
-    let dlg = wait_dialog("新建数据库连接（当前会话）").expect("对话框没开");
+    let dlg = wait_dialog("新建数据库连接").expect("对话框没开");
     let es = entries(dlg.upcast_ref::<gtk::Widget>());
     // 字段顺序：连接名 / 地址 / 端口 / 用户 / 数据库 / 密码
     assert!(es.len() >= 6, "对话框字段不对：{} 个输入框", es.len());

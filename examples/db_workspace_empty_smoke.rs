@@ -98,7 +98,7 @@ fn main() {
     );
     check!(
         "未连接态有解释（说清楚能干什么）",
-        texts.iter().any(|t| t.contains("查表")),
+        texts.iter().any(|t| t.contains("数据库清单")),
         format!("{texts:?}")
     );
 
@@ -110,8 +110,8 @@ fn main() {
         format!("{} 个按钮", btns.len())
     );
     check!(
-        "主 CTA 的文字是「新建数据库连接…」",
-        btns.first().map(|(t, _)| t.as_str()) == Some("新建数据库连接…"),
+        "主 CTA 的文字是「连接数据库…」",
+        btns.first().map(|(t, _)| t.as_str()) == Some("连接数据库…"),
         format!("{btns:?}")
     );
     check!(
@@ -120,17 +120,18 @@ fn main() {
         format!("{btns:?}")
     );
 
-    // ---- ② 点主 CTA ⇒ 真的打开「新建数据库连接（当前会话）」 ----
+    // ---- ② 点主 CTA ⇒ 真的打开**数据库清单**窗口（阶段 222） ----
     {
         let primary = dbui::empty_state_primary_for_test(&st).expect("应当有主 CTA");
         primary.emit_clicked();
         pump(600);
+        let want = puttyplus::windows::ToolKind::Db.title();
         let dlg = gtk::Window::list_toplevels()
             .into_iter()
             .filter_map(|w| w.downcast::<gtk::Window>().ok())
-            .find(|w| w.title().as_deref() == Some("新建数据库连接（当前会话）"));
+            .find(|w| w.title().as_deref() == Some(want));
         check!(
-            "点主 CTA 打开了**当前会话**的新建数据库连接对话框",
+            "点主 CTA 打开了数据库清单窗口",
             dlg.is_some(),
             format!("顶层窗口：{:?}", titles())
         );

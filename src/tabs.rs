@@ -1342,32 +1342,22 @@ impl Tabs {
             });
         }
         {
-            // 「新建数据库连接…」：给**当前会话**建一条数据库连接。
+            // 「连接数据库…」：打开**数据库清单**窗口（阶段 222：全局一份）。
             //
-            // 阶段 24：会话不一定在列表里（堡垒机场景），列表里没有它就
-            // 没地方建连接 —— 这个入口跟着当前标签走。
-            let b = mk("list-add-symbolic", tr("新建数据库连接…"));
+            // 阶段 24 起这个入口跟着当前标签走（堡垒机会话不在连接列表里，
+            // 侧栏树上没地方建）⇒ 清单窗口里**预选当前这条会话**。
+            let b = mk("list-add-symbolic", tr("连接数据库…"));
             let pg = page.clone();
             b.connect_clicked(move |_| {
-                let Some(st) = TABS
-                    .with(|w| w.borrow().clone())
-                    .and_then(|t| t.panel_state_for(&pg))
-                else {
+                let Some(t) = TABS.with(|w| w.borrow().clone()) else {
+                    return;
+                };
+                let Some(st) = t.panel_state_for(&pg) else {
                     return;
                 };
                 let key = crate::backend::dbstore::session_key(&st.opts);
                 let parent = st.topwin();
-                let st2 = Rc::clone(&st);
-                crate::panel::dbconn::ui_new(
-                    parent.as_ref(),
-                    &key,
-                    Some(Rc::clone(&st)),
-                    move |k, name| {
-                        // 建好之后：打开工作台并连上（用户刚建的就是要用的那条）
-                        panel::on_open_db_page(&st2);
-                        crate::panel::dbui::use_profile(&st2, &k, &name);
-                    },
-                );
+                crate::dbmgr::open(parent.as_ref(), Some(t), Some(&key));
             });
         }
         {

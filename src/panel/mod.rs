@@ -2611,6 +2611,14 @@ pub fn on_open_forwards(st: &Rc<PanelState>) {
 /// 连上数据库之后才允许显示数据库管理页面」）⇒ 这里只是**发起连接**，
 /// 页面由 `dbui::mount` 在连上之后挂出来。连不上时弹对话框说清楚。
 pub fn on_open_db(st: &Rc<PanelState>) {
+    let key = crate::backend::dbstore::session_key(&st.opts);
+    // ⚠️ 阶段 222：这个会话**没有**按会话存的老连接 ⇒ 打开**全局清单**窗口
+    //    （选一条就连；清单不绑会话，堡垒机换端口也不丢）。
+    if crate::backend::dbstore::list(&key).is_empty() {
+        let parent = st.topwin();
+        crate::dbmgr::open(parent.as_ref(), crate::tabs::current_tabs(), Some(&key));
+        return;
+    }
     if !check_db_channel(st) {
         return;
     }
@@ -2625,11 +2633,15 @@ pub fn on_open_db(st: &Rc<PanelState>) {
 ///
 /// 双击某条具体的数据库连接时走这条：那条连接由 `dbui::use_profile`
 /// 选中并连上——要是这里先连了"上次用的那条"，就得连错一次再断开重连。
-pub fn on_open_db_page(st: &Rc<PanelState>) {
+///
+/// ⚠️ 阶段 222 起**返回 bool**（= 这条会话能不能开数据库通道）：管理窗口
+///    要拿它决定「连接」这一下该不该关窗。
+pub fn on_open_db_page(st: &Rc<PanelState>) -> bool {
     if !check_db_channel(st) {
-        return;
+        return false;
     }
     dbui::ensure(st);
+    true
 }
 
 /// 数据库通道只支持 SSH 会话：通道要挂在一条已认证的 SSH 连接上。

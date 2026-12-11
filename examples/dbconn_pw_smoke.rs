@@ -69,6 +69,9 @@ fn main() {
         std::env::set_var("PUTTYPLUS_DB_INI", dir.join("databases.ini"));
         std::env::set_var("PUTTYPLUS_CONN_INI", dir.join("connections.ini"));
         std::env::set_var("PUTTYPLUS_RECENT_INI", dir.join("recent.ini"));
+        // ⚠️ 阶段 222：新建对话框默认勾「保存密码」⇒ 会真去写凭据库 ⇒
+        //    **必须**把凭据库也指到临时文件（规则 7：不许碰用户真实配置）。
+        std::env::set_var("PUTTYPLUS_VAULT", dir.join("vault.bin"));
     }
 
     gtk::init().expect("gtk init");
@@ -104,8 +107,8 @@ fn main() {
     let dlg = gtk::Window::list_toplevels()
         .into_iter()
         .filter_map(|w| w.downcast_ref::<gtk::Dialog>().map(|w| w.clone()))
-        .find(|w| w.title().as_deref() == Some("新建数据库连接（当前会话）"))
-        .expect("应弹出「新建数据库连接（当前会话）」对话框");
+        .find(|w| w.title().as_deref() == Some("新建数据库连接"))
+        .expect("应弹出「新建数据库连接」对话框");
     let root = dlg.upcast_ref::<gtk::Widget>();
 
     let entries = find_widgets::<gtk::Entry>(root);
@@ -115,7 +118,7 @@ fn main() {
             e.placeholder_text()
                 .as_deref()
                 .unwrap_or("")
-                .contains("连接名")
+                .contains("名字")
         })
         .expect("应有「连接名」输入框");
     let pw_e = entries
@@ -130,12 +133,19 @@ fn main() {
     name_e.set_text(name);
     pw_e.set_text(pw);
 
-    // ⚠️ **不勾**「记住密码」——正是用户报的那个场景
+    // ⚠️ **不勾**「保存密码」——正是用户报的那个场景（阶段 222：默认勾上，
+    //    所以这里显式取消）。
+    for cb in find_widgets::<gtk::CheckButton>(root) {
+        if cb.label().map(|l| l.to_string()).unwrap_or_default() == "保存密码" {
+            cb.set_active(false);
+        }
+    }
     dlg.response(gtk::ResponseType::Ok);
     pump(600);
 
     // ---- 2) 密码进了这次连接的口袋 ----
-    let got = st.db_pass.borrow().get(name).cloned();
+    // ⚠️ 阶段 222：全局清单的条目，口袋键带 g: 前缀（与同名老条目隔开）
+    let got = st.db_pass.borrow().get(&format!("g:{name}")).cloned();
     let got = got.expect(
         "刚敲的密码没进内存口袋 → 工作台连库时会**再问一遍**（用户 2026-10-27 报的现象）",
     );
@@ -144,8 +154,8 @@ fn main() {
 
     // ---- 3) 连接定义照样落盘（工作台要靠它列连接） ----
     assert!(
-        dbstore::get(&key, name).is_some(),
-        "连接定义应该落进 databases.ini"
+        dbstore::global_get(name).is_some(),
+        "连接定义应该落进全局清单（阶段 222：新建一律进清单，不按会话存）"
     );
     println!("[2] 连接定义照样落盘");
 
@@ -157,7 +167,7 @@ fn main() {
         let dlg2 = gtk::Window::list_toplevels()
             .into_iter()
             .filter_map(|w| w.downcast_ref::<gtk::Dialog>().map(|w| w.clone()))
-            .find(|w| w.title().as_deref() == Some("新建数据库连接（当前会话）"))
+            .find(|w| w.title().as_deref() == Some("新建数据库连接"))
             .expect("应再弹一次对话框");
         let root2 = dlg2.upcast_ref::<gtk::Widget>();
         let es = find_widgets::<gtk::Entry>(root2);
@@ -167,7 +177,7 @@ fn main() {
                 e.placeholder_text()
                     .as_deref()
                     .unwrap_or("")
-                    .contains("连接名")
+                    .contains("名字")
             })
             .expect("应有「连接名」输入框");
         n2.set_text(name2);
@@ -175,7 +185,7 @@ fn main() {
         dlg2.response(gtk::ResponseType::Ok);
         pump(600);
         assert!(
-            !st.db_pass.borrow().contains_key(name2),
+            !st.db_pass.borrow().contains_key(&format!("g:{name2}")),
             "没填密码就不该往口袋里塞空密码（否则会拿空密码去连）"
         );
         println!("[3] 密码框留空 → 口袋里不塞空密码");

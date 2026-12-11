@@ -447,6 +447,17 @@ pub fn app_menubar(
             crate::proxyui::open(Some(w.upcast_ref::<gtk::Window>()));
         });
     }
+    {
+        let w = win.clone();
+        // ⚠️ 阶段 222：数据库清单同样是**全局一份**（不绑会话）⇒ 入口也放「工具」。
+        act!("dbs", move || {
+            crate::dbmgr::open(
+                Some(w.upcast_ref::<gtk::Window>()),
+                crate::tabs::current_tabs(),
+                None,
+            );
+        });
+    }
 
     // ---- 视图 / 帮助 ----
     {
@@ -523,7 +534,7 @@ pub const SESSION_ACTIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "drive-harddisk-symbolic",
-        "新建数据库连接…（当前会话）",
+        "连接数据库…（全局清单）",
         "new_db",
     ),
     (

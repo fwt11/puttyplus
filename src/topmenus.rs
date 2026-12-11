@@ -391,6 +391,16 @@ pub const TOP_MENUS: &[(&str, &[MenuEntry])] = &[
                 shortcut: None,
                 enabled: None,
             },
+            // ⚠️ 阶段 222：数据库清单（名字 + 地址/端口/账号/库/密码）也是
+            // **全局一份** ⇒ 入口跟「代理…」一样放「工具」里。
+            MenuEntry::Item {
+                icon: "drive-harddisk-symbolic",
+                label: "数据库…",
+                action: "dbs",
+                danger: false,
+                shortcut: None,
+                enabled: None,
+            },
             // 「快捷键一览」「关于」原属独立的「帮助」顶级菜单（阶段 41 并入这里）。
             // ⚠️ 阶段 69：首选项中心（六页）——「外观…」那个入口只是它的
             // 外观页，所以另给一个总入口，用户找得到"设置"在哪儿。
@@ -554,7 +564,9 @@ pub const NEW_ITEMS: &[NewItem] = &[
     },
     NewItem {
         icon: "drive-harddisk-symbolic",
-        label: "新建数据库连接…",
+        // ⚠️ 阶段 222：打开的是**数据库清单**（全局一份），不再是"给当前会话
+        //    建一条" ⇒ 文案跟着改，别让用户以为它绑在当前会话上。
+        label: "连接数据库…",
         action: "new_db",
         scope: NewScope::Session,
     },

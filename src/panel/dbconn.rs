@@ -268,53 +268,129 @@ fn host_tag(host: &str, port: i32, user: &str) -> String {
     format!("{}|{}|{}", host, port, user)
 }
 
-/// 新建一个数据库连接（**挂在给定的会话上**）。
+/* ---------------- 全局清单的新建 / 修改（阶段 222） ---------------- */
+
+/// 一条**全局清单**条目的草稿（新建 / 修改对话框里的内容）。
+#[derive(Debug, Clone)]
+pub struct GlobalDraft {
+    pub proto: DbProto,
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub dbname: String,
+    /// 这次敲的密码（None = 没敲）。
+    pub password: Option<Zeroizing<String>>,
+    /// 「保存密码」勾了吗。
+    pub save_password: bool,
+}
+
+impl GlobalDraft {
+    /// 最终名字（留空就按「类型 地址:端口/库」自动生成）。
+    pub fn effective_name(&self) -> String {
+        let n = self.name.trim();
+        if n.is_empty() {
+            DbProfile::default_name(self.proto, &self.host, self.port, &self.dbname)
+        } else {
+            n.to_string()
+        }
+    }
+
+    /// 校验；返回中文原因（Ok = 通过）。
+    pub fn validate(&self) -> Result<(), String> {
+        if self.host.trim().is_empty() {
+            return Err(tr("数据库地址不能为空").into());
+        }
+        if self.port == 0 {
+            return Err(tr("端口无效（1-65535）").into());
+        }
+        if self.user.trim().is_empty() {
+            return Err(tr("数据库用户不能为空").into());
+        }
+        Ok(())
+    }
+
+    /// 落成一条清单项（**密码按混合落点处理**：优先凭据库，不可用时明文）。
+    ///
+    /// - 敲了密码 + 勾着保存 ⇒ 存（凭据库写不进去就退明文）；
+    /// - 敲了密码 + 没勾 ⇒ **这次用一下，不存**（调用方塞口袋）；
+    /// - 没敲密码 + 勾着 ⇒ **沿用已存的**（修改时「留空表示不改」）；
+    /// - 没敲密码 + 没勾 ⇒ 忘掉已存的（明文键 + 凭据库那条都删）。
+    pub fn to_entry(&self, old: Option<&dbstore::DbEntry>) -> dbstore::DbEntry {
+        let mut e = dbstore::DbEntry {
+            profile: DbProfile {
+                name: self.effective_name(),
+                proto: self.proto,
+                host: self.host.trim().to_string(),
+                port: self.port,
+                user: self.user.trim().to_string(),
+                dbname: self.dbname.trim().to_string(),
+                // 全局条目不用「记住密码」那个标记（密码在哪看 pw_src）
+                remember: false,
+            },
+            pw_src: old.map(|o| o.pw_src).unwrap_or(dbstore::PwSrc::None),
+            password: old.and_then(|o| o.password.clone()),
+        };
+        match (&self.password, self.save_password) {
+            (Some(pw), true) => dbstore::store_password(&mut e, pw.as_str()),
+            (Some(_), false) => {}
+            (None, true) => {}
+            (None, false) => dbstore::forget_password(&mut e),
+        }
+        e
+    }
+}
+
+/// 把「当场敲的密码」放进那个会话的口袋（全局条目带 g: 前缀，与老条目隔开）。
+pub fn stash_global_password(session_key: &str, name: &str, pw: Option<&str>) {
+    let Some(pw) = pw else { return };
+    let Some(st) = crate::tabs::panel_state_by_session_key(session_key) else {
+        return;
+    };
+    st.db_pass
+        .borrow_mut()
+        .insert(format!("g:{name}"), Zeroizing::new(pw.to_string()));
+}
+
+/// 新建 / 修改一条**全局清单**里的数据库（阶段 222）。
 ///
-/// `preset_session`：宿主会话键，**定死** ——"从哪儿来就属于哪儿"。
-/// 曾经这里还有个「在哪个会话上连」的下拉框让用户挑，现在**彻底没了**：
-/// 所有入口都预置好会话了，要换宿主就切到别的 tab 再点「+」。
-///
-/// `on_done`：建好后回调（拿到的 `name` 是最终连接名——用户留空时是
-/// 自动生成的那个，调用方要拿它去开工作台）。
-/// 新建一条数据库连接。
-///
-/// ⚠️ **先测通再打开工作台**（`st` 给了会话状态时）：
-/// 密码错了 / 没填 ⇒ **留在这个对话框里**，在**密码框**那儿提示，
-/// **不打开工作台**。
-///
-/// **为什么**（用户 2026-11-02 报）：以前点「连接」就直接开工作台，
-/// 连不上时工作台里再弹一个「请输入密码」的框——那个框**很容易被错过**，
-/// 错过之后用户就不知道该怎么办了（工作台开着、里面是空的、状态栏一句
-/// "连接失败"）。
-///
-/// ⇒ 原则：**操作失败要回到发起它的界面并提示**（用户原话）。
-pub fn ui_new(
+/// - 校验不过 / check 不过 ⇒ **提示写在框里、不关窗**；
+/// - 先跑 done 再 close（关早了回调会被一起丢掉）；
+/// - 子对话框的父窗口由调用方给（管理窗口要传**它自己**）。
+pub fn ui_entry(
     parent: Option<&gtk::Window>,
-    preset_session: &str,
-    st: Option<Rc<super::PanelState>>,
-    on_done: impl Fn(&str, &str) + 'static,
+    init: Option<&dbstore::DbEntry>,
+    primary: &str,
+    check: impl Fn(&GlobalDraft) -> Result<(), String> + 'static,
+    done: impl FnOnce(Option<GlobalDraft>) + 'static,
 ) {
-    // 按钮是「连接」不是「保存」。
-    //
-    // **为什么**：所有入口（「+」、标签头右键、会话树右键、连接管理器
-    // 右键）建完都**立刻连上并打开工作台**（`on_done` 里就是这么干的）。
-    // 按钮写「保存」是**误导**——用户以为存个配置文件就完事了；可堡垒机
-    // 场景下会话本身都没保存，"保存"既做不到也没意义。
-    //
-    // ⚠️ **照样落盘**：工作台是按会话键从 `databases.ini` 里列连接的
-    // （`use_profile` → `dbstore::get`），不落盘这条连接建完就"找不到"，
-    // 点了「连接」也连不上。落的是**连接定义**（地址/端口/用户/库名
-    // ——数据库侧的东西，堡垒机换 SSH 端口也不影响），不是 SSH 会话。
-    // ⚠️ 走 `windows::dialog`：必定挂上父窗口（阶段 67 / 审计 P2-16）
-    let dlg = crate::windows::dialog(tr("新建数据库连接（当前会话）"), parent, &[
+    ui_entry_impl(parent, init, primary, None, check, done)
+}
+
+/// 上面那个的内部版：test_st 给了就**先测连**（测通了才回调）。
+fn ui_entry_impl(
+    parent: Option<&gtk::Window>,
+    init: Option<&dbstore::DbEntry>,
+    primary: &str,
+    test_st: Option<Rc<super::PanelState>>,
+    check: impl Fn(&GlobalDraft) -> Result<(), String> + 'static,
+    done: impl FnOnce(Option<GlobalDraft>) + 'static,
+) {
+    let title = match init {
+        Some(_) => tr("修改数据库"),
+        None => tr("新建数据库连接"),
+    };
+    // ⚠️ 走 windows::dialog：必定挂上父窗口（阶段 67 / 审计 P2-16）
+    let dlg = crate::windows::dialog(
+        title,
+        parent,
+        &[
             (tr("取消"), gtk::ResponseType::Cancel),
-            (tr("连接"), gtk::ResponseType::Ok),
-        ]);
-    // 会话键要进 'static 的响应闭包 → 先 own 一份（preset_session 只是借用）
-    let session_key = preset_session.to_string();
+            (primary, gtk::ResponseType::Ok),
+        ],
+    );
     dlg.set_default_response(gtk::ResponseType::Ok);
-    // ⚠️ 限宽（阶段 73b，审计 P1-11）：以前**没设**默认宽度，而顶部那段说明
-    // label 只 wrap 没限宽 ⇒ 自然宽度能到 1030px，小屏直接超出屏幕。
+    // ⚠️ 限宽（阶段 73b，审计 P1-11）：顶部说明只 wrap 不限宽会把框撑到 1030px
     dlg.set_default_size(560, -1);
     dialogs::style_dialog(&dlg);
 
@@ -324,90 +400,65 @@ pub fn ui_new(
     let proto = gtk::ComboBoxText::new();
     proto.append(Some("pg"), "PostgreSQL");
     proto.append(Some("mysql"), "MySQL");
-    proto.set_active_id(Some("pg"));
+    let cur_proto = init.map(|e| e.profile.proto).unwrap_or(DbProto::Postgres);
+    proto.set_active_id(Some(cur_proto.as_str()));
     proto.set_tooltip_text(Some(tr("数据库类型；切换会按默认端口补全端口栏")));
     box_.append(&dialogs::form_row(tr("数据库类型"), &proto));
 
-    // ---- 2) 在哪个会话上连 ----
-    //
-    // ⚠️ **两种进入方式，两种摆法**：
-    //
-    // - **带 preset**（从当前标签的「+」/ 右键菜单进来）：会话是**定死的**
-    //   ——"从哪儿来就属于哪儿"。所以**不摆下拉框**，只摆一行说明：
-    //   摆一个锁死的下拉框，用户会以为"得选一个会话"，可堡垒机场景下
-    //   **当前会话往往根本没保存**（命令行连的、列表被清过），下拉框里
-    //   压根没有它 → `set_active_id` 静默失效 → 框是空的、还锁着，
-    //   用户彻底没法往下走。
-    //
-    // ⚠️ **这里曾经有过一个「在哪个会话上连」的下拉框，现在彻底没了**：
-    //   所有入口（「+」、标签头右键、会话树右键、连接管理器右键）都把
-    //   会话**预置死**了 ——"从哪儿来就属于哪儿"。要换会话就切到别的
-    //   tab 再点「+」，这才是用户认的规矩。
-    let mut text = trf!("这条连接挂在当前会话上（{preset_session}）。\n数据库通道复用这条 SSH 连接，不新建连接、不占本地端口。", preset_session = preset_session);
-    // 当前会话**没保存在连接列表里**（堡垒机场景：命令行连的、列表被清过了）
-    if !session_choices().iter().any(|(k, _)| k == preset_session) {
-        // ⚠️ **不要**劝用户去连接管理器把这个会话存一条。
-        // 堡垒机场景下用户**刻意不保存**（端口/密码下次就变，存下来是
-        // 过期垃圾）。这条连接跟着**当前这个会话**走就够了：会话在，
-        // 工作台里就看得见、用得上；会话没了，它就该跟着一起过期。
-        text.push_str(
-            tr("\n\n当前会话没有保存在连接列表里——不影响使用：\
-             从这个会话打开工作台就能看到这条连接。\
-             它跟着当前会话走，当前会话不保存，它也不会进连接列表。"),
-        );
-    }
-    // ⚠️ 别用 markdown 星号：这是普通 gtk::Label（不是 markup label），
-    // 星号会**原样显示**出来。
-    let tip = gtk::Label::new(Some(&text));
+    // ---- 2) 说明：清单是全局一份，不绑会话 ----
+    let tip = gtk::Label::new(Some(tr(
+        "这条数据库会存进数据库清单（全局一份，不绑定会话）。连接时通过当前会话开通道，不新建连接、不占本地端口。",
+    )));
     tip.add_css_class("pp-hint");
     tip.set_xalign(0.0);
     tip.set_wrap(true);
-    // ⚠️ **必须限宽**（阶段 73b，审计 P1-11）：`wrap` 只按**分到的宽度**折行，
-    // 而父容器默认按**自然宽**排版 ⇒ 自然宽 = 不折行时的整段长度 ⇒ wrap
-    // 永远不触发，对话框被撑到 1030px。限了宽才真的折。
     tip.set_max_width_chars(60);
     box_.append(&tip);
 
-    // ---- 3) 连接名 ----
+    // ---- 3) 名字 ----
     let name = gtk::Entry::new();
-    name.set_placeholder_text(Some(tr("连接名（留空自动生成，同一会话下可存多个）")));
-    box_.append(&dialogs::form_row(tr("连接名"), &name));
+    name.set_text(init.map(|e| e.profile.name.as_str()).unwrap_or(""));
+    name.set_placeholder_text(Some(tr("名字（留空自动生成）")));
+    box_.append(&dialogs::form_row(tr("名字"), &name));
 
     // ---- 4) 地址 / 端口 ----
     let host = gtk::Entry::new();
-    host.set_text("127.0.0.1");
+    host.set_text(init.map(|e| e.profile.host.as_str()).unwrap_or("127.0.0.1"));
     host.set_placeholder_text(Some(tr("数据库主机（从跳板机看）")));
     let port = gtk::Entry::new();
-    port.set_text("5432");
+    port.set_text(
+        &init
+            .map(|e| e.profile.port)
+            .unwrap_or_else(|| cur_proto.default_port())
+            .to_string(),
+    );
     port.set_width_chars(7);
     let (hp, _, _) = dialogs::form_pair(tr("地址"), &host, tr("端口"), &port);
     box_.append(&hp);
 
     // ---- 5) 用户 / 数据库 ----
     let user = gtk::Entry::new();
-    user.set_text("postgres");
+    user.set_text(init.map(|e| e.profile.user.as_str()).unwrap_or("postgres"));
     let dbname = gtk::Entry::new();
-    dbname.set_text("postgres");
+    dbname.set_text(init.map(|e| e.profile.dbname.as_str()).unwrap_or("postgres"));
     let (ud, _, _) = dialogs::form_pair(tr("用户"), &user, tr("数据库"), &dbname);
     box_.append(&ud);
 
-    // ---- 6) 密码 / 记住 ----
+    // ---- 6) 密码 + 保存密码 + 落点说明 ----
     let pass = gtk::Entry::new();
     pass.set_visibility(false);
-    pass.set_placeholder_text(Some(tr("密码（可留空）")));
-    let remember = gtk::CheckButton::with_label(tr("记住密码（存进凭据库）"));
-    // ⚠️ 右边**不要再写一遍「记住密码」**（阶段 73b，审计 P1-11）：
-    // 勾选框自带文案，再配一个同名标签就是同一行出现两次「记住密码」。
-    // ⚠️ **凭据库存不住密码 ⇒ 整个不显示**（用户 2026-11-02）：勾了也存不住
-    //    （`save()` 那头会拦下并说清楚）⇒ 摆个"点了没反应"的选项没用。
-    //    判定只有一份（`vaultui::remember_policy`）⇒ 跟别处不会打架。
-    // ⚠️ **堡垒机会话 ⇒ 也不显示**（用户 2026-11-03）：一次性会话的密码
-    //    没有"下次复用"可言。
-    let pol = crate::vaultui::remember_policy(crate::vault::state());
-    remember.set_visible(pol.show_checkbox && !is_bastion_session(preset_session));
-    remember.set_sensitive(pol.can_remember);
-    let (pr, _, _) = dialogs::form_pair(tr("密码"), &pass, "", &remember);
+    pass.set_placeholder_text(Some(if init.is_some() {
+        tr("留空表示不改")
+    } else {
+        tr("密码（可留空）")
+    }));
+    let save_pw = gtk::CheckButton::with_label(tr("保存密码"));
+    // ⚠️ **始终显示、默认勾上**（不按堡垒机会话判定：清单是全局一份，
+    //    密码就该存下来；存不进去退明文，由下面那行说明讲清楚）。
+    save_pw.set_active(true);
+    let (pr, _, _) = dialogs::form_pair(tr("密码"), &pass, "", &save_pw);
     box_.append(&pr);
+    box_.append(&dialogs::password_landing_label());
 
     let hint = gtk::Label::new(Some(""));
     hint.add_css_class("dim-label");
@@ -453,84 +504,64 @@ pub fn ui_new(
 
     // 套滚动容器 + 限宽限高（阶段 73b，审计 P1-11）
     dlg.content_area().append(&form_in_scroller(&box_));
+    // ⚠️ **必须 present()**：不 present 就永远不会出现（点了像没反应）
     dlg.present();
 
-    // ⚠️ **测连的结果**要跨过异步回包 ⇒ 放共享格里。
-    //    （外层是 `Fn` 闭包 ⇒ 不能把 `draft` 移进内层闭包 —— 那是
-    //    `FnOnce` 才干的事。）
-    let pending: Rc<RefCell<Option<(DbConnDraft, DbProfile)>>> = Rc::new(RefCell::new(None));
+    // ⚠️ connect_response 的回调是 Fn（可能被调多次），done 是 FnOnce
+    //    ⇒ 用 Rc<RefCell<Option<Box<dyn FnOnce>>>> 包一层，第一次触发就 take。
+    let done: Rc<RefCell<Option<Box<dyn FnOnce(Option<GlobalDraft>)>>>> =
+        Rc::new(RefCell::new(Some(Box::new(done))));
+    let check: Rc<dyn Fn(&GlobalDraft) -> Result<(), String>> = Rc::new(check);
+    // 测连的结果要跨过异步回包 ⇒ 放共享格里
+    let pending: Rc<RefCell<Option<GlobalDraft>>> = Rc::new(RefCell::new(None));
     let testing = Rc::new(Cell::new(false));
-    let on_done: Rc<dyn Fn(&str, &str)> = Rc::new(on_done);
-    // 「存好 + 关窗 + 打开工作台」这一串（**测通了**才走）
-    let finish: Rc<dyn Fn(&gtk::Dialog, &DbConnDraft, &DbProfile)> = {
-        let on_done = Rc::clone(&on_done);
-        Rc::new(
-            move |dlg: &gtk::Dialog, draft: &DbConnDraft, profile: &DbProfile| {
-                let saved = save(draft);
-                // ⚠️ **这次连接就用刚敲的密码**（不勾「记住密码」也用）——
-                // 否则工作台连的时候会**再问一遍**，看着像密码框没生效。
-                stash_password(
-                    &draft.session_key,
-                    &profile.name,
-                    draft.password.as_deref().map(|z| z.as_str()),
-                );
-                dlg.close();
-                // 提示（密码没存上之类）用一次性对话框说清楚
-                if let Some(h) = saved {
-                    // 用户点的是「连接」——弹个「已保存」既误导（**还没连上**，
-                    // 工作台正要开）又挡路（弹窗压在刚打开的工作台上）。
-                    // 这里**只说密码那件事**：密码没记住，用户得知道。
-                    dialogs::info(None, tr("密码没记住"), &h);
-                }
-                on_done(&draft.session_key, &profile.name);
-            },
-        )
-    };
 
     dlg.connect_response(move |dlg, resp| {
         if resp != gtk::ResponseType::Ok {
+            if let Some(f) = done.borrow_mut().take() {
+                f(None);
+            }
             dlg.close();
             return;
         }
         if testing.get() {
             return; // 正在测，别重复提交
         }
-        let proto = proto
-            .active_id()
-            .and_then(|s| DbProto::from_str(&s))
-            .unwrap_or(DbProto::Postgres);
-        // 会话是**定死**的（没有下拉框可选）
-        let session_key = session_key.clone();
         let pw = pass.text().to_string();
-        let draft = DbConnDraft {
-            proto,
+        let draft = GlobalDraft {
+            proto: proto
+                .active_id()
+                .and_then(|s| DbProto::from_str(&s))
+                .unwrap_or(DbProto::Postgres),
             name: name.text().trim().to_string(),
             host: host.text().trim().to_string(),
             port: port.text().trim().parse().unwrap_or(0),
             user: user.text().trim().to_string(),
             dbname: dbname.text().trim().to_string(),
             password: (!pw.is_empty()).then(|| Zeroizing::new(pw)),
-            remember: remember.is_active(),
-            session_key,
+            save_password: save_pw.is_active(),
         };
         if let Err(e) = draft.validate() {
             hint.set_text(&format!("⚠ {e}"));
             return; // 不关对话框，让用户改
         }
-        let profile = draft.to_profile();
-        // ⚠️ **没有会话状态 ⇒ 没法测**（那个会话没开标签页）：
-        //    照旧存了、打开工作台（工作台里会问密码）。
-        // ⚠️ 外层是 `Fn` 闭包 ⇒ 不能把捕获的 `Rc` **移**出来（那是 FnOnce
-        //    才干的事）⇒ 这里克隆一份（`Rc` 克隆很便宜）。
-        let Some(st) = st.clone() else {
-            finish(dlg, &draft, &profile);
+        if let Err(e) = check(&draft) {
+            hint.set_text(&format!("⚠ {e}"));
+            return;
+        }
+        // ⚠️ **没有会话状态 ⇒ 没法测**（那个会话没开标签页）：直接存。
+        let Some(st) = test_st.clone() else {
+            if let Some(f) = done.borrow_mut().take() {
+                f(Some(draft));
+            }
+            dlg.close();
             return;
         };
         // ---- 当场测连 ----
         //
-        // ⚠️ **为什么不先打开工作台**：那样用户看到的是"工作台弹出来 +
-        //    一个『请输入密码』的框"，那个框很容易被错过。
-        //    ⇒ **先测通再开工作台**；不通就留在原地、在密码框那儿提示。
+        // ⚠️ **为什么不先打开工作台**：那样用户看到的是「工作台弹出来 + 一个
+        //    『请输入密码』的框」，那个框很容易被错过。
+        //    ⇒ **先测通再往下走**；不通就留在原地、在密码框那儿提示。
         testing.set(true);
         pass.remove_css_class("error");
         hint.set_text(tr("正在连接…（验证地址与密码）"));
@@ -542,22 +573,26 @@ pub fn ui_new(
             dbname: draft.dbname.clone(),
             password: draft.password.clone(),
         };
-        *pending.borrow_mut() = Some((draft, profile));
+        *pending.borrow_mut() = Some(draft);
         let pending2 = Rc::clone(&pending);
         let testing2 = Rc::clone(&testing);
         let hint2 = hint.clone();
         let pass2 = pass.clone();
         let dlg2 = dlg.clone();
-        let finish2 = Rc::clone(&finish);
+        let done2 = Rc::clone(&done);
         st.db_test(cfg, move |result, needs_password| {
             testing2.set(false);
-            let Some((draft, profile)) = pending2.borrow_mut().take() else {
+            let Some(draft) = pending2.borrow_mut().take() else {
                 return;
             };
             match result {
                 Ok(()) => {
                     hint2.set_text("");
-                    finish2(&dlg2, &draft, &profile);
+                    // ⚠️ 先跑回调再关窗
+                    if let Some(f) = done2.borrow_mut().take() {
+                        f(Some(draft));
+                    }
+                    dlg2.close();
                 }
                 Err(msg) => {
                     // ⚠️ **留在原地**，把原因写在**密码框**那儿
@@ -571,11 +606,9 @@ pub fn ui_new(
                     };
                     hint2.set_text(&tip);
                     if needs_password || wrong_pw {
-                        // 密码框标红 + 聚焦 + 选中（用户直接重敲就行）
                         pass2.add_css_class("error");
                         pass2.grab_focus();
                         if wrong_pw {
-                            // 密码错的 ⇒ 把敲错的那个清掉
                             pass2.set_text("");
                         }
                     }
@@ -583,6 +616,43 @@ pub fn ui_new(
             }
         });
     });
+}
+
+/// 新建一条数据库连接（**存进全局清单**，阶段 222）。
+///
+/// 签名没变（preset_session / on_done(会话键, 名字)），行为改了：
+/// - 不再按会话存 ⇒ 堡垒机每次端口不同也不会丢配置；
+/// - 给了会话状态 ⇒ 主按钮「连接」+ **先测连**；没有 ⇒ 主按钮「保存」。
+pub fn ui_new(
+    parent: Option<&gtk::Window>,
+    preset_session: &str,
+    st: Option<Rc<super::PanelState>>,
+    on_done: impl Fn(&str, &str) + 'static,
+) {
+    let session_key = preset_session.to_string();
+    let primary = if st.is_some() { tr("连接") } else { tr("保存") };
+    let on_done: Rc<dyn Fn(&str, &str)> = Rc::new(on_done);
+    ui_entry_impl(
+        parent,
+        None,
+        &primary,
+        st,
+        |_d| Ok(()),
+        move |opt| {
+            let Some(d) = opt else { return };
+            let e = d.to_entry(None);
+            let name = e.profile.name.clone();
+            dbstore::global_save(&e);
+            // ⚠️ **这次连接就用刚敲的密码**（没勾「保存密码」也用）——
+            //    否则工作台连的时候会再问一遍，看着像密码框没生效。
+            stash_global_password(
+                &session_key,
+                &name,
+                d.password.as_deref().map(|z| z.as_str()),
+            );
+            on_done(&session_key, &name);
+        },
+    );
 }
 
 /// 编辑一条已存在的数据库连接。

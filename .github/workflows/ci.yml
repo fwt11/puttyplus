@@ -541,6 +541,7 @@ jobs:
                      queue_group_smoke perf_regress_smoke sidebar_tabs_smoke db_rowno_smoke \
                      db_sqlheight_smoke topbar_actions_smoke proxy_ui_smoke \
                      sessproxy_smoke proxy_modal_smoke \
+                     dbmgr_ui_smoke dbmgr_connect_smoke dbmgr_modal_smoke \
                      docker_nav_clip_smoke text_clip_smoke ghostty_cjk_font_smoke; do
             echo "::group::$ex"
             # ⚠️⚠️ **先编，再直接跑二进制**（别用 `cargo run`）：2026-11-26 实测

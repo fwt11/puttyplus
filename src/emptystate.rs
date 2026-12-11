@@ -194,9 +194,10 @@ pub fn quick_commands() -> EmptyState {
 pub fn db_not_connected(has_profile: bool) -> EmptyState {
     let s = EmptyState::new(
         tr("还没有数据库连接"),
-        tr("当前会话里还没有数据库连接。建一个就能查表、跑 SQL、导入导出。"),
+        tr("从数据库清单里选一条连上，或者新建一条。清单是全局一份，不绑定会话。"),
         Cta {
-            label: tr("新建数据库连接…"),
+            // ⚠️ 阶段 222：CTA 打开的是**数据库清单**窗口（不是"给当前会话建一条"）
+            label: tr("连接数据库…"),
             icon: "drive-harddisk-symbolic",
         },
     );
@@ -224,7 +225,7 @@ pub fn db_failed() -> EmptyState {
         },
     )
     .with_secondary(Cta {
-        label: tr("新建数据库连接…"),
+        label: tr("连接数据库…"),
         icon: "drive-harddisk-symbolic",
     })
 }

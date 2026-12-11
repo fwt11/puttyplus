@@ -75,7 +75,7 @@ fn main() {
     gtk::init().expect("gtk init");
     puttyplus::theme::apply(puttyplus::theme::Theme::Light);
 
-    // 堡垒机场景：当前会话**不在**连接列表里
+    // 阶段 222：新建一律进**全局清单**（不绑会话 ⇒ 堡垒机换端口也不丢）
     let sess = "root@10.0.0.9:22";
     dbconn::ui_new(None, sess, None, |_k, _n| {});
     pump(600);
@@ -84,26 +84,24 @@ fn main() {
     let dlg = gtk::Window::list_toplevels()
         .into_iter()
         .filter_map(|w| w.downcast_ref::<gtk::Window>().map(|w| w.clone()))
-        .find(|w| {
-            w.title().as_deref() == Some("新建数据库连接（当前会话）")
-        })
-        .expect("应弹出「新建数据库连接（当前会话）」对话框");
+        .find(|w| w.title().as_deref() == Some("新建数据库连接"))
+        .expect("应弹出「新建数据库连接」对话框");
     let root = dlg.upcast_ref::<gtk::Widget>();
 
-    // ---- 1) 按钮是「连接」，不是「保存」 ----
+    // ---- 1) 没给会话状态 ⇒ 按钮是「保存」（没法先测连） ----
     let buttons: Vec<String> = find_widgets::<gtk::Button>(root)
         .into_iter()
         .filter_map(|b| b.label().map(|l| l.to_string()))
         .collect();
     assert!(
-        buttons.iter().any(|b| b == "连接"),
-        "按钮里应该有「连接」，实得：{buttons:?}"
+        buttons.iter().any(|b| b == "保存"),
+        "没会话状态时按钮该是「保存」，实得：{buttons:?}"
     );
     assert!(
-        !buttons.iter().any(|b| b == "保存"),
-        "这个对话框不该再出现「保存」——建完就连上，写「保存」是误导，实得：{buttons:?}"
+        !buttons.iter().any(|b| b == "连接"),
+        "没会话状态时不该出现「连接」（没法测连），实得：{buttons:?}"
     );
-    println!("[1] 按钮是「连接」（不是「保存」）");
+    println!("[1] 没会话状态 ⇒ 按钮是「保存」（不是「连接」）");
 
     // ---- 2) 没有「在哪个会话上连」的下拉框 ----
     let labels: Vec<String> = find_widgets::<gtk::Label>(root)
@@ -122,24 +120,40 @@ fn main() {
     );
     println!("[2] 没有「在哪个会话上连」的下拉框（只有一个：数据库类型）");
 
-    // ---- 3) 堡垒机场景的说明 ----
+    // ---- 3) 说明：清单是全局一份，不绑会话 ----
     let tip = labels
         .iter()
-        .find(|l| l.contains("挂在当前会话上"))
-        .expect("应有一行说明这条连接挂在当前会话上");
+        .find(|l| l.contains("数据库清单（全局一份，不绑定会话）"))
+        .expect("应有一行说明这条数据库进的是全局清单");
     assert!(
-        tip.contains(sess),
-        "说明里要点名当前会话：{tip}"
+        tip.contains("不新建连接、不占本地端口"),
+        "说明里要讲清通道怎么走：{tip}"
     );
     assert!(
-        labels.iter().any(|l| l.contains("当前会话没有保存在连接列表里")),
-        "堡垒机场景要说清当前会话不在连接列表里，实得：{labels:?}"
+        !labels.iter().any(|l| l.contains("挂在当前会话上")),
+        "阶段 222 起不该再说「挂在当前会话上」，实得：{labels:?}"
     );
     assert!(
         !labels.iter().any(|l| l.contains("去连接管理器把这个会话存一条")),
         "**不要**劝用户去把会话存下来——他没保存是刻意的"
     );
-    println!("[3] 堡垒机场景说明到位，且不劝用户保存会话");
+    println!("[3] 说明到位：全局清单 + 通道走当前会话，且不劝用户保存会话");
+
+    // ---- 4) 「保存密码」始终摆出来且可勾（不按堡垒机会话判定） ----
+    let cbs = find_widgets::<gtk::CheckButton>(root);
+    let cb_labels: Vec<String> = cbs
+        .iter()
+        .filter_map(|c| c.label().map(|l| l.to_string()))
+        .collect();
+    assert!(
+        cb_labels.iter().any(|l| l == "保存密码"),
+        "应有「保存密码」勾选框，实得：{cb_labels:?}"
+    );
+    assert!(
+        cbs.iter().all(|c| c.is_sensitive() && c.is_visible()),
+        "「保存密码」必须可勾且可见（凭据库不可用时退明文，由说明文字讲清楚）"
+    );
+    println!("[4] 「保存密码」始终可见可勾");
 
     shot("/tmp/pp_dbconn_dialog.png");
     let _ = std::fs::remove_dir_all(&dir);

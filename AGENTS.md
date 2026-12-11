@@ -4,7 +4,7 @@ PuTTY 兼容的 SSH 终端 + SFTP 图形客户端，**双实现并存且功能�
 
 - **仓库根就是 crate**（`Cargo.toml` / `src/` / `examples/` / `debian/` / `tools/` /
   `docs/`）—— Rust 主线（GTK4 + russh + russh-sftp；**libvte 运行时可选**，
-  阶段 221 起不再依赖 `vte4` crate），lib+bin 结构，885 个单测。
+  阶段 221 起不再依赖 `vte4` crate），lib+bin 结构，1144 个单测（阶段 222 起）。
   ⚠️ **2026-11-01 起没有 `rust/` 子目录了**：本仓库**直接就是** GitHub 上的发布
   仓库（`git@github.com:fwt11/puttyplus.git`），改完 push 即发布。
 - `c/` — 对照基线。C（GTK3 + VTE + libssh），**已冻结**（Rust 的功能改动不再反向
@@ -52,6 +52,17 @@ crate（它硬链接 `libvte-2.91-gtk4.so.0` ⇒ 没装 libvte 的机器上程�
 `vte_terminal_new()` 给的是**浮动引用**，直接接管会让挂进容器的控件被提前
 finalize（详见 RESUME.md 阶段 221 的 ⑤）。
 
+⚠️ **阶段 222（2026-12-11）：数据库连接有了独立的「全局清单」** —— 像代理
+清单那样全局一份：点顶栏数据库按钮（或「工具 → 数据库…」）⇒ **选一条就连**，
+地址 / 端口 / 账号 / 库名 / 密码都存下来、**不用每次输密码**；堡垒机每次启动
+端口都不同也不再丢配置。存储在 `databases.ini` 的 `[dbs]` / `[dbs/<名字>]`
+（`src/backend/dbstore.rs`），密码**优先凭据库**（键 `dbg:<名字>`）、写不进去
+才退明文（文件 600 ＋ 原子写），读取**只认 `pw_src`**；管理窗口是新的
+`src/dbmgr.rs`；启动时 `migrate_sessions_to_global()` **一次性**把老的按会话
+连接按内容去重导入（老条目不删）。**新建一律进全局清单**，老条目照旧可用。
+⚠️ 新增测试/冒烟**不许碰用户真实配置**：把 `PUTTYPLUS_DB_INI` /
+`PUTTYPLUS_CONN_INI` / `PUTTYPLUS_VAULT` 等环境变量一律指到临时文件。
+
 ```bash
 cargo build --release && cargo test --lib        # Rust（release 已带 strip/LTO/ring 配置）
 cargo check --examples                       # ⚠️ **全部冒烟都得能编**（见下；⭐ 19 秒）
@@ -68,7 +79,9 @@ PUTTYPLUS_NO_VTE=1 PUTTYPLUS_EXPECT_NO_VTE=1 \
     xvfb-run -a cargo run --example vte_optional_smoke   # 模拟「系统没装 libvte」也要能起
 xvfb-run -a cargo run --example db_ui_smoke         # 数据库工作台 GUI 冒烟（不连库）
 xvfb-run -a cargo run --example db_conn_smoke       # 数据库连接树冒烟（多连接/树形/老格式）
-xvfb-run -a cargo run --example db_ui_e2e -- <ssh_host> <ssh_port> <ssh_user> \
+xvfb-run -a cargo run --example dbmgr_ui_smoke      # ⚠️ 阶段 222：全局清单管理窗口（9 项）
+xvfb-run -a cargo run --example dbmgr_connect_smoke # ⚠️ 阶段 222：选一条就连（真发连接，4 项）
+xvfb-run -a cargo run --example dbmgr_modal_smoke   # ⚠️ 阶段 222：子对话框模态（xdotool 真点，6 项）xvfb-run -a cargo run --example db_ui_e2e -- <ssh_host> <ssh_port> <ssh_user> \
     <db_host> <db_port> <db_user> <dbname> <db_pass> [pg|mysql]   # 真库端到端
 ```
 

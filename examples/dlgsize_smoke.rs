@@ -382,7 +382,7 @@ fn main() {
     // ---------- 2. 数据库连接对话框 ----------
     dbconn::ui_new(None, "冒烟会话", None, |_, _| {});
     pump(600);
-    let ddlg = find_dialog("新建数据库连接（当前会话）").expect("数据库连接对话框要开着");
+    let ddlg = find_dialog("新建数据库连接").expect("数据库连接对话框要开着");
     let (dw, dh) = (ddlg.width(), ddlg.height());
     println!("[实测] 数据库连接对话框 {dw}×{dh}");
     check!(
@@ -394,7 +394,7 @@ fn main() {
     // 说明 label 有限宽（不然自然宽能到 940px）
     let tip = all_of::<gtk::Label>(&ddlg)
         .into_iter()
-        .find(|l| l.text().contains("这条连接挂在当前会话上"));
+        .find(|l| l.text().contains("这条数据库会存进数据库清单"));
     let tip_w = tip.as_ref().map(|l| l.max_width_chars());
     println!("[实测] 说明 label 的 max_width_chars = {tip_w:?}");
     check!(
@@ -403,20 +403,20 @@ fn main() {
         format!("{tip_w:?}")
     );
 
-    // 「记住密码」只出现一次
+    // 「保存密码」只出现一次（阶段 222：全局清单的密码落点说明另算）
     let texts = all_text(&ddlg);
-    let n_remember = texts.iter().filter(|t| t.contains("记住密码")).count();
+    let n_save = texts.iter().filter(|t| t.contains("保存密码")).count();
     println!(
-        "[实测] 含「记住密码」的文本：{:?}",
+        "[实测] 含「保存密码」的文本：{:?}",
         texts
             .iter()
-            .filter(|t| t.contains("记住密码"))
+            .filter(|t| t.contains("保存密码"))
             .collect::<Vec<_>>()
     );
     check!(
-        "「记住密码」只出现一次",
-        n_remember == 1,
-        format!("出现 {n_remember} 次")
+        "「保存密码」只出现一次",
+        n_save == 1,
+        format!("出现 {n_save} 次")
     );
 
     let _ = std::fs::remove_file(&ini);

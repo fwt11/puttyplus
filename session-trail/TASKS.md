@@ -89,3 +89,19 @@
 - [ ] 阶段 221：**发版 v0.9.14**（等用户拍板；打 tag 前要写
       `docs/发布说明/<tag>.md`；deb 的 libvte 已降级成 Recommends，
       release 会多产「无 vte」变体 tar.gz）
+
+- [x] 阶段 222：**数据库「全局清单」存储层** —— `src/backend/dbstore.rs` 新增
+      `[dbs]` / `[dbs/<名字>]`（`DbEntry` / `PwSrc` / `VaultLike` / `RealVault`、
+      `global_list/get/save/remove/rename`、密码落点、一次性迁移、变更钩子、原子写 600）
+      ＋ **24 条单测**（含「老写路径不丢 `[dbs]`」「凭据库读不到拒绝改名且文件不变」）
+- [x] 阶段 222：管理窗口 `src/dbmgr.rs`（`ToolKind::Db`、单例、列表 ＋ 连接/新建…/
+      修改…/删除、双击即连、连上自动关、会话下拉、子框挂管理器自己且模态）
+- [x] 阶段 222：面板侧改接（`dbui.rs` 的 `ConnSrc` / 全局连接分支 / 口袋键 `g:`+名字；
+      `dbconn.rs` 的 `GlobalDraft`；`dialogs.rs` 的 `ask_password_save`）＋ 各入口
+      （顶栏 / 工具菜单 / 标签右键 / 侧栏右键 / 新建菜单 / 空态 / `main.rs` 启动迁移）
+- [x] 阶段 222：i18n 补 38 条英文译文 ＋ 重生成 `src/i18n_en.rs`（2400 条）
+- [x] 阶段 222：三个新 GUI 冒烟（`dbmgr_ui_smoke` 9 / `dbmgr_connect_smoke` 4 /
+      `dbmgr_modal_smoke` 6）全绿 ＋ 登记进 CI ＋ 受影响老冒烟同步更新并跑通
+- [x] 阶段 222：**反向验证三条**（规则 11）＋ `cargo test --lib` **1144 绿** ＋
+      `cargo check --examples` 0 错 ＋ 磁盘卫生检查通过 ＋ 出 release 可执行文件
+- [ ] 阶段 222（可选）：**发版**——用户本阶段明确说**不发版、不打包、不安装**

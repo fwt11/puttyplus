@@ -475,6 +475,108 @@ pub fn ask_password_remember<F: FnOnce(Option<String>, bool) + 'static>(
     });
 }
 
+/// 「这条数据库的密码会存到哪」的说明（随凭据库状态变；**纯函数，可单测**）。
+///
+/// 阶段 222：全局清单的密码是**混合落点**（优先凭据库，不可用时明文），
+/// 界面上必须一眼看得见存哪 —— 所以这句说明跟着凭据库状态走。
+pub fn password_landing_text(st: crate::vault::State) -> &'static str {
+    match st {
+        crate::vault::State::Unlocked | crate::vault::State::Plain => {
+            tr("密码会存进本机凭据库。")
+        }
+        crate::vault::State::Locked => tr(
+            "凭据库锁着：密码会明文存进本机 databases.ini（仅本人可读）。解锁后重新保存一次就能加密。",
+        ),
+        crate::vault::State::Off => tr(
+            "凭据库还没启用：密码会明文存进本机 databases.ini（仅本人可读）。",
+        ),
+    }
+}
+
+/// 上面那句说明的**标签**（凭据库状态变了自动跟着变；控件销毁时注销回调）。
+pub fn password_landing_label() -> gtk::Label {
+    let lbl = gtk::Label::new(Some(password_landing_text(crate::vault::state())));
+    lbl.add_css_class("dim-label");
+    lbl.add_css_class("pp-hint");
+    lbl.set_xalign(0.0);
+    lbl.set_wrap(true);
+    let lbl2 = lbl.clone();
+    let alive = crate::vaultui::add_state_hook(move |st| {
+        lbl2.set_text(password_landing_text(st));
+    });
+    // 控件销毁时注销这条回调（不然死回调会一直留在列表里）
+    lbl.connect_destroy(move |_| alive.set(false));
+    lbl
+}
+
+/// 问数据库密码 + **「保存这条数据库的密码」**（阶段 222：全局清单专用）。
+///
+/// 与 [ask_password_remember] 的差别：
+/// - 勾选框**始终显示、始终可勾**（不按堡垒机会话判定、凭据库锁着也照摆）——
+///   清单是全局一份，密码就该存下来；存不进去就退明文，由说明文字讲清楚；
+/// - 不摆「解锁凭据库…」那套（这里不是「记住密码」的语境）。
+///
+/// 回调收 `(Some(密码), 要不要保存)`；取消 / 空密码 ⇒ `(None, …)`。
+pub fn ask_password_save<F: FnOnce(Option<String>, bool) + 'static>(
+    parent: Option<&gtk::Window>,
+    title: &str,
+    message: &str,
+    save_default: bool,
+    done: F,
+) {
+    // ⚠️ 走 `windows::dialog`：**必定**挂上父窗口（阶段 67 / 审计 P2-16）
+    let dlg = crate::windows::dialog(
+        title,
+        parent,
+        &[
+            (tr("取消"), gtk::ResponseType::Cancel),
+            (tr("确定"), gtk::ResponseType::Ok),
+        ],
+    );
+    let lbl = gtk::Label::new(Some(message));
+    lbl.set_wrap(true);
+    lbl.set_xalign(0.0);
+    let entry = gtk::Entry::new();
+    entry.set_visibility(false);
+    entry.set_hexpand(true);
+    {
+        let dlg2 = dlg.clone();
+        entry.connect_activate(move |_| dlg2.response(gtk::ResponseType::Ok));
+    }
+    let save = gtk::CheckButton::with_label(tr("保存这条数据库的密码"));
+    save.set_active(save_default);
+    let ca = dlg.content_area();
+    ca.set_margin_top(8);
+    ca.set_margin_bottom(8);
+    ca.set_margin_start(8);
+    ca.set_margin_end(8);
+    ca.append(&lbl);
+    ca.append(&entry);
+    ca.append(&save);
+    ca.append(&password_landing_label());
+    style_dialog(&dlg);
+    dlg.present();
+    let entry2 = entry.clone();
+    let save2 = save.clone();
+    let done = std::cell::RefCell::new(Some(done));
+    dlg.connect_response(move |dlg, resp| {
+        let text = entry2.text().to_string();
+        let keep = save2.is_active();
+        // ⚠️ 先跑回调再 destroy（顺序反了回调会被一起丢掉）
+        if let Some(f) = done.borrow_mut().take() {
+            f(
+                if resp == gtk::ResponseType::Ok && !text.is_empty() {
+                    Some(text)
+                } else {
+                    None
+                },
+                keep,
+            );
+        }
+        dlg.destroy();
+    });
+}
+
 /// 确认对话框；回调收 true 表示确认。对应 C 版 show_error 前的 MessageDialog。
 ///
 /// 按钮用自建的中文标签而不是 `ButtonsType::OkCancel`：后者在没装 GTK 中文
