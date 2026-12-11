@@ -106,3 +106,4 @@
 - [x] 阶段 222：**发版 v0.9.15**（用户 2026-12-11 晚拍板「发版」）—— 版本号三处
       一致（`Cargo.toml` 0.9.15 ⟷ `debian/changelog` 0.9.15-1 ⟷ tag）、
       `cli_contract_check` 73 条全过、发布说明 `docs/发布说明/v0.9.15.md` 已写好
+      ⇒ **已发布**（run 48813709008 **success**；GitHub Release **8 个资产**齐全）

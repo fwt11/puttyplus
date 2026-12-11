@@ -40,7 +40,7 @@
   提前 finalize；详见 DECISIONS / RESUME 阶段 221 ⑤）。
 - 项目：**PuTTYPlus**（Rust + GTK4 的 SSH 终端 / SFTP 客户端），
   crate 在仓库根，GitHub 上直接发布（`git push` 即发布）。
-- 版本：**v0.9.15 发布中**（阶段 222：数据库「全局清单」）⇒ 下一个补丁版是 **v0.9.16**。
+- 版本：**v0.9.15 已发布**（阶段 222：数据库「全局清单」）⇒ 下一个补丁版是 **v0.9.16**。
   ⚠️ deb 包名与版本来自 `debian/changelog`，**不是** `Cargo.toml`（v0.2.0 翻过车）。
 - 日常命令（AGENTS.md 第 25 行起）：`cargo test --lib` ＋ `cargo check --examples`
   ＋ `bash tools/disk_hygiene_check.sh`；⚠️ **不许写裸 `cargo test`**。
@@ -94,8 +94,8 @@
 - **阶段 222 发版 v0.9.15**（用户 2026-12-11 晚拍板「发版」）：版本号三处已一致
   （`Cargo.toml` 0.9.15 ⟷ `debian/changelog` 0.9.15-1）、`cli_contract_check`
   **73 条全过**、发布说明 `docs/发布说明/v0.9.15.md` 已写好 ⇒ 推 main + 打 tag。
-  ⚠️ **矩阵腿偶发挂是常态**（AGENTS 有老办法：**删远程 tag 重推**）⇒ 发完盯一下
-  GitHub 上 v0.9.15 的 6 个资产是否齐全。
+  ⇒ **已发布**（2026-12-11，run 48813709008 **success**）：GitHub Release **8 个资产**
+  齐全（两个 deb、两个 tar.gz、两个「无 vte」变体 tar.gz、Windows 安装包、SHA256SUMS）。
 - 阶段 221 **已发版 v0.9.14**（libvte 运行时可选；deb 的 libvte 降级成 Recommends，
   release 另多产「无 vte」变体 tar.gz）。
 
