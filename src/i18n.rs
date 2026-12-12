@@ -231,10 +231,21 @@ mod tests {
             let Ok(src) = std::fs::read_to_string(&f) else {
                 continue;
             };
-            // 测试代码从第一个 `#[cfg(test)]` 开始。
-            let head = match src.find("#[cfg(test)]") {
-                Some(i) => &src[..i],
-                None => src.as_str(),
+            // 测试代码从第一个**顶层** `#[cfg(test)]` 开始。
+            //
+            // ⚠️ **为什么必须限定「顶层」**（阶段 223 实测出来的守门漏洞）：
+            //   `src/backend/forward.rs` 里有个**函数内部**的 `#[cfg(test)]`
+            //   （一个只给测试用的方法 `len()`，缩进在 impl 块里）⇒ 以前按
+            //   「文件里第一个 `#[cfg(test)]`」截断 ⇒ **它之后的三分之一个
+            //   文件根本没被检查** ⇒ 那里的新文案漏译了永远发现不了
+            //   （英文界面上就是一行中文，而界面**不会报错**）。
+            //   ⇒ 改成只认**行首**的 `#[cfg(test)]`（顶层 ⇒ 一定是测试模块）。
+            let head = if let Some(i) = src.find("\n#[cfg(test)]") {
+                &src[..i]
+            } else if src.starts_with("#[cfg(test)]") {
+                ""
+            } else {
+                src.as_str()
             };
             for (loc, key) in scan_tr_calls(head) {
                 out.push((format!("{}:{loc}", f.display()), key));
