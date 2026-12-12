@@ -57,7 +57,10 @@ fn main() {
         let _guard = IniGuard(db_ini.clone());
 
         let panel = SftpPanel::new(&ConnOptions::default());
-        panel::on_open_db(&panel.st);
+        // ⚠️ **阶段 222**：入口 on_open_db 改成「这个会话没有按会话存的
+        //   数据库连接 ⇒ 打开**全局清单**窗口」（不再直接开工作台）⇒ 这里要的
+        //   是**工作台本身** ⇒ 直接 dbui::ensure 建它（不连库）。
+        puttyplus::panel::dbui::ensure(&panel.st);
         puttyplus::panel::dbui::mount_for_test(&panel.st);
         assert!(panel.st.db_ui.borrow().is_some(), "数据库工作台没建起来");
         pump(400);

@@ -138,7 +138,10 @@ fn main() {
     pump(200);
 
     // 打开数据库工作台（没连库 ⇒ 走空态）
-    panel::on_open_db(&panel.st);
+    // ⚠️ **阶段 222**：入口 on_open_db 改成「这个会话没有按会话存的
+    //   数据库连接 ⇒ 打开**全局清单**窗口」（不再直接开工作台）⇒ 这里要的
+    //   是**工作台本身** ⇒ 直接 dbui::ensure 建它（不连库）。
+    puttyplus::panel::dbui::ensure(&panel.st);
     pump(500);
 
     // ---- 场景本身要是对的：子标签区应当是「窗口宽 - 侧栏宽」整块 ----
@@ -211,8 +214,10 @@ fn main() {
     // 撑破 ⇒ 被裁"。审计 P0-2 里"提示被截断"指的是**空态卡里那行不换行
     // 的快捷键提示**（"Ctrl+Enter 执行全部…"），阶段 96 已把它从卡片里
     // 挪到工具栏，卡片里现在只剩这一句。
-    let hint = find_label_by_prefix(&page, "先在左侧打开一个数据库连接")
-        .expect("找不到空态提示「先在左侧打开一个数据库连接」");
+    // ⚠️ **阶段 222**：这句提示从「先在左侧打开一个数据库连接…」改成
+    //   「从数据库清单里选一条连上，或者新建一条。清单是全局一份，不绑定会话。」
+    let hint = find_label_by_prefix(&page, "从数据库清单里选一条连上")
+        .expect("找不到空态提示「从数据库清单里选一条连上…」");
     let (hx, hy) = hint.translate_coordinates(&win, 0.0, 0.0).expect("换算窗口坐标失败");
     let hw = hint.allocation().width();
     eprintln!("顶部提示：x={hx} y={hy} 宽={hw}");

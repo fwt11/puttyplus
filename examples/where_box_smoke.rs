@@ -66,7 +66,10 @@ fn main() {
         // ⚠️ **不给面板另开窗口**：工作台在"没有子标签容器"时会**自己开一个
         // 窗口**（`dbui::ensure` 的兜底路径），那才是要截图的东西；面板再
         // 开一个窗口只会盖在它前面（截出来一片黑，还以为功能没做出来）。
-        panel::on_open_db(&panel.st);
+        // ⚠️ **阶段 222**：入口 on_open_db 改成「这个会话没有按会话存的
+        //   数据库连接 ⇒ 打开**全局清单**窗口」（不再直接开工作台）⇒ 这里要的
+        //   是**工作台本身** ⇒ 直接 dbui::ensure 建它（不连库）。
+        puttyplus::panel::dbui::ensure(&panel.st);
         puttyplus::panel::dbui::mount_for_test(&panel.st);
         assert!(panel.st.db_ui.borrow().is_some(), "数据库工作台没建起来");
         pump(400);
