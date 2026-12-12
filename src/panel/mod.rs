@@ -9,10 +9,12 @@
 
 pub mod dbconn;
 pub mod dbgrid;
+pub mod dbvalue;
 pub mod dbimport;
 pub mod dbtransfer;
 /// **「操作」列的图标按钮**（阶段 155）——容器表每行一排图标。
 pub mod actioncell;
+pub mod hintcell;
 pub mod erview;
 pub mod dbtree;
 pub mod dbui;

@@ -36,12 +36,13 @@ use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 
 use gtk::prelude::*;
+use gtk::gdk;
 
 use super::PanelState;
 use super::dbimport;
 use super::dialogs;
 use super::worker::{DbMetaPayload, DbMetaReq, DbTxOp, WorkerCmd};
-use super::{dbgrid, dbtree, erview};
+use super::{dbgrid, dbtree, dbvalue, erview};
 use crate::backend::db::{DbConfig, DbProto, DbRows};
 use crate::backend::dbcols;
 use crate::backend::dbexport;
@@ -718,6 +719,14 @@ struct ResultTab {
     /// 网格区是个 Stack：「grid」是网格本身，「empty」是"没结果"的说明。
     /// 以前零行返回时是一整块空白 ⇒ 用户分不清"查完了没数据"和"还没查"。
     grid_stack: gtk::Stack,
+    /// 底部的「**值编辑器**」面板（阶段 224：长文本有地方看全文）。
+    ///
+    /// 默认**收起**；点单元格里的 ⓘ 才展开。
+    value_panel: Rc<dbvalue::ValuePanel>,
+    /// 网格 / 值编辑器之间的**分隔条**（竖向 Paned）。
+    value_paned: gtk::Paned,
+    /// 双击长文本格弹的**浮层**（阶段 224；只留一个，反复用）。
+    expand_pop: RefCell<Option<gtk::Popover>>,
     /// 空结果态的标题（没跑过 / 跑了但没行，两种说法不同）。
     empty_title: gtk::Label,
     /// 空结果态的解释。
@@ -3265,13 +3274,27 @@ fn build_result_tab(st: &Rc<PanelState>, ui: &DbUi, title: &str) -> Rc<ResultTab
     foot.append(&foot_page);
     foot.append(&btn_next);
 
+    // ---- 底部的「值编辑器」面板（阶段 224）----
+    //
+    // ⚠️ **用竖向 Paned 装**（网格在上、值编辑器在下）：
+    //   ① 面板高度能拖；
+    //   ② **GTK4 的 Paned 对隐藏的子控件是安全的**（只给可见的那份分配空间）
+    //      ⇒ 默认收起时网格占满，不用另写「显示/隐藏」那套布局逻辑。
+    let value_panel = dbvalue::ValuePanel::new();
+    let main_paned = gtk::Paned::new(gtk::Orientation::Vertical);
+    main_paned.set_start_child(Some(&grid_stack));
+    main_paned.set_end_child(Some(&value_panel.root));
+    main_paned.set_vexpand(true);
+    main_paned.set_resize_start_child(true);
+    main_paned.set_resize_end_child(true);
+
     let box_ = gtk::Box::new(gtk::Orientation::Vertical, 4);
     // ⚠️ **要撑满**：阶段 72e 之后它多了一层（表文档的内层页签），不撑的话
     // 内容只按自然高度占位，网格被裁掉一截。
     box_.set_vexpand(true);
     box_.append(&crumbs);
     box_.append(&head);
-    box_.append(&grid_stack);
+    box_.append(&main_paned);
     box_.append(&foot);
 
     let tab = Rc::new(ResultTab {
@@ -3322,11 +3345,42 @@ fn build_result_tab(st: &Rc<PanelState>, ui: &DbUi, title: &str) -> Rc<ResultTab
         cond_filled: Cell::new(false),
         mode_chip,
         grid_stack,
+        value_panel,
+        value_paned: main_paned,
+        expand_pop: RefCell::new(None),
         empty_title,
         empty_desc,
         empty_cta,
         box_,
     });
+
+    // ---- 阶段 224：长文本的「ⓘ」与「双击就地膨胀」----
+    //
+    // ⚠️ **必须抓弱引用**：网格归 `ResultTab` 所有，回调若抓 `Rc<ResultTab>`，
+    // 就是 `ResultTab → 网格 → 回调 → ResultTab` 的引用环，页签永远释放不掉。
+    {
+        let weak_tab = Rc::downgrade(&tab);
+        tab.grid.set_value_hint_hook(Rc::new(move |row, col| {
+            let Some(tab) = weak_tab.upgrade() else { return };
+            open_value_panel(&tab, row, col);
+        }));
+    }
+    {
+        let weak_tab = Rc::downgrade(&tab);
+        tab.grid.set_cell_expand_hook(Rc::new(move |row, col, rect| {
+            let Some(tab) = weak_tab.upgrade() else { return };
+            open_cell_expand(&tab, row, col, rect);
+        }));
+    }
+    // 底部面板的动作（改网格 / 拼 SQL 要网格与连接 ⇒ 面板做不了 ⇒ 抛到这里）
+    {
+        let weak_tab = Rc::downgrade(&tab);
+        tab.value_panel.set_hook(Rc::new(move |action, cell| {
+            let Some(tab) = weak_tab.upgrade() else { return };
+            handle_value_action(&tab, action, cell);
+        }));
+        tab.value_panel.set_clipboard(tab.grid.view.clipboard());
+    }
 
     // 「隐藏此列」（阶段 46）：网格只管"用户点了隐藏"，**落盘由这里做**
     // （列显示设置存在 `columns.ini`，按连接 + 表分区，网格不知道这些）。
@@ -9085,6 +9139,183 @@ fn handle_grid_menu(
     }
 }
 
+// ============================================================
+// 阶段 224：长文本的「ⓘ」与「双击就地膨胀」
+// ============================================================
+
+/// 底部的「值编辑器」展开后给它的高度（像素）。
+const VALUE_PANEL_H: i32 = 200;
+
+/// 点单元格里那颗 **ⓘ** ⇒ 展开底部的「值编辑器」（阶段 224）。
+///
+/// ⚠️ **为什么要有它**：TEXT / JSON 这类长文本在单元格里只剩省略号，
+///   看全文得有个地方放（dbx 就是底部那个「值编辑器」）。
+fn open_value_panel(tab: &Rc<ResultTab>, row: usize, col: usize) {
+    let value = tab.grid.cell_text(row, col);
+    let d = tab.grid.display_data();
+    let col_name = d.columns.get(col).cloned().unwrap_or_default();
+    let cell = dbvalue::CellRef {
+        row,
+        col,
+        col_name,
+        value,
+    };
+    let detail = detail_cell_rows(tab, row, col);
+    let editable = tab.grid.is_editable();
+    tab.value_panel.show_cell(cell, detail, editable);
+    tab.value_panel.focus_value_tab();
+    // ⚠️ **要等一帧再挪分隔条**：面板刚显示出来时 Paned 还没重新分配，
+    //   这时算高度会拿到旧值。
+    let paned = tab.value_paned.clone();
+    glib::idle_add_local_once(move || {
+        let h = paned.height();
+        if h > 0 {
+            paned.set_position((h - VALUE_PANEL_H).max(120));
+        }
+    });
+}
+
+/// 双击长文本格 ⇒ **就地弹浮层**显示全文（阶段 224）。
+///
+/// ⚠️ **为什么是浮层而不是底部面板**：dbx 的「双击」是那一格**原地膨胀**
+///   （一眼还在原来的位置）；底部面板是另一条路（点 ⓘ）。
+fn open_cell_expand(tab: &Rc<ResultTab>, row: usize, col: usize, rect: gdk::Rectangle) {
+    let value = tab.grid.cell_text(row, col);
+    let d = tab.grid.display_data();
+    let col_name = d.columns.get(col).cloned().unwrap_or_default();
+
+    let pop = {
+        let mut slot = tab.expand_pop.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(crate::menu::popover(&tab.grid.view));
+        }
+        slot.as_ref().cloned()
+    };
+    let Some(pop) = pop else { return };
+
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let title = gtk::Label::new(Some(&trf!(
+        "{col} · 第 {row} 行",
+        col = col_name,
+        row = row + 1
+    )));
+    title.set_xalign(0.0);
+    title.add_css_class("dim-label");
+    body.append(&title);
+
+    let tv = gtk::TextView::new();
+    tv.set_monospace(true);
+    tv.set_wrap_mode(gtk::WrapMode::Word);
+    // ⚠️ **只读**：改值走底部面板（那儿有「应用到单元格」与校验）。
+    tv.set_editable(false);
+    tv.set_cursor_visible(false);
+    tv.set_top_margin(6);
+    tv.set_bottom_margin(6);
+    tv.set_left_margin(6);
+    tv.set_right_margin(6);
+    tv.buffer().set_text(&value);
+    let sw = gtk::ScrolledWindow::new();
+    sw.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
+    // ⚠️ **固定尺寸**：浮层比那一格大 ⇒ 看上去就是「那一格膨胀了」。
+    sw.set_size_request(520, 240);
+    sw.set_child(Some(&tv));
+    body.append(&sw);
+
+    let btn_copy = gtk::Button::with_label(tr("复制值"));
+    let btn_bottom = gtk::Button::with_label(tr("在底部编辑"));
+    let btn_close = gtk::Button::with_label(tr("关闭"));
+    let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    spacer.set_hexpand(true);
+    let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    bar.append(&spacer);
+    bar.append(&btn_copy);
+    bar.append(&btn_bottom);
+    bar.append(&btn_close);
+    body.append(&bar);
+
+    {
+        let weak_tab = Rc::downgrade(tab);
+        let value2 = value.clone();
+        btn_copy.connect_clicked(move |_| {
+            let Some(tab) = weak_tab.upgrade() else { return };
+            tab.grid.view.clipboard().set_text(&value2);
+        });
+    }
+    {
+        let weak_tab = Rc::downgrade(tab);
+        let pop2 = pop.clone();
+        btn_bottom.connect_clicked(move |_| {
+            let Some(tab) = weak_tab.upgrade() else { return };
+            open_value_panel(&tab, row, col);
+            pop2.popdown();
+        });
+    }
+    {
+        let pop2 = pop.clone();
+        btn_close.connect_clicked(move |_| {
+            pop2.popdown();
+        });
+    }
+
+    pop.set_child(Some(&body));
+    // ⚠️ **锚点用控件坐标的格子矩形**：网格那边算好传过来（横向滚动后
+    //   也不会偏——它不是 `get_cell_area` 那种树坐标）。
+    pop.set_pointing_to(Some(&rect));
+    pop.popup();
+}
+
+/// 底部「值编辑器」的动作（阶段 224）。
+///
+/// ⚠️ **改值仍是「待保存」**：写的是网格里的待保存改动 ⇒ 还得点工具栏的
+///   「保存修改」才真正写库（与行内编辑同一条路）。
+fn handle_value_action(
+    tab: &Rc<ResultTab>,
+    action: dbvalue::ValueAction,
+    cell: dbvalue::CellRef,
+) {
+    match action {
+        dbvalue::ValueAction::SetNull => {
+            if !tab.grid.is_editable() {
+                return;
+            }
+            let n = tab.grid.set_edit_rows(&[cell.row], cell.col, "NULL");
+            let msg = trf!("已把 {n} 行的该列设为 NULL，点「保存修改」才生效", n = n);
+            tab.grid.set_status(&msg);
+        }
+        dbvalue::ValueAction::Apply(text) => {
+            if !tab.grid.is_editable() {
+                return;
+            }
+            // ⚠️ **先校验再写**：类型不符就地报错（服务器那边的报错文本
+            //   各家还不一样，不如本地拦下来）。
+            let ty = tab.grid.types().get(cell.col).copied().unwrap_or(ColType::Text);
+            if let Err(e) = dbmeta::edit_literal(current_proto_of(tab), ty, &text) {
+                let msg = trf!("这一格填不了：{e}", e = e);
+                tab.grid.set_status(&msg);
+                return;
+            }
+            tab.grid.set_edit(cell.row, cell.col, &text);
+            let msg = trf!("已改这一格，点「保存修改」才写库");
+            tab.grid.set_status(&msg);
+        }
+        dbvalue::ValueAction::CopySqlCondition => {
+            let ty = tab.grid.types().get(cell.col).copied().unwrap_or(ColType::Text);
+            match dbmeta::edit_literal(current_proto_of(tab), ty, &cell.value) {
+                Ok(lit) => {
+                    // ⚠️ **列名不加工引号**：查询结果的列名可能是表达式
+                    //   （`count(*)`）⇒ 加引号反而错。
+                    let cond = format!("{} = {}", cell.col_name, lit);
+                    tab.grid.view.clipboard().set_text(&cond);
+                }
+                Err(e) => {
+                    let msg = trf!("复制不了：{e}", e = e);
+                    tab.grid.set_status(&msg);
+                }
+            }
+        }
+    }
+}
+
 /// 「属性 | 值」两列（详情窗口用）。
 fn detail_rows(pairs: Vec<(String, String)>) -> Vec<(String, String)> {
     pairs
@@ -12114,6 +12345,33 @@ pub fn result_grid_now(st: &Rc<PanelState>, tab_idx: usize) -> Option<Rc<dbgrid:
     let slot = st.db_ui.borrow();
     let Some(ui) = slot.as_ref() else { return None };
     ui.tabs.borrow().get(tab_idx).map(|t| Rc::clone(&t.grid))
+}
+
+/// 冒烟测试用：第 `tab_idx` 个结果页签的**值编辑器面板**（阶段 224）。
+pub fn result_value_panel_now(
+    st: &Rc<PanelState>,
+    tab_idx: usize,
+) -> Option<Rc<dbvalue::ValuePanel>> {
+    let slot = st.db_ui.borrow();
+    let Some(ui) = slot.as_ref() else { return None };
+    ui.tabs
+        .borrow()
+        .get(tab_idx)
+        .map(|t| Rc::clone(&t.value_panel))
+}
+
+/// 冒烟测试用：第 `tab_idx` 个结果页签的**就地展开浮层**是不是开着（阶段 224）。
+pub fn result_expand_visible_now(st: &Rc<PanelState>, tab_idx: usize) -> bool {
+    let slot = st.db_ui.borrow();
+    let Some(ui) = slot.as_ref() else { return false };
+    let Some(tab) = ui.tabs.borrow().get(tab_idx).cloned() else {
+        return false;
+    };
+    tab.expand_pop
+        .borrow()
+        .as_ref()
+        .map(|p| p.is_visible())
+        .unwrap_or(false)
 }
 
 /// 冒烟测试用：第 `tab_idx` 个结果页签的**本地筛行框**文案与 **WHERE 框**提示。

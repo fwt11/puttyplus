@@ -15,6 +15,65 @@
 > ⚠️ **下面的第二节及以后是 2026-10-27 那轮的历史记录**（阶段 19/20 的收尾），
 > 留着是为了别把当时的坑忘了；**当前状态看第一节**。
 
+## 〇之二之二二四、结果表横向滚动 ＋ 长文本展开（阶段 224，2026-12-12）
+
+> 用户：「数据库界面，如果表的列数比较多，现在所有列就压缩了，横向没有滚动条，
+> 要加上。另外如果列是 text，或者 json 等长文本，看起来就很费劲。可以参考下 dbx
+> 的做法，点红框中的小提示按钮，就出来底部的编辑区，如果双击单元格，单元格就会
+> 膨胀显示。」
+> ⇒ **用户拍板两条**：① 列宽**缩到 100px 就停**，放不下 ⇒ **出横向滚动条**；
+> ② **双击长文本单元格 ⇒ 就地弹浮层**显示全文（最像 dbx 的「膨胀」）。
+
+**① 根因（查了本机 GTK 源码 `/home/fwt/workspace/gtk`，不是猜的）**
+
+| 现象 | 真因 |
+|---|---|
+| 横向没有滚动条 | `alloc_widths()` 缩列宽时「总量**恰好等于**可用宽」⇒ 总宽永远 ≤ 视口 ⇒ GTK 永远不会认为需要横向滚动 |
+| 所有列被压扁 | `recompute_nat_widths()` 量的是**整格文字**（183 汉字 ≈ 2500px）⇒ 那一列按比例**吃掉整行宽度**，别的列全被压到下限 |
+
+**⇒ 横向滚动条其实 GTK 早就支持**（`gtk/gtkscrolledwindow.c:1565` +
+`gtk/deprecated/gtktreeview.c:2489`：横滚动条可见 = `upper - lower > page_size`，
+而 `upper` = 所有列宽之和）⇒ **只要改列宽分配策略**。
+
+**② 改了什么**
+
+| 位置 | 改动 |
+|---|---|
+| `src/panel/dbgrid.rs` | ① 新增 `READABLE_COL=100` / `MAX_NAT_COL=280` / `NAT_TEXT_CAP` / `NAT_MEASURE_CHARS=48`；② `alloc_widths()` 改**三档**（铺满 / 缩到 100px / 保底 100px ＋ **总量超出 ⇒ 滚动条出场**）；③ `recompute_nat_widths()` **封顶 ＋ 只量前 48 字**；④ 新增 `is_long_text()` / `hint_zone_hit()` / `natural_width_for()`（纯函数，单测直接覆盖）；⑤ 网格挂 ⓘ 渲染器（`pack_end` ＋ `cell_data_func`）＋ 两个新钩子（`value_hint_hook` / `cell_expand_hook`） |
+| `src/panel/hintcell.rs` | **新增**：单元格里那颗 **ⓘ** 的自定义 `CellRenderer`（同 `actioncell.rs` 的染色矩阵写法） |
+| `src/panel/dbvalue.rs` | **新增**：底部「**值编辑器**」面板（两个页签：单元格详情 / 值编辑器；dbx 同款三颗按钮 ＋ 编辑模式的「应用到单元格」） |
+| `src/panel/dbui.rs` | 结果页签改成**竖向 Paned**（网格 / 值编辑器）；接上两个钩子；双击弹**就地浮层**；`handle_value_action()`（设为 NULL / 应用到单元格 / 复制 SQL 条件）；两个冒烟钩子 |
+| `src/panel/mod.rs` | 注册 `hintcell` / `dbvalue` |
+| `src/i18n_en.rs` | 9 条新译文（**生成物**，用 `tools/i18n_add.py` ＋ `tools/i18n.py gen` 重生成） |
+| `.github/workflows/ci.yml` | 两条新 GUI 冒烟进名单 |
+| `examples/db_hscroll_smoke.rs` | **新增**（12 列 ⇒ 断言**调整量** `upper - lower > page_size` ＋ 滚动条控件可见） |
+| `examples/db_value_smoke.rs` | **新增**（xdotool **真点** ⓘ / 真双击 / 真点按钮） |
+
+**③ 顺手修掉的一个真 bug**
+
+- ⚠️ **`path_at_pos` 用的是「bin_window 坐标」**（GTK 源码：`x` 加横向滚动量、
+  `y` 减列头高）⇒ **老代码没换算** ⇒ 横向滚动后**点到的列会偏**，而且
+  **点第 N 行会算成第 N±1 行**（同阶段 156「命中差一行」那类坑）⇒ 已换算。
+
+**④ 验证**
+
+| 项 | 结果 |
+|---|---|
+| `cargo test --lib` | **1157 绿**（基线 1153 ＋ 新增 4 条）✔ |
+| `cargo check --examples` | 0 错 ✔ |
+| `examples/db_hscroll_smoke.rs` | ✔（列宽全 100px、合计 1256 > 视口 900、**横滚动条可见**） |
+| `examples/db_value_smoke.rs` | ✔（ⓘ ⇒ 底部值编辑器显示全文；双击 ⇒ 就地浮层；「复制值」⇒ 剪贴板是全文；「关闭」⇒ 收起） |
+| 受影响的老冒烟 | `dbwidth_smoke` / `db_ui_smoke` / `db_rowno_smoke` / `db_sqlheight_smoke` / `db_empty_smoke` / `db_narrow_smoke` / `db_wide_smoke` / `grid_colwidth_smoke` / `grid_header_smoke` / `dbfilter_smoke` **全绿** ✔ |
+| ⚠️ **反向验证三条** | ① 去掉自然宽封顶 ⇒ **单测**「自然宽有上限」红；② 可读下限降回 60 ⇒ `db_hscroll_smoke` 红（「列只有 60px」）；③ `hint_zone_hit` 恒 false ⇒ `db_value_smoke` 红（「点了 ⓘ 底部的值编辑器没出来」）✔ |
+
+**⑤ 遗留 / 待定**
+
+- ⚠️ **编辑模式下双击长文本格仍走 GTK 原生行内编辑**（不弹浮层）—— 有意为之
+  （不抢用户正在做的编辑）；要看/改全文走 ⓘ ⇒ 底部值编辑器。
+  若用户要求编辑模式也弹浮层 ⇒ 得把长文本格的行内编辑关掉（改手感），另议。
+- ⚠️ **「自然宽封顶」这条只有单测守**（新策略下列宽有 100px 保底 ⇒ 冒烟照样绿）。
+- 本阶段**不发版、不打包、不安装**（按项目惯例，等用户另行通知）。
+
 ## 〇之二之二二三、「新建终端」二选一（阶段 223，2026-12-12）
 
 > 用户：「当点击顶栏的『新建终端』按钮，弹出对话框，给用户一个选择，允许用户

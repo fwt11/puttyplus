@@ -19,6 +19,7 @@ use std::rc::{Rc, Weak};
 
 use gtk::glib::value::ToValue;
 use gtk::prelude::*;
+use gtk::gdk;
 
 use crate::backend::dbmeta::ColType;
 use crate::i18n::tr;
@@ -138,10 +139,95 @@ pub fn transpose(data: &GridData) -> GridData {
     out
 }
 
-/// 每列的**最小可读宽**（像素）。
+/// 每列的**硬下限**（像素）。
 ///
-/// 面板窄到连这个宽度都放不下（列很多）⇒ 才退回「自然宽 + 横向滚动条」。
+/// ⚠️ **GTK 自己的下限**：固定宽度低于这个数时 GTK 会把它顶回去
+/// （所以 [`DbGrid::rebuild_columns`] 里也给列设了 \`set_min_width(MIN_COL)\`）。
 const MIN_COL: i32 = 60;
+
+/// 列宽**缩到这儿就停**（像素）—— 再窄就只剩省略号了。
+///
+/// ⚠️ **2026-12-12（阶段 224）**：以前缩列宽的下限就是 \`MIN_COL\`（60px）
+/// ⇒ 列一多就被压成「一列一个字 + 省略号」，用户报「所有列都压缩了」。
+/// ⇒ 下限提到 100px；**连 100px 都放不下 ⇒ 就保持 100px，让横向滚动条出场**
+/// （GTK 的横滚动条可见性 = \`upper - lower > page_size\`，见 [`alloc_widths`]）。
+const READABLE_COL: i32 = 100;
+
+/// 单列自然宽的**上限**（像素）。
+///
+/// ⚠️ **为什么要有上限**（阶段 224，用户报「列一多就被压扁」）：
+/// 自然宽是「这列内容有多长」⇒ 一个 2000 字的 TEXT 格自然宽 ≈ 14000px
+/// ⇒ 按比例分配时它会**吃掉整行宽度**，把别的列全压到下限。
+/// ⇒ 单列封顶 280px（长文本看不全就省略；要全文用 ⓘ / 双击展开）。
+const MAX_NAT_COL: i32 = 280;
+
+/// 量文字时**只看前几个字符**（省时间；宽度反正会被 [`NAT_TEXT_CAP`] 截断）。
+const NAT_MEASURE_CHARS: usize = 48;
+
+/// 量文字时的**宽度上限**（像素）。
+///
+/// 自然宽 = 量出来的文字宽 + 48（内边距 + 列头「⋮」+ 列间距）⇒
+/// 文字部分最多 232px ⇒ 单列自然宽最多 280px（见 [`MAX_NAT_COL`]）。
+const NAT_TEXT_CAP: i32 = MAX_NAT_COL - 48;
+
+/// 超过这个字数就算「**长文本**」。
+///
+/// ⚠️ **为什么要它**：长文本格挤在一行里只剩省略号，根本看不清 ⇒
+/// 要给它一颗 ⓘ（点开底部「值编辑器」）与「双击就地膨胀」。
+pub const LONG_TEXT_CHARS: usize = 60;
+
+/// 单元格里那颗 **ⓘ** 占的宽度（像素）。
+pub const HINT_W: i32 = 18;
+
+/// **估算**的行高（像素）——弹层锚点用。
+///
+/// ⚠️ **为什么是估算**：GTK4 的 TreeView 没有「取行高」的 API（`gtk4-rs`
+///   也没绑）⇒ 弹层锚点只需要「大概在这一格」⇒ 用一个典型行高即可。
+const ROW_H_EST: i32 = 26;
+
+/// 一格是不是「**长文本**」（需要 ⓘ 按钮 / 就地展开）。
+///
+/// - 超过 [`LONG_TEXT_CHARS`] 个字；
+/// - 或者含换行（多行文本挤在一行里更没法看）。
+pub fn is_long_text(s: &str) -> bool {
+    s.chars().count() > LONG_TEXT_CHARS || s.contains('\n')
+}
+
+/// 点击落在格子里 **ⓘ** 那一条（右侧 [`HINT_W`] 像素）吗？
+///
+/// ⚠️ \`cell_x\` 是**格内**偏移（\`TreeView::path_at_pos\` 给的），
+/// \`cell_w\` 是**整列**的格宽 ⇒ ⓘ 画在列尾 ⇒ 判右边那一段。
+pub fn hint_zone_hit(cell_x: i32, cell_w: i32) -> bool {
+    cell_w >= HINT_W && cell_x >= cell_w - HINT_W
+}
+
+/// 量宽时只取**前 n 个字符**（后面的不量）。
+///
+/// ⚠️ **为什么要截断**：pango 量一段 2000 字要几百微秒，一屏 200 行 ×
+/// 十几列全量量会卡住界面（AGENTS.md 规则 10 那条教训）。
+fn text_prefix(s: &str, n: usize) -> String {
+    if s.chars().count() <= n {
+        return s.to_string();
+    }
+    s.chars().take(n).collect()
+}
+
+/// 一列的**自然宽**（纯函数：文字宽度由外面量好传进来）。
+///
+/// - \`name_w\`：列名的宽（已量好）。
+/// - \`cell_ws\`：前若干行里这一列各格的宽（已量好）。
+///
+/// ⚠️ **封顶**（阶段 224）：长文本列不许「吃掉整行宽度」⇒ 最多
+/// [`MAX_NAT_COL`]（= 文字 [`NAT_TEXT_CAP`] + 48 的内边距）。
+fn natural_width_for(name_w: i32, cell_ws: &[i32]) -> i32 {
+    let mut w = name_w;
+    for x in cell_ws {
+        if *x > w {
+            w = *x;
+        }
+    }
+    w.min(NAT_TEXT_CAP) + 48
+}
 
 /// **行号列**（Excel 式）的宽度（像素）。
 ///
@@ -160,17 +246,26 @@ const MODEL_ROW_NUM: i32 = 0;
 /// - `nat`：每列的**自然宽**（内容有多长）。
 /// - `avail`：面板的可用宽度。
 ///
-/// **规则**：
+/// **规则**（阶段 224 改过）：
 /// ① 总自然宽 ≤ 可用宽 ⇒ 按自然宽的**比例**把富余分掉（右侧不留空白）；
-/// ② 总自然宽 > 可用宽 ⇒ 按比例**缩**，但每列不低于 [`MIN_COL`]；
-///    连 `MIN_COL` 都放不下（列很多）⇒ 退回自然宽，让横向滚动条出场。
+/// ② 总自然宽 > 可用宽、且**可读下限放得下** ⇒ 按比例**缩**，但每列不低于
+///    [`READABLE_COL`]（再窄就只剩省略号了）；
+/// ③ 连 [`READABLE_COL`] 都放不下（列很多 / 面板很窄）⇒ **每列保底
+///    [`READABLE_COL`]，总量超出可用宽** ⇒ **横向滚动条出场**。
+///
+/// ⚠️ **③ 是阶段 224 的关键**：老规矩是「缩到总量**恰好等于**可用宽」
+/// ⇒ 横向滚动条**永远不会出现** ⇒ 列一多就被压成省略号（用户报的现象）。
 ///
 /// ⚠️ **缩的时候不能超**：保底会把窄列顶到 `MIN_COL`，加起来可能超过可用宽
 /// （一列特别宽、别的列都很窄时就会超）⇒ 超了要**按比例收回来**
 /// （否则横向滚动条又回来 ⇒ 面板看起来还是没变窄 = 白改）。
 pub fn alloc_widths(nat: &[i32], avail: i32) -> Vec<i32> {
-    if nat.is_empty() || avail <= 0 {
-        return nat.to_vec();
+    if nat.is_empty() {
+        return Vec::new();
+    }
+    if avail <= 0 {
+        // 连一点空间都没有 ⇒ 每列给「可读下限」⇒ 横向滚动条出场
+        return vec![READABLE_COL; nat.len()];
     }
     let ncols = nat.len();
     let total: i32 = nat.iter().sum();
@@ -179,21 +274,23 @@ pub fn alloc_widths(nat: &[i32], avail: i32) -> Vec<i32> {
         let extra = avail - total;
         return nat.iter().map(|n| n + (extra * n) / total.max(1)).collect();
     }
-    // 不够宽：按比例缩，但每列不低于 `MIN_COL`（再窄只剩省略号了）
-    let min_total = MIN_COL * ncols as i32;
+    // 不够宽：按比例缩，但每列不低于 `READABLE_COL`（再窄只剩省略号了）
+    let min_total = READABLE_COL * ncols as i32;
     if avail < min_total {
-        // 连最小宽都放不下 ⇒ 保持自然宽，让横向滚动条出场
-        return nat.to_vec();
+        // ⚠️ **连可读下限都放不下 ⇒ 总量超出可用宽 ⇒ 横向滚动条出场**
+        //   （GTK：横滚动条可见 = `upper - lower > page_size`，
+        //     而 TreeView 把 `upper` 设成「所有列宽之和」——见阶段 224 的记录）
+        return vec![READABLE_COL; ncols];
     }
     // ① 先按自然宽的比例分（整除）
     let mut scaled: Vec<i32> = nat
         .iter()
         .map(|n| ((*n as i64 * avail as i64) / total.max(1) as i64) as i32)
         .collect();
-    // ② 每列保底 `MIN_COL`
+    // ② 每列保底 `READABLE_COL`
     for s in scaled.iter_mut() {
-        if *s < MIN_COL {
-            *s = MIN_COL;
+        if *s < READABLE_COL {
+            *s = READABLE_COL;
         }
     }
     let mut sum: i32 = scaled.iter().sum();
@@ -202,7 +299,7 @@ pub fn alloc_widths(nat: &[i32], avail: i32) -> Vec<i32> {
         //    ⚠️ 不收回来就等于白改：总宽超了 ⇒ 横向滚动条又回来，
         //    面板看起来还是没变窄（就是用户报的那个症状）。
         let excess = sum - avail;
-        let removable: Vec<i32> = scaled.iter().map(|s| s - MIN_COL).collect();
+        let removable: Vec<i32> = scaled.iter().map(|s| s - READABLE_COL).collect();
         let total_removable: i32 = removable.iter().sum();
         if total_removable > 0 {
             let mut taken = 0i32;
@@ -218,7 +315,7 @@ pub fn alloc_widths(nat: &[i32], avail: i32) -> Vec<i32> {
                 let mut idx = None;
                 let mut best = 0i32;
                 for (i, s) in scaled.iter().enumerate() {
-                    let can = s - MIN_COL;
+                    let can = s - READABLE_COL;
                     if can > best {
                         best = can;
                         idx = Some(i);
@@ -253,9 +350,9 @@ pub fn alloc_widths(nat: &[i32], avail: i32) -> Vec<i32> {
 /// 纯函数不该知道显示顺序的事，映射由调用方做）。
 ///
 /// **规则**：
-/// ① 钉死的列**原样保留**（不低于 [`MIN_COL`]）；
+/// ① 钉死的列**原样保留**（不低于 [`MIN_COL`]——那是 GTK 的硬下限）；
 /// ② 剩下的宽度按自然宽的**比例**分给没钉死的列（复用 [`alloc_widths`]）；
-/// ③ 钉死的列加起来已经超过可用宽 ⇒ 没钉死的列拿 [`MIN_COL`]，
+/// ③ 钉死的列加起来已经超过可用宽 ⇒ 没钉死的列拿 [`READABLE_COL`]，
 ///    多出来的部分让**横向滚动条**出场（用户拖宽一列就该看到滚动条）。
 ///
 /// ⚠️ **为什么要有它**：`apply_column_widths` 每次都按"可用宽度"重排所有列
@@ -426,6 +523,18 @@ pub struct DbGrid {
     ///
     /// ⚠️ **回调里只能抓弱引用**：网格归 `ResultTab` 所有，抓强引用成环。
     cell_click_hook: RefCell<Option<Rc<dyn Fn(usize, usize, f64, f64)>>>,
+    /// 点了单元格里那颗 **ⓘ** 的回调（阶段 224）。
+    ///
+    /// 参数是 `(显示行号, 原始列下标)`——上层拿它打开底部「值编辑器」。
+    ///
+    /// ⚠️ **回调里只能抓弱引用**：网格归 `ResultTab` 所有，抓强引用成环。
+    value_hint_hook: RefCell<Option<Rc<dyn Fn(usize, usize)>>>,
+    /// **双击长文本单元格**的回调（阶段 224：就地弹浮层显示全文）。
+    ///
+    /// 参数是 `(显示行号, 原始列下标, 格子在控件坐标里的矩形)`。
+    ///
+    /// ⚠️ **回调里只能抓弱引用**（同上）。
+    cell_expand_hook: RefCell<Option<Rc<dyn Fn(usize, usize, gdk::Rectangle)>>>,
     /// 状态提示（网格里的动作要告诉用户"做了什么"，阶段 47）。
     ///
     /// 网格本身没有状态栏，所以把提示抛给上层（dbui）显示。
@@ -521,6 +630,8 @@ impl DbGrid {
                 row_menu_enabled: Cell::new(true),
                 non_editable_cols: RefCell::new(HashSet::new()),
                 cell_click_hook: RefCell::new(None),
+                value_hint_hook: RefCell::new(None),
+                cell_expand_hook: RefCell::new(None),
                 status_hook: RefCell::new(None),
                 change_hook: RefCell::new(None),
                 data_hook: RefCell::new(None),
@@ -586,26 +697,63 @@ impl DbGrid {
                 let view2 = view.clone();
                 let click = gtk::GestureClick::new();
                 click.set_button(1);
-                click.connect_pressed(move |_g, _n, x, y| {
+                click.connect_pressed(move |_g, n_press, x, y| {
                     let Some(grid) = weak.upgrade() else { return };
-                    let hook = grid.cell_click_hook.borrow().clone();
-                    let Some(hook) = hook else { return };
-                    let Some((Some(path), _, _, _)) = view2.path_at_pos(x as i32, y as i32)
+                    // ⚠️ **坐标必须换算**（阶段 224）：GTK 的 `path_at_pos`
+                    //   用的是 **bin_window 坐标**（= 控件坐标 + 横向滚动量；
+                    //   y 还要减掉列头高度）——不换算的话：
+                    //   ① 横向滚动后**点到的列会偏**；
+                    //   ② **点第 N 行会算成第 N±1 行**（老代码就有这个毛病）。
+                    let (bx, by) =
+                        view2.convert_widget_to_bin_window_coords(x as i32, y as i32);
+                    let Some((Some(path), _column, cell_x, cell_y)) = view2.path_at_pos(bx, by)
                     else {
                         return;
                     };
                     let Some(&row) = path.indices().first() else { return };
-                    // 点的是哪一列（按列的 x 范围）
-                    let xi = x as i32;
+                    // 点的是哪一列（按列的 x 范围；⚠️ 用 **bin 坐标**，
+                    // 与 `x_offset()`（树坐标）同一个坐标系）
                     let disp_col = view2
                         .columns()
                         .iter()
-                        .position(|c| xi >= c.x_offset() && xi < c.x_offset() + c.width());
+                        .position(|c| bx >= c.x_offset() && bx < c.x_offset() + c.width());
                     let Some(dc) = disp_col else { return };
                     // ⚠️ **给原始列下标**：隐藏过列之后显示位置跟原始下标
                     // 就错位了（跟 `hide_col_hook` 一个口径）。
                     let Some(orig) = grid.orig_col(dc) else { return };
-                    hook(row as usize, orig, x, y);
+                    let drow = row as usize;
+                    let col_w = view2.columns()[dc].width();
+                    // ---- ① 双击长文本格（只读）⇒ 就地弹浮层显示全文 ----
+                    //
+                    // ⚠️ **编辑模式不弹**：那儿双击是 GTK 原生的行内编辑
+                    //   （用户正要改这格）⇒ 不抢它；要看全文点 ⓘ（底部值编辑器）。
+                    if n_press >= 2 && !grid.is_editable() && grid.is_long_text_cell(drow, orig) {
+                        let hook = grid.cell_expand_hook.borrow().clone();
+                        if let Some(h) = hook {
+                            // ⚠️ **锚点用控件坐标**：`cell_x`/`cell_y` 是**格内**
+                            //   偏移 ⇒ 格子的左上角 = 点击点 − 格内偏移。
+                            let rect = gdk::Rectangle::new(
+                                (x - cell_x as f64) as i32,
+                                (y - cell_y as f64) as i32,
+                                col_w,
+                                ROW_H_EST,
+                            );
+                            h(drow, orig, rect);
+                        }
+                        return;
+                    }
+                    // ---- ② 点在 ⓘ 那一条上 ⇒ 打开底部「值编辑器」 ----
+                    if grid.is_long_text_cell(drow, orig) && hint_zone_hit(cell_x, col_w) {
+                        let hook = grid.value_hint_hook.borrow().clone();
+                        if let Some(h) = hook {
+                            h(drow, orig);
+                        }
+                        return;
+                    }
+                    // ---- ③ 原来的「单击单元格」回调（阶段 50）----
+                    let hook = grid.cell_click_hook.borrow().clone();
+                    let Some(hook) = hook else { return };
+                    hook(drow, orig, x, y);
                 });
                 view.add_controller(click);
             }
@@ -669,14 +817,18 @@ impl DbGrid {
         let layout = gtk::pango::Layout::new(&ctx);
         let mut out = Vec::with_capacity(order.len());
         for &i in &order {
-            let mut w = measure_px(&layout, &data.columns[i]);
+            let name_w = measure_px(&layout, &data.columns[i]);
+            let mut cell_ws: Vec<i32> = Vec::new();
             for row in data.rows.iter().take(40) {
                 if let Some(Some(v)) = row.get(i) {
-                    w = w.max(measure_px(&layout, v));
+                    // ⚠️ **只量前一段字符**（阶段 224）：全量量又慢（AGENTS.md
+                    //   规则 10 的教训）又会算出上万像素的宽度 ⇒ 一个长文本列
+                    //   把整行宽度吃掉、别的列全被压扁（用户报的现象）。
+                    cell_ws.push(measure_px(&layout, &text_prefix(v, NAT_MEASURE_CHARS)));
                 }
             }
-            // 单元格左右内边距 + 列头那颗「⋮」按钮 + 列间距
-            out.push(w + 48);
+            // 单元格左右内边距 + 列头那颗「⋮」按钮 + 列间距（+ **封顶**）
+            out.push(natural_width_for(name_w, &cell_ws));
         }
         *self.nat_widths.borrow_mut() = out;
     }
@@ -1317,6 +1469,50 @@ impl DbGrid {
         *self.cell_click_hook.borrow_mut() = Some(hook);
     }
 
+    /// 点单元格里那颗 **ⓘ** 时的回调（阶段 224）。
+    ///
+    /// 参数是 `(显示行号, 原始列下标)`。
+    pub fn set_value_hint_hook(&self, hook: Rc<dyn Fn(usize, usize)>) {
+        *self.value_hint_hook.borrow_mut() = Some(hook);
+    }
+
+    /// **双击长文本单元格**时的回调（阶段 224：就地弹浮层显示全文）。
+    ///
+    /// 参数是 `(显示行号, 原始列下标, 格子矩形)`——矩形是**控件坐标**
+    /// （弹层拿它当锚点）。
+    pub fn set_cell_expand_hook(&self, hook: Rc<dyn Fn(usize, usize, gdk::Rectangle)>) {
+        *self.cell_expand_hook.borrow_mut() = Some(hook);
+    }
+
+    /// 某个格子是不是「**长文本**」（阶段 224：要有 ⓘ / 要能就地展开）。
+    ///
+    /// ⚠️ `col` 是**原始列下标**（跟 `cell_text` 一个口径）。
+    pub fn is_long_text_cell(&self, display_row: usize, col: usize) -> bool {
+        is_long_text(&self.cell_text(display_row, col))
+    }
+
+    /// 这一列**要不要留 ⓘ 的位置**（阶段 224）。
+    ///
+    /// - 类型是「文本类」（未知 / Text / Other）——数字列不会有长文本；
+    /// - 而且当前结果里**确实有长文本格**（不然白占一条位置）。
+    fn column_has_long_text(&self, orig_col: usize) -> bool {
+        let data = self.data.borrow();
+        if let Some(t) = data.types.get(orig_col).copied() {
+            if !matches!(t, ColType::Text | ColType::Other) {
+                return false;
+            }
+        }
+        // ⚠️ **只看前 40 行**（跟自然宽一个口径）：全量扫慢。
+        for row in data.rows.iter().take(40) {
+            if let Some(Some(v)) = row.get(orig_col) {
+                if is_long_text(v) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     /// 状态提示的回调（阶段 47）：网格里的动作告诉用户"做了什么"。
     pub fn set_status_hook(&self, hook: Rc<dyn Fn(&str)>) {
         *self.status_hook.borrow_mut() = Some(hook);
@@ -1659,6 +1855,24 @@ impl DbGrid {
             // ⚠️ **绑的是模型列 `i + 1`**：模型第 0 列是行号（见
             //   [`DbGrid::model_col`]）⇒ 数据列整体后移一格。
             col.add_attribute(&renderer, "text", self.model_col(i) as i32);
+            // ---- 长文本列：列尾留一颗 ⓘ（阶段 224）----
+            //
+            // ⚠️ **只给「可能有长文本」的列留**：数字列留个空位白占地方
+            //   （每列正文区都要窄 18px）。
+            if self.column_has_long_text(i) {
+                let hint = crate::panel::hintcell::HintCellRenderer::new();
+                let hint_model_col = self.model_col(i) as i32;
+                col.pack_end(&hint, false);
+                // ⚠️ **`cell_data_func` 每画一行调一次** ⇒ 按行决定画不画
+                //   （跟 `actioncell` 一个套路）。
+                col.set_cell_data_func(&hint, move |_col, cell, model, iter| {
+                    let text: String = model.get(iter, hint_model_col);
+                    let r = cell
+                        .downcast_ref::<crate::panel::hintcell::HintCellRenderer>()
+                        .expect("ⓘ 渲染器必须是 HintCellRenderer");
+                    r.set_show(is_long_text(&text));
+                });
+            }
             // 不可排序的表（表结构页签的字段表）列头不可点，也不显示排序箭头
             col.set_clickable(self.sortable.get());
             if self.sortable.get() {
@@ -2915,28 +3129,43 @@ fn cmp_values(
 mod tests {
     use super::*;
 
-    /// **列宽跟着面板走**（2026-11-05，用户报「面板变窄，右边几列不变窄」）。
+    /// **列宽缩到可读下限就停**（阶段 224：用户报「列一多就被压扁」）。
     ///
-    /// ⚠️ **回归点**：以前「总自然宽 ≥ 可用宽 ⇒ 保持自然宽」⇒ 面板一窄，
-    /// 列就**冻住不动**（实测 `[122,140,203,203,329]` 从 1000px 缩到 240px
-    /// 一动不动）。现在不够宽就**按比例缩**。
+    /// ⚠️ **回归点**：老策略是「缩到总量**恰好等于**可用宽」⇒ 横向滚动条
+    ///   **永远不会出现** ⇒ 列一多就全被压成省略号。
+    ///   现在：缩到 [`READABLE_COL`]（100px）就停 ⇒ 放不下就**让总宽超出**
+    ///   ⇒ GTK 出横向滚动条（`upper - lower > page_size`）。
     #[test]
-    fn 不够宽时列宽按比例缩() {
+    fn 不够宽时缩到可读下限就停() {
         let nat = vec![122, 140, 203, 203, 329];
         let w = alloc_widths(&nat, 300);
-        // 每列都不低于 MIN_COL
+        // 每列都不低于可读下限（再窄只剩省略号）
         for x in &w {
-            assert!(*x >= MIN_COL, "有列缩到 {x} < {MIN_COL}：{w:?}");
+            assert!(*x >= READABLE_COL, "有列缩到 {x} < {READABLE_COL}：{w:?}");
         }
-        // 总量正好填满可用宽（不超 ⇒ 不会冒出横向滚动条）
-        assert_eq!(w.iter().sum::<i32>(), 300, "总宽没填满：{w:?}");
-        // 比自然窄了
-        assert!(w.iter().sum::<i32>() < nat.iter().sum::<i32>());
+        // ★ **总量超出可用宽** ⇒ 横向滚动条出场
+        assert!(
+            w.iter().sum::<i32>() > 300,
+            "总量没超出 ⇒ 不会出滚动条：{w:?}"
+        );
+    }
+
+    /// **可读下限放得下时**：缩到刚好填满，**不出**滚动条。
+    #[test]
+    fn 可读下限放得下时不缩出滚动条() {
+        // 4 列 × 100 = 400 = 可用宽 ⇒ 刚好放下
+        let nat = vec![400, 400, 400, 400];
+        let avail = 400;
+        let w = alloc_widths(&nat, avail);
+        for x in &w {
+            assert!(*x >= READABLE_COL, "有列缩到 {x} < {READABLE_COL}：{w:?}");
+        }
+        assert_eq!(w.iter().sum::<i32>(), avail, "总宽不对：{w:?}");
     }
 
     /// **一列特别宽时，总宽也不能超出可用宽**（保底 + 比例缩的坑）。
     ///
-    /// ⚠️ **回归点**：保底把窄列顶到 `MIN_COL` 后，总和可能**超过**可用宽
+    /// ⚠️ **回归点**：保底把窄列顶到下限后，总和可能**超过**可用宽
     /// ⇒ 横向滚动条又回来 ⇒ 面板看起来还是没变窄（等于白改）。
     #[test]
     fn 一列特别宽时总量不超可用宽() {
@@ -2945,7 +3174,7 @@ mod tests {
         let w = alloc_widths(&nat, avail);
         assert_eq!(w.iter().sum::<i32>(), avail, "总宽超了：{w:?}");
         for x in &w {
-            assert!(*x >= MIN_COL, "有列缩到 {x} < {MIN_COL}：{w:?}");
+            assert!(*x >= READABLE_COL, "有列缩到 {x} < {READABLE_COL}：{w:?}");
         }
     }
 
@@ -2991,7 +3220,7 @@ mod tests {
         assert_eq!(w, vec![111, 222, 333]);
     }
 
-    /// **钉死的加起来超过可用宽** ⇒ 其余列拿 [`MIN_COL`]，不把钉死的压回去。
+    /// **钉死的加起来超过可用宽** ⇒ 其余列拿可读下限，不把钉死的压回去。
     ///
     /// ⚠️ 用户拖宽一列就是想看更多 ⇒ 钉死的**不能**被压回去
     /// ⇒ 宁可让横向滚动条出场。
@@ -3002,7 +3231,10 @@ mod tests {
         fixed.insert(0usize, 900i32);
         let w = alloc_widths_with_fixed(&nat, 700, &fixed);
         assert_eq!(w[0], 900, "钉死的列被压回去了：{w:?}");
-        assert!(w[1] >= MIN_COL && w[2] >= MIN_COL, "其余列低于最小宽：{w:?}");
+        assert!(
+            w[1] >= READABLE_COL && w[2] >= READABLE_COL,
+            "其余列低于可读下限：{w:?}"
+        );
     }
 
     /// **钉死的宽度低于最小宽** ⇒ 抬到 [`MIN_COL`]（再窄只剩省略号）。
@@ -3024,13 +3256,56 @@ mod tests {
         assert_eq!(w, vec![200, 200, 200]);
     }
 
-    /// **连最小宽都放不下** ⇒ 退回自然宽（让横向滚动条出场）。
+    /// **连可读下限都放不下** ⇒ 每列保底可读下限、**总宽超出**
+    /// ⇒ 横向滚动条出场（阶段 224）。
     #[test]
-    fn 连最小宽都放不下就退回自然宽() {
+    fn 连可读下限都放不下就保底并出滚动条() {
         let nat = vec![200, 200, 200, 200, 200];
-        // 5 列 × 60 = 300 > 220 ⇒ 放不下
+        // 5 列 × 100 = 500 > 220 ⇒ 放不下
         let w = alloc_widths(&nat, 220);
-        assert_eq!(w, nat);
+        for x in &w {
+            assert!(*x >= READABLE_COL, "有列缩到 {x} < {READABLE_COL}：{w:?}");
+        }
+        assert!(
+            w.iter().sum::<i32>() > 220,
+            "总量没超出 ⇒ 不会出滚动条：{w:?}"
+        );
+    }
+
+    /// **自然宽有上限**（阶段 224）：一个 2000 字的 TEXT 列不许吃掉整行宽度。
+    #[test]
+    fn 自然宽有上限() {
+        // 量出来的文字宽 5000px（超长文本）⇒ 封顶
+        let w = natural_width_for(80, &[100, 5000]);
+        assert!(
+            w <= MAX_NAT_COL,
+            "自然宽 {w} 超了上限 {MAX_NAT_COL}（长文本列会把别的列全压扁）"
+        );
+        assert_eq!(w, NAT_TEXT_CAP + 48);
+        // 短文本不受影响
+        let w2 = natural_width_for(80, &[100, 120]);
+        assert_eq!(w2, 120 + 48);
+    }
+
+    /// **长文本判定**（阶段 224：超过字数或有换行）。
+    #[test]
+    fn 长文本判定() {
+        assert!(!is_long_text(&"短".repeat(LONG_TEXT_CHARS)));
+        assert!(is_long_text(&"长".repeat(LONG_TEXT_CHARS + 1)));
+        assert!(is_long_text("第一行\n第二行"));
+        assert!(!is_long_text("普通的一行字"));
+    }
+
+    /// **ⓘ 命中判定**（阶段 224）：点在格子右侧那一条才算点到 ⓘ。
+    #[test]
+    fn 圆圈提示命中判定() {
+        // 200px 宽的格子 ⇒ 右边 18px 是 ⓘ
+        assert!(hint_zone_hit(200 - HINT_W, 200));
+        assert!(hint_zone_hit(199, 200));
+        assert!(!hint_zone_hit(200 - HINT_W - 1, 200));
+        assert!(!hint_zone_hit(10, 200));
+        // 比 ⓘ 还窄的格子（没有 ⓘ）⇒ 不算命中
+        assert!(!hint_zone_hit(1, 10));
     }
 
 

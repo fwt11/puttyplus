@@ -131,3 +131,33 @@
       ⑥ 变红；目标参数不挂跳板代理 ⇒ 两条单测变红
 - [x] 阶段 223：`cargo test --lib` **1153 绿** ＋ `cargo check --examples` 0 错 ＋ 磁盘
       卫生检查 ＋ 出 release 可执行文件（**不发版、不打包、不安装**）
+
+- [x] 阶段 224：**数据库结果表横向滚动 ＋ 长文本展开**（用户 2026-12-12 报的两条）
+      ① 列数多时所有列被压扁且没有横向滚动条 ⇒ 改为「列宽缩到 **100px** 就停，
+      放不下就出横向滚动条」（用户问卷拍板：选项 1）
+      ② TEXT/JSON 长文本看不清 ⇒ 参考 DBeaver：单元格里加 **ⓘ 小提示按钮**（点它出
+      底部编辑区）＋ **双击单元格就地膨胀显示全文**（用户问卷拍板：选项 1）
+- [x] 阶段 224：查本机 GTK 源码定位根因（不是猜）：横向滚动条 GTK 早已支持
+      （`gtkscrolledwindow.c:4360` / `deprecated/gtktreeview.c:2489-2499`）⇒
+      真因是 `dbgrid.rs` 量**整格文字**（183 汉字 ≈ 2500px）把该列按比例吃满整行
+- [x] 阶段 224：`dbgrid.rs` 列宽三档（铺满 / 缩到 100px / 保底 100px 且总量超视口
+      ⇒ 滚动条出场）＋ **单列自然宽封顶 280px** ＋ 只量前 48 字符
+- [x] 阶段 224：**顺手修掉横向滚动后点击坐标错位**（`TreeView::path_at_pos` 用的是
+      bin_window 坐标，老代码没换算 ⇒ 点到的列会偏、点第 N 行算成第 N±1 行）
+- [x] 阶段 224：新模块 `src/panel/hintcell.rs`（ⓘ 渲染器，复用 actioncell 染色）
+      ＋ 新模块 `src/panel/dbvalue.rs`（底部「单元格详情 / 值编辑器」面板）
+- [x] 阶段 224：`dbui.rs` 结果页签改竖向 `gtk::Paned`（grid 在上、值面板在下，
+      默认隐藏）＋ 双击浮层（Popover，520×240 等宽 TextView）＋ 面板动作钩子
+- [x] 阶段 224：i18n 补 9 条英文译文 ＋ 重生成 `src/i18n_en.rs`（2412 → 2421 条）
+- [x] 阶段 224：真·GUI 冒烟 `examples/db_hscroll_smoke.rs`（12 列 ⇒ 数据列 ≥100px
+      ＋ 合计 1256 > 视口 900 ＋ **调整量 upper-lower > page_size** ＋ 滚动条可见）
+      ＋ `examples/db_value_smoke.rs`（xdotool 真点 ⓘ ⇒ 底部编辑器出全文；真点
+      「复制值」⇒ 剪贴板是全文；真双击 ⇒ 就地浮层可见）⇒ **两个都登记进 CI 名单**
+- [x] 阶段 224：**反向验证三条**（规则 11）：去掉自然宽封顶 ⇒ 单测红；`READABLE_COL`
+      降回 60 ⇒ 冒烟红；`hint_zone_hit` 恒 false ⇒ 冒烟红
+- [x] 阶段 224：台账同步（`AGENTS.md` / `RESUME.md` / `docs/功能说明-内部.md` /
+      `tools/DBX_PLAN.md` / `session-trail/{PROJECT,DECISIONS,TASKS}.md`）
+- [x] 阶段 224：`cargo test --lib` **1157 绿** ＋ `cargo check --examples` 0 错 ＋
+      磁盘卫生检查 ＋ cli contract 73 条（**不发版、不打包、不安装**）
+- [ ] 阶段 224 遗留：**编辑模式下双击长文本格**保留 GTK 原生行内编辑（不弹浮层）
+      ⇒ 要看/改全文走 ⓘ 打开底部值编辑器 ⇒ 等用户反馈再定是否改成浮层

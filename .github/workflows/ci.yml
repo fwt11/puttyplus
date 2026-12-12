@@ -550,7 +550,7 @@ jobs:
                      sessproxy_smoke proxy_modal_smoke \
                      dbmgr_ui_smoke dbmgr_connect_smoke dbmgr_modal_smoke \
                      docker_nav_clip_smoke text_clip_smoke ghostty_cjk_font_smoke \
-                     jumpterm_smoke; do
+                     jumpterm_smoke db_hscroll_smoke db_value_smoke; do
             echo "::group::$ex"
             # ⚠️⚠️ **先编，再直接跑二进制**（别用 `cargo run`）：2026-11-26 实测
             #    `cargo run` 会把**几百行编译警告**也混进同一个日志 ⇒ 失败时

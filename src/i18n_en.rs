@@ -13,7 +13,7 @@
 //! ```
 
 /// （中文原文, 英文译文）—— 按中文原文排序，供二分查找。
-pub static EN: [(&str, &str); 2412] = [
+pub static EN: [(&str, &str); 2421] = [
     ("\n\n⚠ 有规则没能写进 PuTTY 会话（该格式表达不了），仍留在 PuTTYPlus 里：\n{v0}", "\n\n⚠ Some rules could not be written into the PuTTY session (that format cannot express them); they stay in PuTTYPlus:\n{v0}"),
     ("\n\n失败：\n{v0}", "\n\nFailed:\n{v0}"),
     ("\n\n当前会话没有保存在连接列表里——不影响使用：从这个会话打开工作台就能看到这条连接。它跟着当前会话走，当前会话不保存，它也不会进连接列表。", "\n\nThis session is not saved in the connection list — that does not affect anything: opening the workbench from this session shows the connection. It follows the current session; if the session is not saved, it is not added to the connection list either."),
@@ -160,6 +160,7 @@ pub static EN: [(&str, &str); 2412] = [
     ("{base}｜转发 {n}", "{base} | forwarding {n}"),
     ("{cols} 列", "{cols} columns"),
     ("{cols} 字段", "{cols} fields"),
+    ("{col} · 第 {row} 行", "{col} · row {row}"),
     ("{c}（未发布）", "{c} (not published)"),
     ("{detail}\n\n请输入这条连接的数据库密码（{v0}@{v1}:{v2}/{v3}）。", "{detail}\n\nPlease enter the database password for this connection ({v0}@{v1}:{v2}/{v3})."),
     ("{err}\n目录：{path}", "{err}\nDirectory: {path}"),
@@ -469,6 +470,7 @@ pub static EN: [(&str, &str); 2412] = [
     ("值", "Value"),
     ("值太长，超出了列的类型长度", "The value is too long for the column type"),
     ("值的格式不对（跟列的类型对不上）", "The value has the wrong format (it does not match the column type)"),
+    ("值编辑器", "Value editor"),
     ("停掉并删除这个 compose 项目的容器与网络（docker compose down）", "Stop and remove the containers and network of this compose project (docker compose down)"),
     ("停止", "Stop"),
     ("停止 {d}", "Stopped {d}"),
@@ -817,6 +819,7 @@ pub static EN: [(&str, &str); 2412] = [
     ("在容器终端的输出里查找", "Search in the container terminal output"),
     ("在容器里打开一个交互式 shell（等价于 docker exec -it）", "Open an interactive shell inside the container (like docker exec -it)"),
     ("在已加载的行里按文字筛选（不区分大小写，不查库）", "Filter the loaded rows by text (case-insensitive, does not query the database)"),
+    ("在底部编辑", "Edit at the bottom"),
     ("在当前终端中查找（再按一次收起）", "Find in the current terminal (press again to hide)"),
     ("在当前连接上执行这段定义。触发器与 MySQL 例程会先 DROP 再重建。", "Run this definition on the current connection. Triggers and MySQL routines are dropped and recreated first."),
     ("在整个库里搜表 / 视图 / 字段 / 函数 / 存储过程 / 触发器 / 事件（回车开始）", "Search the whole database for tables / views / fields / functions / stored procedures / triggers / events (press Enter to start)"),
@@ -835,6 +838,9 @@ pub static EN: [(&str, &str); 2412] = [
     ("声明游标失败: {v0}", "Failed to declare the cursor: {v0}"),
     ("备份失败：{e}", "Backup failed: {e}"),
     ("复制", "Copy"),
+    ("复制 SQL 条件", "Copy SQL condition"),
+    ("复制不了：{e}", "Cannot copy: {e}"),
+    ("复制值", "Copy value"),
     ("复制全部", "Copy all"),
     ("复制公钥", "Copy the public key"),
     ("复制列名", "Copy the column name"),
@@ -1038,6 +1044,7 @@ pub static EN: [(&str, &str); 2412] = [
     ("已提交（{affected} 行）", "Committed ({affected} rows)"),
     ("已插入一行（没填的列用数据库默认值），填完点「保存修改」", "A row was inserted (columns left empty use the database defaults) — fill it in and click \"Save changes\""),
     ("已插入一行，填完点「保存修改」", "A row was inserted — fill it in and click \"Save changes\""),
+    ("已改这一格，点「保存修改」才写库", "Cell updated — click Save to write it to the database"),
     ("已放弃修改", "The changes were discarded"),
     ("已放弃修改（事务已回滚）", "The changes were discarded (the transaction was rolled back)"),
     ("已放弃本地改动", "The local changes were discarded"),
@@ -1098,6 +1105,7 @@ pub static EN: [(&str, &str); 2412] = [
     ("应为整数", "Expected an integer"),
     ("应为有限数字", "Expected a finite number"),
     ("应用", "Apply"),
+    ("应用到单元格", "Apply to cell"),
     ("应用变更", "Apply the changes"),
     ("建目录", "Create directory"),
     ("建表语句", "CREATE TABLE statement"),
@@ -2148,6 +2156,7 @@ pub static EN: [(&str, &str); 2412] = [
     ("这一列已恢复成按内容分配宽度", "This column is back to sizing itself by its content"),
     ("这一列的操作", "The actions of this column"),
     ("这一格上次是终端。SSH 会话不会被保存，重新连接后请点「+」新建。", "This cell held a terminal last time. SSH sessions are not saved; after reconnecting, click the + button to create a new one."),
+    ("这一格填不了：{e}", "This cell cannot take that value: {e}"),
     ("这一格的内容不会保留。", "The contents of this cell are not kept."),
     ("这一行还没有填任何值", "This row does not have any value yet"),
     ("这一页放的是「零散但确实得调」的设置：宽度、列、镜像规则。改完多半要新开窗口才看得出效果。", "This page holds the settings that are scattered but do need adjusting: widths, columns, mirror rules. You usually have to open a new window to see the effect."),
