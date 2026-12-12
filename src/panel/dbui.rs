@@ -662,7 +662,6 @@ struct ResultTab {
     /// 再加就挤不下（右侧的「放弃」会被切掉）。Navicat / DBeaver 也是
     /// **一个**导出入口，格式在菜单里选。
     btn_export: gtk::MenuButton,
-    btn_edit: gtk::Button,
     /// 插入新行（9.4）
     btn_insert: gtk::Button,
     /// 删除选中行（9.4）
@@ -700,14 +699,8 @@ struct ResultTab {
     /// 点「+ 条件」」那一套。现在用户在 WHERE 框里直接写 SQL 布尔表达式，
     /// **回车即查库** ⇒ 这里存的就是他写的那段文本（原样）。
     filter_where: RefCell<String>,
-    /// 编辑模式中
-    editing: Cell<bool>,
-    /// 事务已开
-    in_tx: Cell<bool>,
     /// 还有下一页
     has_more: Cell<bool>,
-    /// 编辑模式下排队的行操作（等事务开启成功后执行）
-    pending_row_action: Cell<Option<RowAction>>,
     /// 「只读 / 可编辑」标志（阶段 72c / 审计 P2-10）。
     ///
     /// **为什么要有**：工具栏上「编辑 / 插入行 / 删除行」三颗按钮平时是
@@ -3093,8 +3086,6 @@ fn build_result_tab(st: &Rc<PanelState>, ui: &DbUi, title: &str) -> Rc<ResultTab
     crate::a11y::watch_tooltip(&btn_export);
     btn_export.set_tooltip_text(Some(tr("导出当前结果：CSV / SQL / JSON / XML / HTML")));
     btn_export.add_css_class("pp-icon-btn");
-    let btn_edit = icon_button("document-edit-symbolic", tr("进入编辑模式（开事务，可改单元格）"));
-    btn_edit.set_sensitive(false);
     // 插入 / 删除行（9.4）：都在编辑模式（事务里）下生效
     let btn_insert = icon_button("list-add-symbolic", tr("插入行：在末尾追加一行新记录（没填的列用数据库默认值）"));
     btn_insert.set_sensitive(false);
@@ -3140,7 +3131,6 @@ fn build_result_tab(st: &Rc<PanelState>, ui: &DbUi, title: &str) -> Rc<ResultTab
     // `gtk_box_append: assertion 'parent == NULL' failed`），所以工具栏
     // 这边必须去掉，只留底栏那一颗。
     head.append(&btn_export);
-    head.append(&btn_edit);
     head.append(&btn_insert);
     head.append(&btn_delete);
     head.append(&btn_save);
@@ -3307,7 +3297,6 @@ fn build_result_tab(st: &Rc<PanelState>, ui: &DbUi, title: &str) -> Rc<ResultTab
         status,
         btn_next,
         btn_export,
-        btn_edit,
         btn_insert,
         btn_delete,
         btn_save,
@@ -3319,10 +3308,7 @@ fn build_result_tab(st: &Rc<PanelState>, ui: &DbUi, title: &str) -> Rc<ResultTab
         pk: RefCell::new(Vec::new()),
         col_names: RefCell::new(Vec::new()),
         filter_where: RefCell::new(String::new()),
-        editing: Cell::new(false),
-        in_tx: Cell::new(false),
         has_more: Cell::new(false),
-        pending_row_action: Cell::new(None),
         crumbs,
         foot_info,
         foot_sql,
@@ -3722,16 +3708,7 @@ fn wire_tab(tab: &Rc<ResultTab>) {
         pop.set_child(Some(&vb));
         tab2.btn_export.set_popover(Some(&pop));
     }
-    // 编辑 / 保存 / 放弃
-    {
-        let tab2 = Rc::clone(tab);
-        tab.btn_edit.connect_clicked(move |_| {
-            let Some(st) = tab2.st.upgrade() else { return };
-            if let Some(ui) = st.db_ui.borrow().as_ref() {
-                do_edit(&st, ui, &tab2);
-            }
-        });
-    }
+    // 保存 / 放弃（阶段 226：**没有「进入编辑模式」这一步**了）
     {
         let tab2 = Rc::clone(tab);
         tab.btn_save.connect_clicked(move |_| {
@@ -3746,7 +3723,7 @@ fn wire_tab(tab: &Rc<ResultTab>) {
         tab.btn_discard.connect_clicked(move |_| {
             let Some(st) = tab2.st.upgrade() else { return };
             if let Some(ui) = st.db_ui.borrow().as_ref() {
-                do_discard(&st, ui, &tab2);
+                do_discard(ui, &tab2);
             }
         });
     }
@@ -5781,12 +5758,18 @@ fn update_grid_empty_state(tab: &Rc<ResultTab>) {
 /// - **表浏览页签**（target 是表不是视图）⇒ 可编辑；
 /// - **视图**⇒ 只读（视图本来就不能改）。
 fn update_mode_chip(tab: &Rc<ResultTab>) {
-    let editable = tab
-        .target
-        .borrow()
-        .as_ref()
-        .map(|t| !t.is_view)
-        .unwrap_or(false);
+    let editable = tab_editable(tab);
+    // ⚠️ **阶段 226：打开表就能改**（用户 2026-12-12：「目前默认打开数据库是
+    //   只读的，必须点击编辑按钮才能编辑，我觉得这是多余的，因为编辑之后
+    //   必须提交才会生效，所以只读模式没必要存在」）。
+    //   ⇒ 改动本来就只在**内存**里（点「保存修改」才发 SQL）⇒「先点编辑
+    //   才能改」这一步纯属多余 ⇒ 网格直接就是可编辑的。
+    tab.grid.set_editable(editable);
+    // ⚠️ **工具栏跟着走**：表浏览页签摆出「插入行 / 删除行 / 保存修改 /
+    //   放弃修改」；只读页签（查询结果 / 视图）一颗都不摆。
+    set_edit_toolbar(tab, editable);
+    tab.btn_insert.set_sensitive(editable);
+    tab.btn_delete.set_sensitive(editable);
     if editable {
         tab.mode_chip.set_text(tr("可编辑"));
         // ⚠️ **只换状态类，别摘基础类**：`.pp-chip` 身上带着底色 / 圆角 /
@@ -5803,6 +5786,18 @@ fn update_mode_chip(tab: &Rc<ResultTab>) {
     }
     // 目标变了（查询结果 ↔ 表浏览）⇒ 空结果态的说法也跟着变
     update_grid_empty_state(tab);
+}
+
+/// 这个页签**能不能改数据**（是表数据、不是视图）。
+///
+/// ⚠️ **阶段 226**：以前还有一个「编辑模式」开关（`tab.editing`）——现在
+///   **打开表就能改** ⇒ 「能不能改」只看目标本身（查询结果 / 视图仍是只读）。
+fn tab_editable(tab: &Rc<ResultTab>) -> bool {
+    tab.target
+        .borrow()
+        .as_ref()
+        .map(|t| !t.is_view)
+        .unwrap_or(false)
 }
 
 /// 让那一列的数据从 UPDATE 里消失。
@@ -7392,17 +7387,6 @@ fn is_cancel(err: &str) -> bool {
 
 /* ---------------- 数据编辑 ---------------- */
 
-/// 进入编辑模式：开事务 + 允许改单元格。
-fn do_edit(st: &Rc<PanelState>, ui: &DbUi, tab: &Rc<ResultTab>) {
-    if !ui.connected.get() || tab.editing.get() {
-        return;
-    }
-    if !check_editable(ui, tab) {
-        return;
-    }
-    begin_edit(st, ui, tab);
-}
-
 /// 检查这个页签能不能改（是表数据、不是视图）。
 ///
 /// 插入行 / 删除行 / 编辑都走这一关，提示文案统一。
@@ -7418,25 +7402,10 @@ fn check_editable(ui: &DbUi, tab: &Rc<ResultTab>) -> bool {
     true
 }
 
-/// 开事务（进入编辑模式）。
-fn begin_edit(st: &Rc<PanelState>, ui: &DbUi, tab: &Rc<ResultTab>) {
-    ui.busy.set(true);
-    update_buttons(ui);
-    let id = next_id(ui);
-    ui.pending.borrow_mut().insert(
-        id,
-        PendingReq::Tx {
-            op: DbTxOp::Begin,
-            tab_id: tab.id,
-        },
-    );
-    send_cmd(st, ui, WorkerCmd::DbTx { id, op: DbTxOp::Begin });
-}
-
 /// 插入一行新记录（9.4）。
 ///
-/// 已经在编辑模式就直接加；不在就先开事务，**事务开成功后**再加行
-/// （避免出现"行加上了但事务没开成"的半截状态）。
+/// ⚠️ **阶段 226：直接加进网格**（改动只在内存里，点「保存修改」才写库）
+///   ⇒ **不用先开事务**了（以前要先 BEGIN 才让插行生效）。
 fn do_insert_row(st: &Rc<PanelState>, ui: &DbUi, tab: &Rc<ResultTab>) {
     if !ui.connected.get() {
         return;
@@ -7444,12 +7413,7 @@ fn do_insert_row(st: &Rc<PanelState>, ui: &DbUi, tab: &Rc<ResultTab>) {
     if !check_editable(ui, tab) {
         return;
     }
-    if tab.editing.get() {
-        apply_row_action(ui, tab, RowAction::Insert);
-        return;
-    }
-    tab.pending_row_action.set(Some(RowAction::Insert));
-    begin_edit(st, ui, tab);
+    apply_row_action(ui, tab, RowAction::Insert);
 }
 
 /// 删除选中的行（9.4）。
@@ -7475,15 +7439,9 @@ fn do_delete_rows(st: &Rc<PanelState>, ui: &DbUi, tab: &Rc<ResultTab>) {
 
 /// 标记删除某几行（按显示行号）。
 ///
-/// 已经在编辑模式就直接标记；不在就先开事务，**事务开成功后**再标记
-/// （跟插入行一样：避免出现"行标了但事务没开成"的半截状态）。
+/// ⚠️ **阶段 226：直接标记**（只在内存里，点「保存修改」才真删）⇒ 不用先开事务。
 fn delete_rows_at(st: &Rc<PanelState>, ui: &DbUi, tab: &Rc<ResultTab>, rows: Vec<usize>) {
-    if tab.editing.get() {
-        apply_row_action(ui, tab, RowAction::Delete(rows));
-        return;
-    }
-    tab.pending_row_action.set(Some(RowAction::Delete(rows)));
-    begin_edit(st, ui, tab);
+    apply_row_action(ui, tab, RowAction::Delete(rows));
 }
 
 /// 把行操作落到网格上（事务已经开好了）。
@@ -7518,7 +7476,7 @@ fn apply_row_action(ui: &DbUi, tab: &Rc<ResultTab>, action: RowAction) {
 
 /// 保存修改：逐条 INSERT / UPDATE / DELETE，全成功才 COMMIT。
 fn do_save(st: &Rc<PanelState>, ui: &DbUi, tab: &Rc<ResultTab>) {
-    if !ui.connected.get() || !tab.editing.get() {
+    if !ui.connected.get() {
         return;
     }
     let Some(target) = tab.target.borrow().clone() else {
@@ -7600,22 +7558,37 @@ fn do_save(st: &Rc<PanelState>, ui: &DbUi, tab: &Rc<ResultTab>) {
     ui.busy.set(true);
     update_buttons(ui);
     set_status(ui, tr("正在保存修改…"), false);
-    send_next_save(st, ui);
-}
-
-fn do_discard(st: &Rc<PanelState>, ui: &DbUi, tab: &Rc<ResultTab>) {
-    if !ui.connected.get() || !tab.editing.get() {
-        return;
-    }
+    // ⚠️ **阶段 226：事务是「保存时才开」的**——打开表不再占着一个事务
+    //   （工作台**只有一个连接** ⇒ 同一时刻只能有一个事务 ⇒ 以前两个页签
+    //   同时进编辑模式会互相串扰）。⇒ 先 BEGIN，开成了再逐条跑 SQL。
     let id = next_id(ui);
     ui.pending.borrow_mut().insert(
         id,
         PendingReq::Tx {
-            op: DbTxOp::Rollback,
+            op: DbTxOp::Begin,
             tab_id: tab.id,
         },
     );
-    send_cmd(st, ui, WorkerCmd::DbTx { id, op: DbTxOp::Rollback });
+    send_cmd(st, ui, WorkerCmd::DbTx { id, op: DbTxOp::Begin });
+}
+
+/// 放弃修改：**扔掉网格里那些还没保存的改动**。
+///
+/// ⚠️ **阶段 226：不用回滚事务了**——事务是「保存时才开」的 ⇒ 没保存过就
+///   **根本没有事务** ⇒ 「放弃」就是把内存里的待保存改动清掉（网格恢复原样）。
+///
+/// ⚠️ **不要求「连着库」**：放弃的是**本地内存**里的改动 ⇒ 哪怕连接已经断了
+///   也该能扔（不然用户就得先重连才能清掉一片脏格子）。
+fn do_discard(ui: &DbUi, tab: &Rc<ResultTab>) {
+    if !grid_has_pending(&tab.grid) {
+        set_status(ui, tr("没有要放弃的改动"), true);
+        return;
+    }
+    tab.grid.discard_edits();
+    // 底栏的「N 项待保存」归零 ⇒ 「保存修改 / 放弃修改」也跟着变灰
+    update_foot(ui, tab);
+    tab.status.set_text(tr("已放弃修改"));
+    set_status(ui, tr("已放弃修改"), false);
 }
 
 /// 发下一条 UPDATE（队列空了就提交事务）。
@@ -8419,7 +8392,6 @@ pub fn on_meta(
                     let editable = !target.is_view;
                     // 「只读 / 可编辑」标志跟着变（阶段 72c）
                     update_mode_chip(&tab);
-                    tab.btn_edit.set_sensitive(editable);
                     tab.btn_insert.set_sensitive(editable);
                     tab.btn_delete.set_sensitive(editable);
                     query_table(st, ui, &tab, &target);
@@ -8625,24 +8597,28 @@ pub fn on_tx(st: &Rc<PanelState>, id: u64, op: DbTxOp, result: Result<(), String
     match op {
         DbTxOp::Begin => match result {
             Ok(()) => {
-                ui.busy.set(false);
                 update_buttons(ui);
-                tab.editing.set(true);
-                tab.in_tx.set(true);
-                tab.grid.set_editable(true);
-                set_edit_toolbar(&tab, true);
-                update_foot(ui, &tab);
-                // 事务开好了 → 执行之前排队的行操作（插入行 / 删除行）
-                if let Some(action) = tab.pending_row_action.take() {
-                    apply_row_action(ui, &tab, action);
-                } else {
-                    tab.status.set_text(tr("编辑中（改动未提交）"));
-                    set_status(ui, tr("已进入编辑模式：改完点「保存修改」提交，或「放弃」回滚"), false);
+                // ⚠️ **阶段 226：事务是「保存时才开」的**——打开表不再占着
+                //   一个事务（工作台**只有一个连接** ⇒ 同一时刻只能有一个
+                //   事务 ⇒ 以前「两个页签同时进编辑模式」会互相串扰）。
+                //   ⇒ 这里的 BEGIN **只可能来自保存流程** ⇒ 直接把排好的
+                //   SQL 跑起来（跑完才 COMMIT）。
+                if ui.save_job.borrow().is_some() {
+                    ui.busy.set(true);
+                    send_next_save(st, ui);
+                    return;
                 }
+                // ⚠️ **理论上到不了这里**（没有别的 BEGIN 了）⇒ 当异常处理。
+                ui.busy.set(false);
+                set_status(ui, tr("开启事务失败：不是保存流程"), true);
             }
             Err(e) => {
                 ui.busy.set(false);
                 update_buttons(ui);
+                // ⚠️ **BEGIN 失败 ⇒ 队列里的 SQL 一条都不发**（否则就成了
+                //   「没有事务的裸执行」）⇒ 清掉保存任务。
+                *ui.save_job.borrow_mut() = None;
+                ui.save_queue.borrow_mut().clear();
                 set_status(ui, &trf!("开启事务失败：{e}", e = e), true);
             }
         },
@@ -8651,7 +8627,6 @@ pub fn on_tx(st: &Rc<PanelState>, id: u64, op: DbTxOp, result: Result<(), String
             match result {
                 Ok(()) => {
                     tab.grid.apply_edits();
-                    leave_edit_mode(&tab);
                     // 底栏的「N 项待保存」归零（阶段 45）
                     update_foot(ui, &tab);
                     let affected = ui.save_job.borrow().as_ref().map(|j| j.affected).unwrap_or(0);
@@ -8666,7 +8641,6 @@ pub fn on_tx(st: &Rc<PanelState>, id: u64, op: DbTxOp, result: Result<(), String
                     chain_step(st, ui);
                 }
                 Err(e) => {
-                    leave_edit_mode(&tab);
                     set_status(ui, &trf!("提交失败：{e}", e = e), true);
                     // 存失败 ⇒ 这次关闭作废（数据还在页面上，用户能救）
                     *ui.save_chain.borrow_mut() = None;
@@ -8679,35 +8653,18 @@ pub fn on_tx(st: &Rc<PanelState>, id: u64, op: DbTxOp, result: Result<(), String
             ui.busy.set(false);
             match result {
                 Ok(()) => {
-                    tab.grid.discard_edits();
-                    leave_edit_mode(&tab);
-                    // 底栏的「N 项待保存」归零（阶段 45）
+                    // ⚠️ **阶段 226：这里**不**清待保存的改动**——回滚只可能
+                    //   是「保存失败」触发的 ⇒ 用户改的东西要**留着**让他改完
+                    //   再存（清掉了等于白改）。「放弃修改」是另一条路
+                    //   （`do_discard`，不走事务）。
                     update_foot(ui, &tab);
-                    tab.status.set_text(tr("已放弃修改"));
-                    set_status(ui, tr("已放弃修改（事务已回滚）"), false);
+                    set_status(ui, tr("已回滚（改动还在页面上，可以改完再存）"), false);
                 }
                 Err(e) => set_status(ui, &trf!("回滚失败：{e}", e = e), true),
             }
             update_buttons(ui);
         }
     }
-}
-
-/// 退出编辑模式（按钮状态复位）。
-fn leave_edit_mode(tab: &Rc<ResultTab>) {
-    tab.editing.set(false);
-    tab.in_tx.set(false);
-    tab.grid.set_editable(false);
-    let editable = tab
-        .target
-        .borrow()
-        .as_ref()
-        .map(|t| !t.is_view)
-        .unwrap_or(false);
-    tab.btn_edit.set_sensitive(editable);
-    tab.btn_insert.set_sensitive(editable);
-    tab.btn_delete.set_sensitive(editable);
-    set_edit_toolbar(tab, false);
 }
 
 /// 重新查一次表的数据（提交后刷新）。
@@ -9206,9 +9163,12 @@ fn open_cell_expand(tab: &Rc<ResultTab>, row: usize, col: usize, rect: gdk::Rect
     let tv = gtk::TextView::new();
     tv.set_monospace(true);
     tv.set_wrap_mode(gtk::WrapMode::Word);
-    // ⚠️ **只读**：改值走底部面板（那儿有「应用到单元格」与校验）。
-    tv.set_editable(false);
-    tv.set_cursor_visible(false);
+    // ⚠️ **阶段 226：可编辑**——「打开表就能改」⇒ 双击弹出来的浮层也要能就地
+    //   改（用户 2026-12-12 拍板：「弹可编辑浮层：看全文 + 就地改，回写待保存」）。
+    //   只读页签（查询结果 / 视图）还是只读。
+    let editable = tab.grid.is_editable();
+    tv.set_editable(editable);
+    tv.set_cursor_visible(editable);
     tv.set_top_margin(6);
     tv.set_bottom_margin(6);
     tv.set_left_margin(6);
@@ -9223,6 +9183,9 @@ fn open_cell_expand(tab: &Rc<ResultTab>, row: usize, col: usize, rect: gdk::Rect
 
     let btn_copy = gtk::Button::with_label(tr("复制值"));
     let btn_bottom = gtk::Button::with_label(tr("在底部编辑"));
+    // ⚠️ **阶段 226：浮层里直接改这一格**（写回网格的待保存改动 ⇒ 还得点
+    //   「保存修改」才写库，与底部值编辑器同一条路）。
+    let btn_apply = gtk::Button::with_label(tr("应用到单元格"));
     let btn_close = gtk::Button::with_label(tr("关闭"));
     let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     spacer.set_hexpand(true);
@@ -9230,6 +9193,9 @@ fn open_cell_expand(tab: &Rc<ResultTab>, row: usize, col: usize, rect: gdk::Rect
     bar.append(&spacer);
     bar.append(&btn_copy);
     bar.append(&btn_bottom);
+    if editable {
+        bar.append(&btn_apply);
+    }
     bar.append(&btn_close);
     body.append(&bar);
 
@@ -9248,6 +9214,27 @@ fn open_cell_expand(tab: &Rc<ResultTab>, row: usize, col: usize, rect: gdk::Rect
             let Some(tab) = weak_tab.upgrade() else { return };
             open_value_panel(&tab, row, col);
             pop2.popdown();
+        });
+    }
+    {
+        // ⚠️ **阶段 226：浮层里改完 ⇒ 回写网格的待保存改动**（类型校验与底部
+        //   值编辑器共用 `handle_value_action` ⇒ 校验口径一致）。
+        let weak_tab = Rc::downgrade(tab);
+        let tv2 = tv.clone();
+        let col_name2 = col_name.clone();
+        btn_apply.connect_clicked(move |_| {
+            let Some(tab) = weak_tab.upgrade() else { return };
+            let buf = tv2.buffer();
+            let text = buf
+                .text(&buf.start_iter(), &buf.end_iter(), false)
+                .to_string();
+            let cell = dbvalue::CellRef {
+                row,
+                col,
+                col_name: col_name2.clone(),
+                value: text.clone(),
+            };
+            handle_value_action(&tab, dbvalue::ValueAction::Apply(text), cell);
         });
     }
     {
@@ -9785,6 +9772,9 @@ fn update_foot(_ui: &DbUi, tab: &Rc<ResultTab>) {
     }
     tab.foot_info.set_text(&info);
     tab.foot_page.set_text(&trf!("第 {page} 页", page = page));
+    // ⚠️ **阶段 226**：「保存修改 / 放弃修改」能不能点看**有没有待保存的改动**
+    //   （底栏刚算出 `pending` ⇒ 这里顺带刷一下按钮）。
+    set_edit_toolbar(tab, tab_editable(tab));
     // 首页 / 上一页：只有表浏览页签能跳（手写查询不能重查）
     let can_jump = tab.target.borrow().is_some();
     tab.btn_first.set_sensitive(can_jump && page > 1);
@@ -10006,36 +9996,39 @@ fn drop_table_confirm(st: &Rc<PanelState>, ui: &DbUi, schema: &str, table: &str)
 /// 截断（截图里「删除行 / 保存修改 / 放弃」全看不见）。而这几颗按钮本来
 /// 就是**互斥**的两种状态：没进编辑模式时不能保存，进编辑模式后不需要
 /// 再点「编辑」。
-fn set_edit_toolbar(tab: &Rc<ResultTab>, editing: bool) {
-    let vis = edit_toolbar_visible(editing);
-    tab.btn_edit.set_visible(vis[0]);
-    tab.btn_insert.set_visible(vis[1]);
-    tab.btn_delete.set_visible(vis[2]);
-    tab.btn_save.set_visible(vis[3]);
-    tab.btn_discard.set_visible(vis[4]);
+fn set_edit_toolbar(tab: &Rc<ResultTab>, editable: bool) {
+    let vis = edit_toolbar_visible(editable);
+    tab.btn_insert.set_visible(vis[0]);
+    tab.btn_delete.set_visible(vis[1]);
+    tab.btn_save.set_visible(vis[2]);
+    tab.btn_discard.set_visible(vis[3]);
     // ⚠️ **可见 ≠ 可点**（用户 2026-10-28：「提交和回滚按钮都是禁用的，
-    // 改了数据之后也点不了」）。这两个按钮建出来时是 `sensitive(false)`
-    // （没进编辑模式时不该能点），进编辑模式**必须把 sensitive 打开**——
-    // 否则用户看到的是两个**灰**按钮，点了没反应，界面还不报错。
-    let sen = save_discard_sensitive(editing);
+    // 改了数据之后也点不了」）⇒ 「保存修改 / 放弃修改」能不能点看**有没有
+    // 待保存的改动**（见 `update_foot`）。
+    let has = grid_has_pending(&tab.grid);
+    let sen = save_discard_sensitive(has);
     tab.btn_save.set_sensitive(sen[0]);
     tab.btn_discard.set_sensitive(sen[1]);
 }
 
-/// 编辑模式工具栏的「可见」状态，顺序：编辑 / 插入行 / 删除行 / 保存修改 / 放弃修改。
+/// 编辑工具栏的「可见」状态，顺序：插入行 / 删除行 / 保存修改 / 放弃修改。
+///
+/// ⚠️ **阶段 226**：没有「编辑模式」了 ⇒ 这四颗按钮**只要这一页能改**
+///   就摆着（用户：「默认打开数据库是只读的，必须点击编辑按钮才能编辑，
+///   我觉得这是多余的」）。只读页签（查询结果 / 视图）一颗都不摆。
 ///
 /// 抽成纯函数是为了能单测钉住这套语义（可见 ≠ 可点 那条坑）。
-fn edit_toolbar_visible(editing: bool) -> [bool; 5] {
-    [!editing, !editing, !editing, editing, editing]
+fn edit_toolbar_visible(editable: bool) -> [bool; 4] {
+    [editable; 4]
 }
 
 /// 「保存修改 / 放弃修改」两个按钮的「可点」状态。
 ///
-/// ⚠️ **别去动「编辑 / 插入行 / 删除行」的 sensitive**：那三个能不能点取决于
+/// ⚠️ **别去动「插入行 / 删除行」的 sensitive**：那两颗能不能点取决于
 /// "当前目标是不是可编辑的表"（视图表不能编辑），由别处按 `editable` 设，
-/// 在这里覆盖掉就会让视图表也能进编辑模式。
-fn save_discard_sensitive(editing: bool) -> [bool; 2] {
-    [editing, editing]
+/// 在这里覆盖掉就会让视图表也能改。
+fn save_discard_sensitive(has_changes: bool) -> [bool; 2] {
+    [has_changes, has_changes]
 }
 
 /// 找页签。
@@ -11826,7 +11819,7 @@ pub fn pending_edit_count(st: &Rc<PanelState>) -> usize {
     ui.tabs
         .borrow()
         .iter()
-        .filter(|t| t.target.borrow().is_some() && t.editing.get() && grid_has_pending(&t.grid))
+        .filter(|t| t.target.borrow().is_some() && grid_has_pending(&t.grid))
         .count()
 }
 
@@ -11855,7 +11848,7 @@ pub fn start_save_all_pending(st: &Rc<PanelState>) -> usize {
     }
     let mut chain: VecDeque<DbSaveTask> = VecDeque::new();
     for t in ui.tabs.borrow().iter() {
-        if t.target.borrow().is_some() && t.editing.get() && grid_has_pending(&t.grid) {
+        if t.target.borrow().is_some() && grid_has_pending(&t.grid) {
             chain.push_back(DbSaveTask::Grid(t.id));
         }
     }
@@ -11894,7 +11887,6 @@ fn chain_step(st: &Rc<PanelState>, ui: &DbUi) {
             // ⚠️ 存之前再核一遍条件：`do_save` 条件不满足时会**静默返回**，
             // 链就卡在这儿了（统一关闭永远等不到"保存完成"）。
             if !ui.connected.get()
-                || !tab.editing.get()
                 || tab.target.borrow().is_none()
                 || !grid_has_pending(&tab.grid)
             {
@@ -11930,27 +11922,30 @@ fn chain_step(st: &Rc<PanelState>, ui: &DbUi) {
     }
 }
 
-/// 冒烟 / e2e 用：结果页签的「编辑 / 保存修改 / 放弃修改」三个**真实按钮**。
+/// 冒烟 / e2e 用：结果页签的「保存修改 / 放弃修改」两个**真实按钮**。
 ///
 /// **为什么连按钮都要交出去**（用户 2026-10-28 报「提交和回滚按钮都是
 /// 禁用的，改了数据之后也点不了」）：之前的 e2e 全走 `grid_save` 这类
 /// **测试钩子直接调内部函数**，**从来不点真实按钮**——所以按钮一直是灰的
 /// 也没人发现（钩子绕过了整个按钮层）。
 ///
-/// 返回 `(编辑, 保存修改, 放弃修改)`；e2e 可以 `emit_clicked()` 走真实
+/// ⚠️ **阶段 226**：没有「进入编辑模式」那颗了（打开表就能改）⇒ 只剩两颗。
+///
+/// 返回 `(保存修改, 放弃修改)`；e2e 可以 `emit_clicked()` 走真实
 /// 路径，并断言 `is_sensitive()`。
-pub fn edit_toolbar_buttons(st: &Rc<PanelState>, tab_idx: usize) -> Option<(gtk::Button, gtk::Button, gtk::Button)> {
+pub fn edit_toolbar_buttons(st: &Rc<PanelState>, tab_idx: usize) -> Option<(gtk::Button, gtk::Button)> {
     let slot = st.db_ui.borrow();
     let ui = slot.as_ref()?;
     let tab = ui.tabs.borrow().get(tab_idx).cloned()?;
-    Some((tab.btn_edit.clone(), tab.btn_save.clone(), tab.btn_discard.clone()))
+    Some((tab.btn_save.clone(), tab.btn_discard.clone()))
 }
 
-/// 冒烟 / e2e 用：点「编辑」按钮（**走真实按钮**，不是直接调内部函数）。
+/// 冒烟 / e2e 用：点「保存修改」按钮（**走真实按钮**，不是直接调内部函数）。
 ///
-/// 进编辑模式会发 BEGIN，等回包后「保存修改 / 放弃修改」应当变成可点。
-pub fn click_edit(st: &Rc<PanelState>, tab_idx: usize) {
-    let Some((btn, _, _)) = edit_toolbar_buttons(st, tab_idx) else {
+/// ⚠️ **阶段 226**：不再有「进入编辑模式」按钮（打开表就能改）⇒ 这颗按钮
+///   改名成「保存」。
+pub fn click_save(st: &Rc<PanelState>, tab_idx: usize) {
+    let Some((btn, _)) = edit_toolbar_buttons(st, tab_idx) else {
         return;
     };
     btn.emit_clicked();
@@ -11958,7 +11953,7 @@ pub fn click_edit(st: &Rc<PanelState>, tab_idx: usize) {
 
 /// 冒烟 / e2e 用：点「放弃修改」按钮（回滚事务，走真实按钮）。
 pub fn click_discard(st: &Rc<PanelState>, tab_idx: usize) {
-    let Some((_, _, btn)) = edit_toolbar_buttons(st, tab_idx) else {
+    let Some((_, btn)) = edit_toolbar_buttons(st, tab_idx) else {
         return;
     };
     btn.emit_clicked();
@@ -12837,21 +12832,25 @@ mod tests {
     }
 
     #[test]
-    fn 编辑模式里保存与放弃必须可点() {
+    fn 有改动时保存与放弃才能点() {
         // 用户 2026-10-28：「提交和回滚按钮都是禁用的，改了数据之后也点不了」。
-        // 根因：这两个按钮建出来时是 sensitive(false)（没进编辑模式时不该能点），
-        // 进编辑模式时**只切了 visible、忘了切 sensitive** → 两个灰按钮。
+        // 根因：这两个按钮建出来时是 sensitive(false)，进编辑模式时**只切了
+        // visible、忘了切 sensitive** → 两个灰按钮。
+        //
+        // ⚠️ **阶段 226**：判据从「在不在编辑模式」改成「**有没有待保存的改动**」
+        //   （打开表就能改 ⇒ 没有「编辑模式」了）。
         assert_eq!(save_discard_sensitive(true), [true, true]);
-        // 没进编辑模式时它们是隐藏的，也不该能点
+        // 还没改东西时它们不该能点（点了也没得保存）
         assert_eq!(save_discard_sensitive(false), [false, false]);
     }
 
     #[test]
-    fn 编辑模式工具栏的可见性() {
-        // 非编辑态：显示「编辑 / 插入行 / 删除行」，藏着「保存 / 放弃」
-        assert_eq!(edit_toolbar_visible(false), [true, true, true, false, false]);
-        // 编辑态：反过来
-        assert_eq!(edit_toolbar_visible(true), [false, false, false, true, true]);
+    fn 编辑工具栏的可见性() {
+        // ⚠️ **阶段 226**：没有「进入编辑模式」按钮了 ⇒ 四颗（插入行 / 删除行 /
+        //   保存修改 / 放弃修改）**只要这一页能改就都摆着**。
+        assert_eq!(edit_toolbar_visible(true), [true, true, true, true]);
+        // 只读页签（查询结果 / 视图）⇒ 一颗都不摆（没有可做的动作）
+        assert_eq!(edit_toolbar_visible(false), [false, false, false, false]);
     }
 
     /// 阶段 83 / 审计 P2-10：三种"没结果"要说三种话。

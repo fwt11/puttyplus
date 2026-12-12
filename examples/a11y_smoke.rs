@@ -107,10 +107,11 @@ fn main() {
     for tip in dbui::result_toolbar_tips(&st, 0) {
         let _ = tip;
     }
-    if let Some((a, b, c)) = dbui::edit_toolbar_buttons(&st, 0) {
+    // ⚠️ **阶段 226**：工具条里**没有「进入编辑模式」按钮**了 ⇒ 两颗
+    //   （保存修改 / 放弃修改）。
+    if let Some((a, b)) = dbui::edit_toolbar_buttons(&st, 0) {
         roots.push(("结果工具条".into(), a.upcast()));
         roots.push(("结果工具条".into(), b.upcast()));
-        roots.push(("结果工具条".into(), c.upcast()));
     }
 
     // tooltip → 可访问名称的同步走的是 notify 信号，要泵一下主循环

@@ -627,6 +627,28 @@ fn main() {
             "表达式被当字符串存了：{}",
             sqls[0]
         );
+
+        // ⚠️ **阶段 226**：改过的格子**不用进「编辑模式」也算「有待保存的改动」**
+        //   ⇒ 关数据库页签时会弹「有未保存的工作」确认框（这是**对**的行为：
+        //   改动没存就关 ⇒ 得先问一句）。
+        //   ⇒ 这里走真按钮把它**放弃掉**，免得后面关页签被弹框卡住。
+        let (_i, _d, cells) = puttyplus::panel::dbui::grid_pending(&panel.st, tidx);
+        assert_eq!(
+            cells, 1,
+            "改了一格却没算成「待保存的改动」（阶段 226 起不用进编辑模式也算）"
+        );
+        puttyplus::panel::dbui::click_discard(&panel.st, tidx);
+        pump(200);
+        let (_i2, _d2, cells2) = puttyplus::panel::dbui::grid_pending(&panel.st, tidx);
+        assert_eq!(cells2, 0, "点了「放弃修改」，改动却还在");
+        // 别的页签也可能有改动（关页签的确认框是**全局**算的）⇒ 一并清掉
+        for idx in 0..8 {
+            let (ins, del, c) = puttyplus::panel::dbui::grid_pending(&panel.st, idx);
+            if ins + del + c > 0 {
+                puttyplus::panel::dbui::click_discard(&panel.st, idx);
+            }
+        }
+        pump(200);
     }
 
     eprintln!("P4.1 sub tab begin");

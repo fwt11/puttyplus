@@ -106,6 +106,22 @@ fn find_button(root: &gtk::Widget, label: Option<&str>, tip: Option<&str>) -> Op
     None
 }
 
+/// 在控件树里找一个 TextView（浮层里那个可编辑的文本框）。
+fn find_text_view(root: &gtk::Widget) -> Option<gtk::TextView> {
+    let mut stack = vec![root.clone()];
+    while let Some(w) = stack.pop() {
+        if let Some(tv) = w.downcast_ref::<gtk::TextView>() {
+            return Some(tv.clone());
+        }
+        let mut child = w.first_child();
+        while let Some(c) = child {
+            stack.push(c.clone());
+            child = c.next_sibling();
+        }
+    }
+    None
+}
+
 fn main() {
     let app = gtk::Application::builder()
         .application_id("x.y.PpDbValue")
@@ -325,6 +341,74 @@ fn main() {
             "双击不到 60 个字但被截断的格子，没有就地展开"
         );
         println!("短字数的截断格双击也展开 ✓");
+        xdo(&["key", "Escape"]);
+        pump(300);
+
+        // ---- ⑥ 阶段 226：**打开表就能改**（不用先点「进入编辑模式」）----
+        //
+        // ⚠️ **用户 2026-12-12**：「目前默认打开数据库是只读的，必须点击编辑
+        //   按钮才能编辑，我觉得这是多余的，因为编辑之后必须提交才会生效，
+        //   所以只读模式没必要存在。」
+        // ⇒ **表浏览页签**（不是查询结果）⇒ 网格**直接就是可编辑的**。
+        dbui::fake_connected_now(&panel.st);
+        let tidx = dbui::open_table_now(&panel.st, "public", "demo_users")
+            .expect("应当能打开表浏览页签");
+        pump(400);
+        let tgrid = dbui::result_grid_now(&panel.st, tidx).expect("应当能拿到表浏览页签的网格");
+        assert!(
+            tgrid.is_editable(),
+            "表浏览页签**还不是可编辑的** —— 打开表就能改（不用点「进入编辑模式」）"
+        );
+        println!("打开表即可编辑 ✓");
+
+        // ---- ⑥-2 双击被截断的格 ⇒ 弹**可编辑**浮层 ⇒ 就地改 ⇒ 回写待保存 ----
+        let mid2 = "长文本示例".repeat(6);
+        tgrid.set_data(GridData {
+            columns: vec!["id".into(), "doc".into()],
+            types: vec![ColType::Int, ColType::Text],
+            rows: vec![vec![Some("1".into()), Some(mid2.clone())]],
+            pk: vec![0],
+        });
+        tgrid.set_user_width(1, 200);
+        pump(700);
+        let tcol = tgrid.view.columns()[2].clone();
+        let tpath = gtk::TreePath::from_indices(&[0]);
+        let tarea = tgrid.view.background_area(Some(&tpath), Some(&tcol));
+        let (twx, twy) = tgrid
+            .view
+            .convert_bin_window_to_widget_coords(tarea.x(), tarea.y());
+        let (tbx, tby) = tgrid
+            .view
+            .translate_coordinates(&win, twx as f64 + 20.0, twy as f64 + tarea.height() as f64 / 2.0)
+            .expect("换算坐标失败");
+        double_click_at(&winid, tbx, tby);
+        assert!(
+            dbui::result_expand_visible_now(&panel.st, tidx),
+            "表浏览页签里双击被截断的格，没有弹出就地浮层"
+        );
+        // 浮层里的文本框要能改 ⇒ 找它、点它、打字
+        let tv = find_text_view(&tgrid.view.upcast_ref::<gtk::Widget>())
+            .expect("浮层里该有一个可编辑的文本框");
+        assert!(
+            tv.is_editable(),
+            "浮层里的文本框是**只读**的 —— 阶段 226 要「就地改」"
+        );
+        let (tvx, tvy) = tv
+            .translate_coordinates(&win, 20.0, 10.0)
+            .expect("换算文本框坐标失败");
+        click_at(&winid, tvx, tvy);
+        xdo(&["key", "ctrl+a"]);
+        xdo(&["type", "changed"]);
+        pump(300);
+        let btn_apply = find_button(tgrid.view.upcast_ref::<gtk::Widget>(), Some("应用到单元格"), None)
+            .expect("浮层里该有「应用到单元格」按钮");
+        let (ax, ay) = btn_apply
+            .translate_coordinates(&win, 8.0, 8.0)
+            .expect("换算按钮坐标失败");
+        click_at(&winid, ax, ay);
+        let (_ins, _del, cells) = dbui::grid_pending(&panel.st, tidx);
+        assert_eq!(cells, 1, "浮层里改完没回写进待保存改动：{cells}");
+        println!("浮层里就地改 + 回写待保存 ✓");
         xdo(&["key", "Escape"]);
         pump(300);
 

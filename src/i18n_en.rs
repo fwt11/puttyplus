@@ -13,7 +13,7 @@
 //! ```
 
 /// （中文原文, 英文译文）—— 按中文原文排序，供二分查找。
-pub static EN: [(&str, &str); 2421] = [
+pub static EN: [(&str, &str); 2424] = [
     ("\n\n⚠ 有规则没能写进 PuTTY 会话（该格式表达不了），仍留在 PuTTYPlus 里：\n{v0}", "\n\n⚠ Some rules could not be written into the PuTTY session (that format cannot express them); they stay in PuTTYPlus:\n{v0}"),
     ("\n\n失败：\n{v0}", "\n\nFailed:\n{v0}"),
     ("\n\n当前会话没有保存在连接列表里——不影响使用：从这个会话打开工作台就能看到这条连接。它跟着当前会话走，当前会话不保存，它也不会进连接列表。", "\n\nThis session is not saved in the connection list — that does not affect anything: opening the workbench from this session shows the connection. It follows the current session; if the session is not saved, it is not added to the connection list either."),
@@ -1014,6 +1014,7 @@ pub static EN: [(&str, &str); 2421] = [
     ("已取消（MySQL 连接已关闭，请重新连接）", "Cancelled (the MySQL connection was closed, please connect again)"),
     ("已启动", "Started"),
     ("已启用", "Enabled"),
+    ("已回滚（改动还在页面上，可以改完再存）", "Rolled back (the changes are still on the page, you can fix them and save again)"),
     ("已填入编辑器（没有自动执行）", "Filled into the editor (not executed automatically)"),
     ("已填入：{f}（按回车查库）", "Inserted: {f} (press Enter to query)"),
     ("已复制 {n} 个字符到剪贴板", "Copied {n} characters to the clipboard"),
@@ -1114,6 +1115,7 @@ pub static EN: [(&str, &str); 2421] = [
     ("开/关按键广播（发往其它标签的终端）", "Turn key broadcast on/off (sent to the terminals of the other tabs)"),
     ("开启事务失败: {v0}", "Failed to begin the transaction: {v0}"),
     ("开启事务失败：{e}", "Starting the transaction failed: {e}"),
+    ("开启事务失败：不是保存流程", "Failed to open the transaction: it was not part of a save"),
     ("开启分页查询失败: {v0}", "Failed to start the paged query: {v0}"),
     ("开始", "Start"),
     ("开始传输", "Start the transfer"),
@@ -1673,6 +1675,7 @@ pub static EN: [(&str, &str); 2421] = [
     ("没有正在看的日志 ⇒ 不知道要下载哪个容器的", "There is no log being viewed, so there is no way to tell which container to save"),
     ("没有结果行", "There are no result rows"),
     ("没有要保存的改动", "There are no changes to save"),
+    ("没有要放弃的改动", "There are no changes to discard"),
     ("没有访问 Docker 的权限", "No permission to access Docker"),
     ("没有这个结果页签", "There is no such result tab"),
     ("没有选中任何 SQL", "No SQL is selected"),

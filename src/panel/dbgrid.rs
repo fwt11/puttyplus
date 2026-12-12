@@ -768,16 +768,17 @@ impl DbGrid {
                     let Some(orig) = grid.orig_col(dc) else { return };
                     let drow = row as usize;
                     let col_w = view2.columns()[dc].width();
-                    // ---- ① 双击「看不全」的格（只读）⇒ 就地弹浮层显示全文 ----
+                    // ---- ① 双击「看不全」的格 ⇒ 就地弹浮层（看全文 + 就地改）----
                     //
                     // ⚠️ **判据是「这格被截断了」**（阶段 225），不是「字数多」
                     //   ⇒ 用户那 28 个字、但列窄放不下的格子也弹（他 2026-12-12
                     //   贴截图说「似乎没作用」就是卡在这儿）。
                     //
-                    // ⚠️ **编辑模式不弹**：那儿双击是 GTK 原生的行内编辑
-                    //   （用户正要改这格）⇒ 不抢它；要看全文点 ⓘ（底部值编辑器）。
+                    // ⚠️ **阶段 226：不再要求只读模式** —— 表浏览页签打开就能改，
+                    //   双击弹的浮层也改成**可编辑**（改完回写待保存）。
+                    //   不会跟 GTK 抢：长文本列的渲染器**不许编辑**（单击就弹行内
+                    //   编辑器，见 `rebuild_columns` 里的注释）。
                     if n_press >= 2
-                        && !grid.is_editable()
                         && grid.value_editor_ready()
                         && grid.is_truncated_cell(drow, orig)
                     {
@@ -1959,12 +1960,20 @@ impl DbGrid {
         }
         for i in order {
             let name = &names[i];
+            // ⚠️ **阶段 226：这一列要不要留 ⓘ 的位置**（= 有可能被截断 ⇒ 是
+            //   长文本列）⇒ **先算出来**（下面挂 ⓘ 时也要用）。
+            let needs_hint = self.value_editor_ready() && self.col_needs_hint(i);
             let renderer = gtk::CellRendererText::new();
             renderer.set_ellipsize(gtk::pango::EllipsizeMode::End);
             // ⚠️ **editable 要在这里重新设一遍**：`set_data` 会重建列（列头变了
             // 就得重建），新渲染器默认不可编辑——不重设的话，换一次结果集
             // 编辑功能就悄悄没了（看着像"改不了"）。
-            renderer.set_editable(self.editable.get());
+            //
+            // ⚠️ **长文本列的渲染器不许编辑**（阶段 226）：GTK4 的 TreeView 里
+            //   **单击一个可编辑的格就会弹出行内编辑器**（探针实测，2026-12-12）
+            //   ⇒ 长文本列要是也能编辑，点 ⓘ 会被编辑器抢走、双击也弹不成浮层。
+            //   ⇒ 长文本列改值走**双击的浮层** / **ⓘ 的底部值编辑器**。
+            renderer.set_editable(self.editable.get() && !needs_hint);
             // ⚠️ **某些列天生不可编辑**（阶段 50：字段表的「操作」列）——
             // 双击它弹个文本框纯属添乱。
             if self.non_editable_cols.borrow().contains(&i) {
@@ -2015,9 +2024,6 @@ impl DbGrid {
             // ⚠️ **判据从「有没有长文本」改成「会不会被截断」**（阶段 225）：
             //   用户 2026-12-12 贴截图反馈「似乎没作用」——他那格 28 个字，
             //   小于阶段 224 的 60 字阈值 ⇒ 那一列压根没挂 ⓘ ⇒ 格子里没有 ⓘ。
-            // ⚠️ **上层没装钩子 ⇒ 不画 ⓘ**（阶段 225）：表结构页签的字段表
-            //   没有值编辑器 ⇒ 画了 ⓘ 也是点了没反应（死 UI）。
-            let needs_hint = self.value_editor_ready() && self.col_needs_hint(i);
             // ⚠️ **记下来**：画格子 / 判点击时都要知道这一列留没留位置
             //   （留了 ⇒ 文字区少 18px ⇒ 更容易被截断）。
             {
@@ -2733,8 +2739,18 @@ impl DbGrid {
     /// 允许/禁止编辑单元格。
     pub fn set_editable(&self, on: bool) {
         self.editable.set(on);
-        for r in self.renderers.borrow().iter() {
-            r.set_editable(on);
+        // ⚠️ **长文本列不许编辑**（阶段 226）：GTK4 里单击可编辑的格就会弹
+        //   行内编辑器 ⇒ 长文本列要是能编辑，ⓘ 和双击浮层都会被它抢走。
+        //   ⇒ 按**显示顺序**取每一列的「留没留 ⓘ 位置」标志（= 长文本列）。
+        let order = self.visible_order();
+        let hint = self.col_hint.borrow();
+        for (pos, r) in self.renderers.borrow().iter().enumerate() {
+            let is_hint_col = order
+                .get(pos)
+                .and_then(|orig| hint.get(*orig))
+                .copied()
+                .unwrap_or(false);
+            r.set_editable(on && !is_hint_col);
         }
     }
 
