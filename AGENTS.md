@@ -3927,12 +3927,14 @@ git add Cargo.toml Cargo.lock debian/changelog tools/check_version.py \
 git tag -a v0.3.0 -m "PuTTYPlus 0.3.0：…" && git push origin v0.3.0
 ```
 
-⚠️ **版本号现状（2026-12-11）**：`v0.9.15` **已经发布**（阶段 222：数据库
+⚠️ **版本号现状（2026-12-12）**：`v0.9.15` **已经发布**（阶段 222：数据库
 「全局清单」）⇒ GitHub Release **已产出**（run 48813709008 全绿），**8 个资产**齐全：
 两个 deb、两个 tar.gz、两个「无 vte」变体 tar.gz、Windows 安装包、SHA256SUMS。
-本地三处版本号必须一致（`python3 tools/check_version.py v0.9.15`：**Cargo.toml**
+`v0.9.16` **本地已打 tag**（阶段 226：结果表「打开表就能改」＋ 阶段 225 的
+「ⓘ 按看不看得全判」）⇒ **推到远端后**由 `release.yml` 出 Release。
+本地三处版本号必须一致（`python3 tools/check_version.py v0.9.16`：**Cargo.toml**
 ⟷ **debian/changelog** ⟷ **tag**）⇒ **已推的 tag 不移动**（要换版本就发新的）
-⇒ **下一个版本是 `v0.9.16`**（补丁号；新功能仍走 `v0.10.0`）。
+⇒ **下一个版本是 `v0.9.17`**（补丁号；新功能仍走 `v0.10.0`）。
 （`v0.9.0` 装了阶段 112/113/114/115/116/118/119/120/123/124/125 ＋
 文件面板按文件名过滤：容器日志流式、容器内终端（`docker exec -it`）、容器
 监控曲线、镜像/卷/网络只读列表、容器内文件浏览 ＋ 上传下载、容器 shell

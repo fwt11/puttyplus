@@ -214,3 +214,7 @@
       『应用到单元格』⇒ 回写进待保存改动」；`a11y_smoke` / `db_ui_e2e` 同步适配
 - [x] 阶段 226：台账同步（`AGENTS.md` / `RESUME.md` / `docs/功能说明-内部.md` /
       `tools/DBX_PLAN.md` / `session-trail/{PROJECT,DECISIONS,TASKS}.md`）
+- [x] 阶段 226：**打 tag `v0.9.16`**（用户 2026-12-12 22:07：「改完了就提交，tag，关机」）
+      —— 版本号三处一致（`Cargo.toml` 0.9.16 ⟷ `debian/changelog` 0.9.16-1 ⟷ tag）、
+      发布说明 `docs/发布说明/v0.9.16.md` 已写好、`python3 tools/check_version.py v0.9.16`
+      通过 ⇒ **本地已打 tag（未推远端；推上去才由 `release.yml` 出 GitHub Release）**
