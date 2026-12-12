@@ -142,15 +142,15 @@ pub fn transpose(data: &GridData) -> GridData {
 /// 每列的**硬下限**（像素）。
 ///
 /// ⚠️ **GTK 自己的下限**：固定宽度低于这个数时 GTK 会把它顶回去
-/// （所以 [`DbGrid::rebuild_columns`] 里也给列设了 \`set_min_width(MIN_COL)\`）。
+/// （所以 [`DbGrid::rebuild_columns`] 里也给列设了 `set_min_width(MIN_COL)`）。
 const MIN_COL: i32 = 60;
 
 /// 列宽**缩到这儿就停**（像素）—— 再窄就只剩省略号了。
 ///
-/// ⚠️ **2026-12-12（阶段 224）**：以前缩列宽的下限就是 \`MIN_COL\`（60px）
+/// ⚠️ **2026-12-12（阶段 224）**：以前缩列宽的下限就是 `MIN_COL`（60px）
 /// ⇒ 列一多就被压成「一列一个字 + 省略号」，用户报「所有列都压缩了」。
 /// ⇒ 下限提到 100px；**连 100px 都放不下 ⇒ 就保持 100px，让横向滚动条出场**
-/// （GTK 的横滚动条可见性 = \`upper - lower > page_size\`，见 [`alloc_widths`]）。
+/// （GTK 的横滚动条可见性 = `upper - lower > page_size`，见 [`alloc_widths`]）。
 const READABLE_COL: i32 = 100;
 
 /// 单列自然宽的**上限**（像素）。
@@ -170,12 +170,6 @@ const NAT_MEASURE_CHARS: usize = 48;
 /// 文字部分最多 232px ⇒ 单列自然宽最多 280px（见 [`MAX_NAT_COL`]）。
 const NAT_TEXT_CAP: i32 = MAX_NAT_COL - 48;
 
-/// 超过这个字数就算「**长文本**」。
-///
-/// ⚠️ **为什么要它**：长文本格挤在一行里只剩省略号，根本看不清 ⇒
-/// 要给它一颗 ⓘ（点开底部「值编辑器」）与「双击就地膨胀」。
-pub const LONG_TEXT_CHARS: usize = 60;
-
 /// 单元格里那颗 **ⓘ** 占的宽度（像素）。
 pub const HINT_W: i32 = 18;
 
@@ -185,18 +179,50 @@ pub const HINT_W: i32 = 18;
 ///   也没绑）⇒ 弹层锚点只需要「大概在这一格」⇒ 用一个典型行高即可。
 const ROW_H_EST: i32 = 26;
 
-/// 一格是不是「**长文本**」（需要 ⓘ 按钮 / 就地展开）。
+/// 文字两侧的内边距（像素）——算「文字放不放得下」时要扣掉。
+const TEXT_PAD: i32 = 8;
+
+/// 一列**最窄时**（[`READABLE_COL`]）文字能占的宽度（像素）。
 ///
-/// - 超过 [`LONG_TEXT_CHARS`] 个字；
-/// - 或者含换行（多行文本挤在一行里更没法看）。
-pub fn is_long_text(s: &str) -> bool {
-    s.chars().count() > LONG_TEXT_CHARS || s.contains('\n')
+/// = 100 − 18（ⓘ 那一条）− 8（内边距）。
+const FIT_MIN: i32 = READABLE_COL - HINT_W - TEXT_PAD;
+
+/// 一个字符**至少**占多少像素（粗略下界，只用来做便宜的预筛）。
+const MIN_CHAR_PX: i32 = 4;
+
+/// 一格的文字是不是「**看不全**」（⇒ 该给它一颗 ⓘ / 双击能就地展开）。
+///
+/// - `text_px`：这格文字有多宽（量出来的）；
+/// - `col_w`：整列多宽（**含** ⓘ 那一条）；
+/// - `has_hint`：这一列留没留 ⓘ 的位置（留了 ⇒ 文字少 [`HINT_W`] 像素）；
+/// - `multiline`：这格文字带换行（**一行高的格子放不下多行** ⇒ 永远看不全）。
+///
+/// ⚠️ **为什么按「放不下」判、而不是按字数判**（阶段 225）：
+///   用户 2026-12-12 贴截图反馈「似乎没作用」——他那格只有 28 个字，
+///   **小于**阶段 224 的 60 字阈值 ⇒ 压根没给那一列挂 ⓘ 渲染器 ⇒
+///   格子里当然没有 ⓘ。而他真正要的是「**看不全的字能点开看全**」
+///   ⇒ 判据必须是「**被列宽截断了**」，跟字数多少无关。
+pub fn cell_is_truncated(text_px: i32, col_w: i32, has_hint: bool, multiline: bool) -> bool {
+    if multiline {
+        return true;
+    }
+    let avail = col_w - if has_hint { HINT_W } else { 0 } - TEXT_PAD;
+    text_px > avail
+}
+
+/// 这一列要不要**留 ⓘ 的位置**（列级、静态决定）。
+///
+/// 判据：**这列最宽的一格**在「列最窄时」（[`FIT_MIN`]）也放不下 ⇒
+/// 这一列有被截断的可能 ⇒ 给它留一条 18px 的 ⓘ 位置。
+pub fn needs_hint_zone(text_like: bool, max_text_px: i32) -> bool {
+    text_like && max_text_px > FIT_MIN
 }
 
 /// 点击落在格子里 **ⓘ** 那一条（右侧 [`HINT_W`] 像素）吗？
 ///
-/// ⚠️ \`cell_x\` 是**格内**偏移（\`TreeView::path_at_pos\` 给的），
-/// \`cell_w\` 是**整列**的格宽 ⇒ ⓘ 画在列尾 ⇒ 判右边那一段。
+/// ⚠️ `cell_x` 是**列内**偏移（`TreeView::path_at_pos` 给的——GTK 源码
+///   `gtk/deprecated/gtktreeview.c` 里 `remaining_x` 逐列相减），
+/// `cell_w` 是**整列**的格宽 ⇒ ⓘ 画在列尾 ⇒ 判右边那一段。
 pub fn hint_zone_hit(cell_x: i32, cell_w: i32) -> bool {
     cell_w >= HINT_W && cell_x >= cell_w - HINT_W
 }
@@ -214,8 +240,8 @@ fn text_prefix(s: &str, n: usize) -> String {
 
 /// 一列的**自然宽**（纯函数：文字宽度由外面量好传进来）。
 ///
-/// - \`name_w\`：列名的宽（已量好）。
-/// - \`cell_ws\`：前若干行里这一列各格的宽（已量好）。
+/// - `name_w`：列名的宽（已量好）。
+/// - `cell_ws`：前若干行里这一列各格的宽（已量好）。
 ///
 /// ⚠️ **封顶**（阶段 224）：长文本列不许「吃掉整行宽度」⇒ 最多
 /// [`MAX_NAT_COL`]（= 文字 [`NAT_TEXT_CAP`] + 48 的内边距）。
@@ -529,6 +555,23 @@ pub struct DbGrid {
     ///
     /// ⚠️ **回调里只能抓弱引用**：网格归 `ResultTab` 所有，抓强引用成环。
     value_hint_hook: RefCell<Option<Rc<dyn Fn(usize, usize)>>>,
+    /// 每一列**要不要留 ⓘ 的位置**（按**原始列下标**索引）。
+    ///
+    /// ⚠️ **阶段 225 改过判据**：以前是「这一列有没有 > 60 字的长文本」
+    ///   ⇒ 用户 2026-12-12 贴截图反馈「似乎没作用」：他那格只有 28 个字，
+    ///   压根没被判成长文本 ⇒ 那一列**没挂 ⓘ 渲染器** ⇒ 格子里当然没有 ⓘ。
+    ///   现在按「**这一列最宽的一格在列最窄时也放不下**」判
+    ///   （见 [`needs_hint_zone`]）⇒ 只要**有可能被截断**就留位置。
+    col_hint: RefCell<Vec<bool>>,
+    /// 每格文字的**像素宽**缓存（`(显示行, 原始列下标)` → 像素）。
+    ///
+    /// ⚠️ **为什么缓存**：判「这格看没看全」要量文字（pango 不便宜）
+    ///   ⇒ 表格每帧都重画 ⇒ 不缓存就是每帧量一遍 ⇒ 卡界面
+    ///   （AGENTS.md 规则 10 的教训）。
+    ///
+    /// ⚠️ **排序 / 筛选 / 改值之后要清**：显示行号变了 ⇒ 同一格的宽度
+    ///   缓存就串位了（见 `DbGrid::rebuild_rows`）。
+    cell_px: RefCell<HashMap<(usize, usize), i32>>,
     /// **双击长文本单元格**的回调（阶段 224：就地弹浮层显示全文）。
     ///
     /// 参数是 `(显示行号, 原始列下标, 格子在控件坐标里的矩形)`。
@@ -631,6 +674,8 @@ impl DbGrid {
                 non_editable_cols: RefCell::new(HashSet::new()),
                 cell_click_hook: RefCell::new(None),
                 value_hint_hook: RefCell::new(None),
+                col_hint: RefCell::new(Vec::new()),
+                cell_px: RefCell::new(HashMap::new()),
                 cell_expand_hook: RefCell::new(None),
                 status_hook: RefCell::new(None),
                 change_hook: RefCell::new(None),
@@ -723,11 +768,19 @@ impl DbGrid {
                     let Some(orig) = grid.orig_col(dc) else { return };
                     let drow = row as usize;
                     let col_w = view2.columns()[dc].width();
-                    // ---- ① 双击长文本格（只读）⇒ 就地弹浮层显示全文 ----
+                    // ---- ① 双击「看不全」的格（只读）⇒ 就地弹浮层显示全文 ----
+                    //
+                    // ⚠️ **判据是「这格被截断了」**（阶段 225），不是「字数多」
+                    //   ⇒ 用户那 28 个字、但列窄放不下的格子也弹（他 2026-12-12
+                    //   贴截图说「似乎没作用」就是卡在这儿）。
                     //
                     // ⚠️ **编辑模式不弹**：那儿双击是 GTK 原生的行内编辑
                     //   （用户正要改这格）⇒ 不抢它；要看全文点 ⓘ（底部值编辑器）。
-                    if n_press >= 2 && !grid.is_editable() && grid.is_long_text_cell(drow, orig) {
+                    if n_press >= 2
+                        && !grid.is_editable()
+                        && grid.value_editor_ready()
+                        && grid.is_truncated_cell(drow, orig)
+                    {
                         let hook = grid.cell_expand_hook.borrow().clone();
                         if let Some(h) = hook {
                             // ⚠️ **锚点用控件坐标**：`cell_x`/`cell_y` 是**格内**
@@ -743,7 +796,14 @@ impl DbGrid {
                         return;
                     }
                     // ---- ② 点在 ⓘ 那一条上 ⇒ 打开底部「值编辑器」 ----
-                    if grid.is_long_text_cell(drow, orig) && hint_zone_hit(cell_x, col_w) {
+                    //
+                    // ⚠️ **只有「这格真的看不全」时才算点中 ⓘ**（阶段 225）：
+                    //   ⓘ 是画给「看不全的格」的 ⇒ 没画 ⓘ 的格，右侧那条
+                    //   空白不该被当成 ⓘ（点它没反应才怪）。
+                    if grid.has_hint_zone(orig)
+                        && grid.is_truncated_cell(drow, orig)
+                        && hint_zone_hit(cell_x, col_w)
+                    {
                         let hook = grid.value_hint_hook.borrow().clone();
                         if let Some(h) = hook {
                             h(drow, orig);
@@ -1474,43 +1534,135 @@ impl DbGrid {
     /// 参数是 `(显示行号, 原始列下标)`。
     pub fn set_value_hint_hook(&self, hook: Rc<dyn Fn(usize, usize)>) {
         *self.value_hint_hook.borrow_mut() = Some(hook);
+        // ⚠️ **钩子是后装的 ⇒ 列要重建**（阶段 225）：ⓘ 只在「上层装了钩子」
+        //   的网格上画（表结构页签的字段表没有值编辑器 ⇒ 不该有 ⓘ）。
+        self.rebuild_columns();
     }
 
-    /// **双击长文本单元格**时的回调（阶段 224：就地弹浮层显示全文）。
+    /// 这个网格**能不能用「ⓘ / 就地展开」**这套（= 上层装了钩子）。
+    ///
+    /// ⚠️ **为什么要有这个开关**（阶段 225）：ⓘ 的判据从「字数多」改成
+    ///   「被列宽截断」之后，**表结构页签的字段表**那些列也会被判成「截断」
+    ///   ⇒ 会画出 ⓘ，可那边**没有值编辑器** ⇒ 点它没反应（死 UI），
+    ///   还会把 GTK 原生的双击行内编辑挡掉。
+    fn value_editor_ready(&self) -> bool {
+        self.value_hint_hook.borrow().is_some() || self.cell_expand_hook.borrow().is_some()
+    }
+
+    /// 这一列**留没留 ⓘ 的位置**（列级、静态决定）。
+    pub fn has_hint_zone(&self, orig_col: usize) -> bool {
+        self.col_hint.borrow().get(orig_col).copied().unwrap_or(false)
+    }
+
+    /// **双击「看不全」的单元格**时的回调（阶段 224：就地弹浮层显示全文）。
     ///
     /// 参数是 `(显示行号, 原始列下标, 格子矩形)`——矩形是**控件坐标**
     /// （弹层拿它当锚点）。
     pub fn set_cell_expand_hook(&self, hook: Rc<dyn Fn(usize, usize, gdk::Rectangle)>) {
         *self.cell_expand_hook.borrow_mut() = Some(hook);
+        // ⚠️ 同上：钩子是后装的 ⇒ 列要重建（ⓘ 才画得出来）。
+        self.rebuild_columns();
     }
 
-    /// 某个格子是不是「**长文本**」（阶段 224：要有 ⓘ / 要能就地展开）。
+    /// 某个格子是不是「**看不全**」（阶段 225：被列宽截断了 ⇒ 要有 ⓘ / 要能就地展开）。
     ///
     /// ⚠️ `col` 是**原始列下标**（跟 `cell_text` 一个口径）。
-    pub fn is_long_text_cell(&self, display_row: usize, col: usize) -> bool {
-        is_long_text(&self.cell_text(display_row, col))
+    pub fn is_truncated_cell(&self, display_row: usize, col: usize) -> bool {
+        let Some(col_w) = self.col_width(col) else {
+            return false;
+        };
+        let text = self.cell_text(display_row, col);
+        self.is_truncated_cell_w(display_row, col, col_w, &text)
     }
 
-    /// 这一列**要不要留 ⓘ 的位置**（阶段 224）。
+    /// 同 [`DbGrid::is_truncated_cell`]，但**列宽由外面给**
+    /// （画格子的时候列宽就在手边 ⇒ 不用再查一遍）。
+    fn is_truncated_cell_w(
+        &self,
+        display_row: usize,
+        col: usize,
+        col_w: i32,
+        text: &str,
+    ) -> bool {
+        if col_w <= 0 {
+            // ⚠️ **列宽还没算出来**（刚建好、还没分配宽度）⇒ 先不画 ⓘ
+            //   （宽度一定下来 GTK 会重画一遍 ⇒ 那时才画）。
+            return false;
+        }
+        let px = self.cell_text_px(display_row, col, text);
+        let has_hint = self.col_hint.borrow().get(col).copied().unwrap_or(false);
+        cell_is_truncated(px, col_w, has_hint, text.contains('\n'))
+    }
+
+    /// 某一列现在的**显示宽度**（像素）；列被藏了 / 还没建 ⇒ `None`。
+    ///
+    /// ⚠️ **视图第 0 列是行号列** ⇒ 数据列的位置要 +1。
+    fn col_width(&self, orig_col: usize) -> Option<i32> {
+        let order = self.visible_order();
+        let pos = order.iter().position(|&o| o == orig_col)?;
+        self.view.columns().get(pos + 1).map(|c| c.width())
+    }
+
+    /// 一格文字的像素宽（**带缓存**；`text` 由调用方给，省得再取一遍）。
+    fn cell_text_px(&self, display_row: usize, orig_col: usize, text: &str) -> i32 {
+        let cached = self
+            .cell_px
+            .borrow()
+            .get(&(display_row, orig_col))
+            .copied();
+        if let Some(v) = cached {
+            return v;
+        }
+        let ctx = self.view.pango_context();
+        let layout = gtk::pango::Layout::new(&ctx);
+        let px = estimate_text_px(&layout, text);
+        self.cell_px.borrow_mut().insert((display_row, orig_col), px);
+        px
+    }
+
+    /// 这一列**要不要留 ⓘ 的位置**（阶段 225：按「有没有可能被截断」判）。
     ///
     /// - 类型是「文本类」（未知 / Text / Other）——数字列不会有长文本；
-    /// - 而且当前结果里**确实有长文本格**（不然白占一条位置）。
-    fn column_has_long_text(&self, orig_col: usize) -> bool {
+    /// - 而且**这一列最宽的一格**在「列最窄时」（[`FIT_MIN`]）也放不下。
+    ///
+    /// ⚠️ **为什么不再按字数判**（阶段 225）：用户 2026-12-12 贴截图反馈
+    ///   「似乎没作用」——他那格 28 个字 < 阶段 224 的 60 字阈值 ⇒ 那一列
+    ///   压根没挂 ⓘ 渲染器 ⇒ 格子里当然没有 ⓘ。
+    fn col_needs_hint(&self, orig_col: usize) -> bool {
         let data = self.data.borrow();
-        if let Some(t) = data.types.get(orig_col).copied() {
-            if !matches!(t, ColType::Text | ColType::Other) {
-                return false;
+        let text_like = match data.types.get(orig_col).copied() {
+            Some(t) => matches!(t, ColType::Text | ColType::Other),
+            None => true,
+        };
+        if !text_like {
+            return false;
+        }
+        let ctx = self.view.pango_context();
+        let layout = gtk::pango::Layout::new(&ctx);
+        let mut max_px = 0i32;
+        let mut budget = 60i32;
+        for row in data.rows.iter() {
+            let Some(Some(v)) = row.get(orig_col) else { continue };
+            let chars = v.chars().count();
+            // ⚠️ **便宜的预筛**：字符数太少 ⇒ 不可能超阈值 ⇒ 不量。
+            if chars * (MIN_CHAR_PX as usize) <= FIT_MIN as usize {
+                continue;
+            }
+            if budget == 0 {
+                // ⚠️ **量不动了**（结果集太大）⇒ 用字符数的**下界**
+                //   保守判定 ⇒ 宁可多留一条 ⓘ 的位置（阶段 225 的教训）。
+                return needs_hint_zone(text_like, i32::MAX);
+            }
+            budget -= 1;
+            let px = estimate_text_px(&layout, v);
+            if px > max_px {
+                max_px = px;
+            }
+            if max_px > FIT_MIN {
+                break; // 已经确定要留 ⇒ 不用再量
             }
         }
-        // ⚠️ **只看前 40 行**（跟自然宽一个口径）：全量扫慢。
-        for row in data.rows.iter().take(40) {
-            if let Some(Some(v)) = row.get(orig_col) {
-                if is_long_text(v) {
-                    return true;
-                }
-            }
-        }
-        false
+        needs_hint_zone(text_like, max_px)
     }
 
     /// 状态提示的回调（阶段 47）：网格里的动作告诉用户"做了什么"。
@@ -1855,22 +2007,51 @@ impl DbGrid {
             // ⚠️ **绑的是模型列 `i + 1`**：模型第 0 列是行号（见
             //   [`DbGrid::model_col`]）⇒ 数据列整体后移一格。
             col.add_attribute(&renderer, "text", self.model_col(i) as i32);
-            // ---- 长文本列：列尾留一颗 ⓘ（阶段 224）----
+            // ---- 列尾留一颗 ⓘ（阶段 224 / 225）----
             //
-            // ⚠️ **只给「可能有长文本」的列留**：数字列留个空位白占地方
-            //   （每列正文区都要窄 18px）。
-            if self.column_has_long_text(i) {
+            // ⚠️ **只给「有可能被截断」的列留**（阶段 225）：数字列留个空位
+            //   白占地方（每列正文区都要窄 18px）。
+            //
+            // ⚠️ **判据从「有没有长文本」改成「会不会被截断」**（阶段 225）：
+            //   用户 2026-12-12 贴截图反馈「似乎没作用」——他那格 28 个字，
+            //   小于阶段 224 的 60 字阈值 ⇒ 那一列压根没挂 ⓘ ⇒ 格子里没有 ⓘ。
+            // ⚠️ **上层没装钩子 ⇒ 不画 ⓘ**（阶段 225）：表结构页签的字段表
+            //   没有值编辑器 ⇒ 画了 ⓘ 也是点了没反应（死 UI）。
+            let needs_hint = self.value_editor_ready() && self.col_needs_hint(i);
+            // ⚠️ **记下来**：画格子 / 判点击时都要知道这一列留没留位置
+            //   （留了 ⇒ 文字区少 18px ⇒ 更容易被截断）。
+            {
+                let mut hint = self.col_hint.borrow_mut();
+                if hint.len() <= i {
+                    hint.resize(i + 1, false);
+                }
+                hint[i] = needs_hint;
+            }
+            if needs_hint {
                 let hint = crate::panel::hintcell::HintCellRenderer::new();
                 let hint_model_col = self.model_col(i) as i32;
+                let weak = weak.clone();
                 col.pack_end(&hint, false);
                 // ⚠️ **`cell_data_func` 每画一行调一次** ⇒ 按行决定画不画
                 //   （跟 `actioncell` 一个套路）。
-                col.set_cell_data_func(&hint, move |_col, cell, model, iter| {
+                col.set_cell_data_func(&hint, move |tvc, cell, model, iter| {
                     let text: String = model.get(iter, hint_model_col);
                     let r = cell
                         .downcast_ref::<crate::panel::hintcell::HintCellRenderer>()
                         .expect("ⓘ 渲染器必须是 HintCellRenderer");
-                    r.set_show(is_long_text(&text));
+                    // ⚠️ **行号 = 模型里的行下标**（= 显示行号，见
+                    //   `rebuild_rows`）⇒ 拿来查这一格的宽度缓存。
+                    let row = model
+                        .path(iter)
+                        .indices()
+                        .first()
+                        .copied()
+                        .unwrap_or(0) as usize;
+                    let Some(grid) = weak.upgrade() else { return };
+                    // ⚠️ **拿列宽来判「看不看得全」**：`tvc.width()` 是这一列
+                    //   现在的宽度（**含** ⓘ 那一条）。
+                    let show = grid.is_truncated_cell_w(row, i, tvc.width(), &text);
+                    r.set_show(show);
                 });
             }
             // 不可排序的表（表结构页签的字段表）列头不可点，也不显示排序箭头
@@ -2410,6 +2591,9 @@ impl DbGrid {
     fn rebuild_rows(&self) {
         // ⚠️ 重建前先记住选中了哪几行（重建 model 会丢选择，见函数末尾）
         let saved = self.selected_rowrefs();
+        // ⚠️ **文字宽度缓存要清**（阶段 225）：缓存的键是
+        //   `(显示行, 列)` ⇒ 排序 / 筛选之后同一格换了显示行号 ⇒ 旧缓存串位。
+        self.cell_px.borrow_mut().clear();
         let data = self.data.borrow();
         let filter = self.filter.borrow().clone();
         let deletes = self.deletes.borrow();
@@ -3028,6 +3212,39 @@ fn measure_px(layout: &gtk::pango::Layout, s: &str) -> i32 {
     layout.pixel_size().0
 }
 
+/// 估算一段文字的像素宽（**长文本只量前一段**，其余按比例外推）。
+///
+/// ⚠️ **为什么要外推**（阶段 225）：
+/// - pango 量 2000 字要几百微秒 ⇒ 全量量会卡界面（AGENTS.md 规则 10 的教训）；
+/// - 但**只量前一段会低估** ⇒ 明明被截断了却判成「放得下」⇒ ⓘ 不出现
+///   （用户 2026-12-12 报的现象）。
+/// ⇒ 量前 [`NAT_MEASURE_CHARS`] 个字，剩下的按「每字多宽」外推（宁可高估）。
+///
+/// ⚠️ **多行文字看的是最长的一行**：格子的高度只有一行 ⇒ 宽度得按最宽那行算。
+fn estimate_text_px(layout: &gtk::pango::Layout, s: &str) -> i32 {
+    if s.is_empty() {
+        return 0;
+    }
+    if s.contains('\n') {
+        let mut mx = 0;
+        for line in s.split('\n').take(8) {
+            let w = measure_px(layout, line);
+            if w > mx {
+                mx = w;
+            }
+        }
+        return mx;
+    }
+    let total = s.chars().count();
+    if total <= NAT_MEASURE_CHARS {
+        return measure_px(layout, s);
+    }
+    let prefix: String = s.chars().take(NAT_MEASURE_CHARS).collect();
+    let pw = measure_px(layout, &prefix);
+    let per = pw as f64 / NAT_MEASURE_CHARS as f64;
+    (pw as f64 + per * (total - NAT_MEASURE_CHARS) as f64).round() as i32
+}
+
 /// 给 `ListStore` 追加一行（gtk4-rs 的 `append` 不带值，值要另行 `set`）。
 fn append_row(store: &gtk::ListStore, vals: &[String]) {
     let it = store.append();
@@ -3287,13 +3504,39 @@ mod tests {
         assert_eq!(w2, 120 + 48);
     }
 
-    /// **长文本判定**（阶段 224：超过字数或有换行）。
+    /// **「看不看得全」判定**（阶段 225：按**列宽**判，不按字数）。
+    ///
+    /// ⚠️ **这条是阶段 225 的核心**：用户 2026-12-12 贴截图说「似乎没作用」
+    ///   ——他那格只有 28 个字（比阶段 224 的 60 字阈值**短**）⇒ 阶段 224
+    ///   的「按字数判长文本」压根没给那一列挂 ⓘ ⇒ 格子里当然没有 ⓘ。
+    ///   ⇒ 判据必须是「**被列宽截断了**」，跟字数无关。
     #[test]
-    fn 长文本判定() {
-        assert!(!is_long_text(&"短".repeat(LONG_TEXT_CHARS)));
-        assert!(is_long_text(&"长".repeat(LONG_TEXT_CHARS + 1)));
-        assert!(is_long_text("第一行\n第二行"));
-        assert!(!is_long_text("普通的一行字"));
+    fn 看不看得全的判定() {
+        // 放得下 ⇒ 不用 ⓘ
+        assert!(!cell_is_truncated(50, 200, false, false));
+        // 放不下 ⇒ 截断 ⇒ 要 ⓘ（**字少也会**：28 个字也可能放不下）
+        assert!(cell_is_truncated(300, 200, false, false));
+        // 200px 的列 ⇒ 文字可用宽 = 200 − 8（内边距）= 192 ⇒ 193 算截断
+        assert!(cell_is_truncated(193, 200, false, false));
+        assert!(!cell_is_truncated(192, 200, false, false));
+        // 留了 ⓘ 的位置 ⇒ 文字区少 18px ⇒ 更容易被截断
+        assert!(cell_is_truncated(180, 200, true, false));
+        assert!(!cell_is_truncated(174, 200, true, false));
+        // 多行 ⇒ 一行高的格子永远放不下 ⇒ 永远算「看不全」
+        assert!(cell_is_truncated(10, 200, false, true));
+    }
+
+    /// **要不要留 ⓘ 的位置**（阶段 225：按「最宽的一格在最窄时放不放得下」判）。
+    #[test]
+    fn 要不要留圆圈提示的位置() {
+        // 数字列不留（白占 18px）
+        assert!(!needs_hint_zone(false, 500));
+        // 文本列：内容比「最窄时能放下的」还宽 ⇒ 留
+        assert!(needs_hint_zone(true, FIT_MIN + 1));
+        assert!(needs_hint_zone(true, 500));
+        // 文本列：内容很窄 ⇒ 不留（省下 18px）
+        assert!(!needs_hint_zone(true, FIT_MIN));
+        assert!(!needs_hint_zone(true, 10));
     }
 
     /// **ⓘ 命中判定**（阶段 224）：点在格子右侧那一条才算点到 ⓘ。

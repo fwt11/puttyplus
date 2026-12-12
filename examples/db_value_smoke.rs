@@ -139,6 +139,10 @@ fn main() {
             rows: vec![vec![Some("1".into()), Some(long_text.clone())]],
             pk: vec![0],
         });
+        // ⚠️ **把 doc 列钉成 200px**（阶段 225）：列宽是按内容比例分的 ⇒
+        //   窗口一宽，列就跟着变宽 ⇒ 长文本可能**放得下** ⇒ 就不算「截断」
+        //   ⇒ ⓘ 不出现 ⇒ 冒烟变得不稳定（换个窗口大小就红）。钉死 ⇒ 每次一样。
+        grid.set_user_width(1, 200);
         pump(700);
 
         // ---- 找窗口（真点要用）----
@@ -242,6 +246,87 @@ fn main() {
             "点了关闭，底部面板没收起来"
         );
         println!("关闭 ✓");
+
+        // ---- ⑤ 阶段 225：**不到 60 个字、但被列宽截断**的格子也要有 ⓘ ----
+        //
+        // ⚠️ **这才是用户 2026-12-12 报的那个现象**：他那格只有 28 个字，
+        //   小于阶段 224 的 60 字阈值 ⇒ 阶段 224 压根没给那一列挂 ⓘ ⇒
+        //   格子里没有 ⓘ ⇒ 他说「似乎没作用」。
+        //   ⇒ 判据必须是「**被列宽截断了**」，跟字数多少无关。
+        let mid_text = "长文本示例".repeat(6); // 36 个字（< 阶段 224 的 60）
+        assert!(
+            mid_text.chars().count() < 60,
+            "这个用例必须比阶段 224 的 60 字阈值短，否则测不出新判据"
+        );
+        grid.set_data(GridData {
+            columns: vec!["id".into(), "doc".into()],
+            types: vec![ColType::Int, ColType::Text],
+            rows: vec![vec![Some("1".into()), Some(mid_text.clone())]],
+            pk: vec![0],
+        });
+        // ⚠️ **换结果集 ⇒ 用户拖过的列宽被清掉** ⇒ 得重新钉。
+        grid.set_user_width(1, 200);
+        pump(700);
+
+        // ---- ⑤-1 数字列（id）**不该有 ⓘ** ⇒ 点它右侧什么也不该发生 ----
+        let id_col = grid.view.columns()[1].clone();
+        let id_area = grid.view.background_area(Some(&path), Some(&id_col));
+        let (ix, iy) = grid
+            .view
+            .convert_bin_window_to_widget_coords(id_area.x(), id_area.y());
+        let (itx, ity) = grid
+            .view
+            .translate_coordinates(
+                &win,
+                ix as f64 + id_area.width() as f64 - 5.0,
+                iy as f64 + id_area.height() as f64 / 2.0,
+            )
+            .expect("换算坐标失败");
+        click_at(&winid, itx, ity);
+        assert!(
+            !vpanel.is_shown(),
+            "数字列本来没有 ⓘ，点它右侧却把底部「值编辑器」弹出来了"
+        );
+        println!("数字列没有 ⓘ ✓");
+
+        // ---- ⑤-2 这一格虽然不到 60 个字，但**被列宽截断了** ⇒ 有 ⓘ ----
+        let col2 = grid.view.columns()[2].clone();
+        let area2 = grid.view.background_area(Some(&path), Some(&col2));
+        let (wx2, wy2) = grid
+            .view
+            .convert_bin_window_to_widget_coords(area2.x(), area2.y());
+        let hint_x2 = wx2 as f64 + area2.width() as f64 - (HINT_W as f64) / 2.0;
+        let row_y2 = wy2 as f64 + area2.height() as f64 / 2.0;
+        let (tx2, ty2) = grid
+            .view
+            .translate_coordinates(&win, hint_x2, row_y2)
+            .expect("换算坐标失败");
+        println!("ⓘ 在窗口坐标 ({tx2:.0}, {ty2:.0})");
+        click_at(&winid, tx2, ty2);
+        assert!(
+            vpanel.is_shown(),
+            "不到 60 个字但被列宽截断的格子，点 ⓘ 底部的「值编辑器」没出来"
+        );
+        assert_eq!(
+            vpanel.editor_text(),
+            mid_text,
+            "面板里显示的不是这一格的全文"
+        );
+        println!("短字数的截断格也有 ⓘ ✓");
+
+        // ---- ⑤-3 双击这一格 ⇒ 就地弹浮层 ----
+        let (bx2, by2) = grid
+            .view
+            .translate_coordinates(&win, wx2 as f64 + 20.0, row_y2)
+            .expect("换算坐标失败");
+        double_click_at(&winid, bx2, by2);
+        assert!(
+            dbui::result_expand_visible_now(&panel.st, idx),
+            "双击不到 60 个字但被截断的格子，没有就地展开"
+        );
+        println!("短字数的截断格双击也展开 ✓");
+        xdo(&["key", "Escape"]);
+        pump(300);
 
         // ---- 截图 ----
         let _ = std::fs::remove_file("/tmp/db_value.png");
