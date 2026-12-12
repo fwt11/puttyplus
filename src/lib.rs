@@ -17,6 +17,7 @@ pub mod fontfix;
 pub mod fwdtable;
 pub mod i18n;
 pub mod i18n_en;
+pub mod jumpterm;
 pub mod keymgr;
 pub mod keyui;
 pub mod layout;

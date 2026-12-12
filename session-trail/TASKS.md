@@ -107,3 +107,27 @@
       一致（`Cargo.toml` 0.9.15 ⟷ `debian/changelog` 0.9.15-1 ⟷ tag）、
       `cli_contract_check` 73 条全过、发布说明 `docs/发布说明/v0.9.15.md` 已写好
       ⇒ **已发布**（run 48813709008 **success**；GitHub Release **8 个资产**齐全）
+
+- [x] 阶段 223：`src/backend/forward.rs` 新增 `JumpSocks` ＋ `jump_socks_spec()` ＋
+      `open_jump_socks()`（进程内动态 SOCKS5，端口 0、只听回环、**不进转发规则表**）
+- [x] 阶段 223：新模块 `src/jumpterm.rs`（纯函数 `validate_target` / `jump_key` /
+      `jump_spec` / `target_opts` ＋ 跳板隧道登记表 ＋ 二选一对话框）＋ `lib.rs` 注册
+- [x] 阶段 223：`tabs.rs` 抽出 `new_term_page_cwd_in_opts`（带连接参数版）＋ 新增
+      `new_term_page_with_opts` / `page_of_session`；子标签栏「+」改走对话框
+- [x] 阶段 223：`newmenu.rs` 的 `new_terminal` 改走对话框（**唯一实现**，顶栏 / 「+」
+      菜单 / 子标签栏共用）
+- [x] 阶段 223：i18n 补 12 条英文译文 ＋ 重生成 `src/i18n_en.rs`（2412 条）
+- [x] 阶段 223：修掉 **i18n 译文 lint 的守门漏洞**（`src/i18n.rs` 的截断点只认行首的
+      `#[cfg(test)]` ⇒ `forward.rs` 里函数内部那个让其后 700 行从未被检查）
+- [x] 阶段 223：新 GUI 冒烟 `examples/jumpterm_smoke.rs`（**19 项**）＋ 登记进 CI 名单
+- [x] 阶段 223：端到端 `examples/jumpterm_e2e.rs`（跳板 ＋ 目标两台机器 ⇒ 不进 CI）
+      ⇒ **本机实测真跑通**（临时起两个 sshd：2222 跳板 → SOCKS → 2223 目标 ⇒
+      目标上 `echo JUMP_OK` 拿到）
+- [x] 阶段 223：修掉**阶段 222 留下的 CI 红灯** —— **6 个在 CI 名单里的冒烟**一直红
+      （`newmenu_smoke` / `db_ui_smoke` / `db_empty_smoke` / `db_rowno_smoke` /
+      `db_sqlheight_smoke` / `tree_panel_smoke`）⇒ 根因：入口 `on_open_db` 改成开
+      **全局清单**（建不出工作台）＋ 空态文案变了 ⇒ 冒烟改成 `dbui::ensure` 直接建
+      工作台（16 个文件、18 处）＋ 断言按新文案改 ⇒ **CI 名单全绿**- [x] 阶段 223：**反向验证三条**（规则 11）：默认项改坏 ⇒ ④/⑤ 变红；报错改成关窗 ⇒
+      ⑥ 变红；目标参数不挂跳板代理 ⇒ 两条单测变红
+- [x] 阶段 223：`cargo test --lib` **1153 绿** ＋ `cargo check --examples` 0 错 ＋ 磁盘
+      卫生检查 ＋ 出 release 可执行文件（**不发版、不打包、不安装**）

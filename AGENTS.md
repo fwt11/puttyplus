@@ -63,6 +63,42 @@ finalize（详见 RESUME.md 阶段 221 的 ⑤）。
 ⚠️ 新增测试/冒烟**不许碰用户真实配置**：把 `PUTTYPLUS_DB_INI` /
 `PUTTYPLUS_CONN_INI` / `PUTTYPLUS_VAULT` 等环境变量一律指到临时文件。
 
+⚠️ **阶段 223（2026-12-12）：「新建终端」会先问一句去哪儿** —— 点顶栏那颗
+「新建终端」⇒ 弹一个**二选一**对话框：① **当前服务器**（= 今天的行为）
+② **通过当前连接连接到其他服务器**（把当前这条 SSH 连接当**跳板**）。
+⇒ 新模块 `src/jumpterm.rs`（纯函数 ＋ 对话框）；`src/backend/forward.rs` 新增
+`open_jump_socks()`（在当前会话那条连接上开**进程内动态 SOCKS5**，端口 0 ⇒
+系统分配、只听回环）⇒ 新终端的 SSH 走它 ⇒ **目标由跳板那边解析**
+（direct-tcpip）⇒ 目标只要跳板够得着就能连上。
+⚠️ **不用新协议代码**：两条终端传输**本来就支持代理**（进程内 russh 直接拿
+`opts.proxy` 去握手；spawn 出去的 ssh 走本程序自己的 `--proxy-connect` 助手）。
+⚠️ **用户拍板三条**：① 所有「新建终端」入口弹**同一个**对话框（默认项 =
+「当前服务器」⇒ 回车即开，与老行为一致）② 跳过去的连接是**一次性的**
+（不进连接列表 / 不进最近连接 / 不进凭据库）③ 目标密码**对话框里填、可留空**
+（留空则连接时按既有流程弹框问一次，只在内存、Zeroizing）。
+⚠️ **目标连接是独立的一条物理连接**（复用键含 proxy 维度）⇒ 不会与当前会话
+串台；主机密钥按**目标**主机校验。
+⚠️ **跳板隧道随进程存活**（全局登记表，按跳板 ServerKey 复用）——目标会话何时
+结束界面不好挂钩 ⇒ 干脆活到进程结束（只听回环 ⇒ 只有本机能用）。
+⚠️ **GTK4 没有 `RadioButton` 绑定**（gtk4-rs 0.11）⇒ 两个选择用
+`gtk::ToggleButton` ＋ `set_group()`（项目首选项分段控件同款写法）。
+⚠️ **守门漏洞（已修）**：`src/i18n.rs` 的译文 lint 原先按「文件里**第一个**
+`#[cfg(test)]`」截断，而 `src/backend/forward.rs` 里有个**函数内部**的
+`#[cfg(test)]` ⇒ 其后约 700 行**从未被检查**（新文案漏译永远发现不了）
+⇒ 改成只认**行首**（顶层）的 `#[cfg(test)]`。
+⚠️ **顺手修掉阶段 222 留下的红灯（CI 从阶段 222 起就是红的）** —— 这一轮才
+发现：**6 个在 CI 名单里的冒烟**一直红（`newmenu_smoke` / `db_ui_smoke` /
+`db_empty_smoke` / `db_rowno_smoke` / `db_sqlheight_smoke` / `tree_panel_smoke`），
+根因都是**阶段 222 把数据库改成「全局清单」后，冒烟还按老流程写**：
+- 「新建连接」入口 `on_open_db` 改成「这个会话没有按会话存的数据库连接 ⇒ 打开
+  **全局清单**窗口」（不再直接开工作台）⇒ 冒烟里那句 `on_open_db` 不再建得出
+  工作台 ⇒ **改成 `dbui::ensure`（直接建工作台、不连库）**（16 个冒烟文件、
+  18 处）。
+- 空态文案变了（「连接数据库…」取代「新建数据库连接…」；提示句换成「从数据库
+  清单里选一条连上…」）⇒ 断言跟着改。
+- 「连接数据库…」阶段 222 起**恒可用**（清单不绑会话）⇒ `newmenu_smoke` 不该
+  再按「scope = Session ⇒ 没会话就置灰」推 ⇒ 改成**按动作逐个写死期望**。
+
 ```bash
 cargo build --release && cargo test --lib        # Rust（release 已带 strip/LTO/ring 配置）
 cargo check --examples                       # ⚠️ **全部冒烟都得能编**（见下；⭐ 19 秒）
@@ -81,7 +117,10 @@ xvfb-run -a cargo run --example db_ui_smoke         # 数据库工作台 GUI 冒
 xvfb-run -a cargo run --example db_conn_smoke       # 数据库连接树冒烟（多连接/树形/老格式）
 xvfb-run -a cargo run --example dbmgr_ui_smoke      # ⚠️ 阶段 222：全局清单管理窗口（9 项）
 xvfb-run -a cargo run --example dbmgr_connect_smoke # ⚠️ 阶段 222：选一条就连（真发连接，4 项）
-xvfb-run -a cargo run --example dbmgr_modal_smoke   # ⚠️ 阶段 222：子对话框模态（xdotool 真点，6 项）xvfb-run -a cargo run --example db_ui_e2e -- <ssh_host> <ssh_port> <ssh_user> \
+xvfb-run -a cargo run --example dbmgr_modal_smoke   # ⚠️ 阶段 222：子对话框模态（xdotool 真点，6 项）
+xvfb-run -a cargo run --example jumpterm_smoke      # ⚠️ 阶段 223：「新建终端」二选一对话框（19 项）
+cargo run --example jumpterm_e2e -- <跳板主机> <跳板端口> <账号> <私钥> <目标主机> <目标端口>
+    # ⚠️ 阶段 223：**跳板通路**端到端（需要跳板 ＋ 目标两台机器；不进 CI）xvfb-run -a cargo run --example db_ui_e2e -- <ssh_host> <ssh_port> <ssh_user> \
     <db_host> <db_port> <db_user> <dbname> <db_pass> [pg|mysql]   # 真库端到端
 ```
 

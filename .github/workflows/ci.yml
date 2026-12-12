@@ -532,6 +532,13 @@ jobs:
           #     ① 汉字那几格**有墨迹**；② 换一款中文字体 ⇒ 那几格**像素变了**
           #     （证明确实用了「汉字字体」那一档，不是碰巧画出来了）；
           #     ③ 西文那格**像素完全没变**。⚠️ 容器里没装中文字体 ⇒ 自行跳过。
+          #   - `jumpterm_smoke`：**阶段 223 的「新建终端」二选一对话框** ⇒
+          #     点顶栏那颗「新建终端」真的弹出对话框（模态 ＋ 挂父窗口 ＋
+          #     默认项 = 「当前服务器」）＋ 两个选择**互斥** ＋ 目标那几栏
+          #     默认藏着、选了第二项才露出来 ＋ **校验失败就地报错、不关窗**
+          #     ＋ 选「当前服务器」真的**多出一个终端页签** ＋ 跳板连不上时
+          #     **不静默失败**。⚠️ 不连远端（跳板是 127.0.0.1:9 ⇒ 连不上）
+          #     ⇒ CI 上跑得动。
           for ex in db_ui_smoke db_empty_smoke tree_panel_smoke fileedit_panel_smoke selfheal_smoke \
                      sidebar_rowmenu_pos_smoke dbedit_remember_smoke sidebar_menu_smoke \
                      docker_perm_smoke editor_dock_smoke compose_jump_smoke newmenu_smoke \
@@ -542,7 +549,8 @@ jobs:
                      db_sqlheight_smoke topbar_actions_smoke proxy_ui_smoke \
                      sessproxy_smoke proxy_modal_smoke \
                      dbmgr_ui_smoke dbmgr_connect_smoke dbmgr_modal_smoke \
-                     docker_nav_clip_smoke text_clip_smoke ghostty_cjk_font_smoke; do
+                     docker_nav_clip_smoke text_clip_smoke ghostty_cjk_font_smoke \
+                     jumpterm_smoke; do
             echo "::group::$ex"
             # ⚠️⚠️ **先编，再直接跑二进制**（别用 `cargo run`）：2026-11-26 实测
             #    `cargo run` 会把**几百行编译警告**也混进同一个日志 ⇒ 失败时

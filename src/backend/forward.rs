@@ -481,6 +481,61 @@ async fn start_socks(
     })
 }
 
+/// **跳板隧道**（阶段 223）：本地 SOCKS5 ⇒ direct-tcpip ⇒ 目标由**服务器侧**解析。
+///
+/// ⚠️ **为什么要有**：用户要「通过当前连接连接到其他服务器」——把当前那条 SSH
+///   连接当**跳板** ⇒ 目标只要跳板够得着就行（目标主机名由**跳板**那边解析，
+///   这正是 direct-tcpip 的语义）。⇒ 在当前连接上开一条 SOCKS5，让新终端的
+///   SSH 走它（进程内 russh 与外部 ssh 两条路**都支持代理**）。
+///
+/// ⚠️ **与用户自己的转发规则无关**：那些登记在 `SharedConn::forwards` 里、
+///   会出现在转发管理窗口中；跳板隧道是**内部机制**，不进规则表。
+pub struct JumpSocks {
+    /// 实际监听端口（开的时候传 0 ⇒ 系统分配 ⇒ 这里是真端口）
+    pub port: u16,
+    fwd: ActiveForward,
+}
+
+impl JumpSocks {
+    /// 停掉监听（abort accept 循环与各条接入的泵）。
+    pub fn stop(&self) {
+        self.fwd.stop();
+    }
+}
+
+impl Drop for JumpSocks {
+    fn drop(&mut self) {
+        self.fwd.stop();
+    }
+}
+
+/// 跳板隧道用的 SOCKS5 规格：**回环** ＋ **端口 0**（系统分配）。
+///
+/// ⚠️ **端口为什么是 0**：用户自己的转发可能占着常用端口（1080 之类）⇒
+///   让系统挑一个空闲的 ⇒ 不会撞端口。
+/// ⚠️ **为什么只听回环**：这条隧道是**本机内部**用的 ⇒ 不对外暴露。
+pub fn jump_socks_spec() -> SocksForward {
+    SocksForward {
+        listen_host: String::new(),
+        listen_port: 0,
+    }
+}
+
+/// 在给定会话上开一条**跳板隧道**（本地 SOCKS5）。
+///
+/// 返回的 [`JumpSocks`] 必须活到目标会话结束 ⇒ 隧道断了目标就连不上。
+pub async fn open_jump_socks(
+    session: Arc<Handle<HostKeyHandler>>,
+) -> BackendResult<JumpSocks> {
+    let spec = jump_socks_spec();
+    let fwd = start_socks(session, &spec).await?;
+    let port = fwd.listen.map(|a| a.port()).unwrap_or(0);
+    if port == 0 {
+        return Err(BackendError(tr("跳板隧道没拿到监听端口").into()));
+    }
+    Ok(JumpSocks { port, fwd })
+}
+
 /// 一条 SOCKS5 接入：握手 → 取目标 → direct-tcpip 通道 → 双向泵。
 async fn socks_pump(
     session: Arc<Handle<HostKeyHandler>>,

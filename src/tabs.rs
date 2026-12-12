@@ -178,8 +178,27 @@ fn install_cell_new_hook(
             move |action| {
                 pop2.popdown();
                 match action {
-                    // ⚠️ **建在"这个格子"里**（阶段 145）——不是老格子。
-                    "new_term" => t2.new_term_page_cwd_in(&pg2, sub2.clone(), None),
+                    // ⚠️ **阶段 223**：新建终端**先问一句**（当前服务器 / 经当前
+                    //   连接连到别的服务器）⇒ 弹框；选完再在**这个格子**里建页。
+                    "new_term" => {
+                        let t3 = t2.clone();
+                        let pg3 = pg2.clone();
+                        let sub3 = sub2.clone();
+                        let st3 = st.clone();
+                        crate::jumpterm::open_dialog(
+                            st3.topwin().as_ref(),
+                            &st3.opts,
+                            st3.pw.borrow().as_ref().map(|p| p.to_string()),
+                            Rc::new(move |pick| match pick {
+                                crate::jumpterm::Pick::Current => {
+                                    t3.new_term_page_cwd_in(&pg3, sub3.clone(), None)
+                                }
+                                crate::jumpterm::Pick::Target(opts) => {
+                                    t3.new_term_page_cwd_in_opts(&pg3, sub3.clone(), None, opts)
+                                }
+                            }),
+                        );
+                    }
                     other => crate::newmenu::run_in_session(&t2, &st, other),
                 }
             },
@@ -1482,6 +1501,35 @@ impl Tabs {
         self.new_term_page_cwd_in(page, sub, dir);
     }
 
+    /// 某个会话（`PanelState`）对应的那一页标签。
+    ///
+    /// ⚠️ **为什么要有**：阶段 223 的「新建终端」对话框要**落在这个会话里** ⇒
+    ///   不能用「当前页」（多标签时当前页可能不是同一个会话）。
+    pub fn page_of_session(&self, st: &Rc<panel::PanelState>) -> Option<gtk::Widget> {
+        let tabs = self.tabs.borrow();
+        let t = tabs.iter().find(|t| Rc::ptr_eq(&t.panel_st, st))?;
+        Some(t.page.clone())
+    }
+
+    /// 在**当前会话**里新开一个终端页签，**用指定的连接参数**（阶段 223）。
+    ///
+    /// ⚠️ **给谁用**：「通过当前连接连到别的服务器」——那条终端连的是**另一台
+    ///   机器**（经跳板隧道）⇒ 不能用当前会话那份 `opts`。
+    pub fn new_term_page_with_opts(&self, page: &gtk::Widget, opts: ConnOptions) {
+        let sub = {
+            let tabs = self.tabs.borrow();
+            let Some(t) = tabs.iter().find(|t| t.page == *page) else {
+                return;
+            };
+            // ⚠️ **要「活的」那个容器**（同 `new_term_page_cwd` 的坑）。
+            let Some(sub) = t.panel_st.sub_tabs() else {
+                return;
+            };
+            sub
+        };
+        self.new_term_page_cwd_in_opts(page, sub, None, opts);
+    }
+
     /// 新开终端子页签，**放进指定的容器**（阶段 145：新格子的「+」）。
     ///
     /// ⚠️ **为什么要有这一层**：阶段 145 之后**每个格子都有自己的页签栏**
@@ -1492,16 +1540,35 @@ impl Tabs {
         sub: Rc<panel::subtabs::SubTabs>,
         dir: Option<&str>,
     ) {
-        let (opts, active, panel_st) = {
+        // ⚠️ **连接参数照旧**（当前会话那份）⇒ 行为与从前**逐字节一致**。
+        let opts = {
             let tabs = self.tabs.borrow();
             let Some(t) = tabs.iter().find(|t| t.page == *page) else {
                 return;
             };
-            (
-                t.panel_st.opts.clone(),
-                Rc::clone(&t.active),
-                Rc::clone(&t.panel_st),
-            )
+            t.panel_st.opts.clone()
+        };
+        self.new_term_page_cwd_in_opts(page, sub, dir, opts);
+    }
+
+    /// 新开终端子页签，**放进指定的容器**，**用指定的连接参数**（阶段 223）。
+    ///
+    /// ⚠️ **为什么要有**：阶段 223 的「**通过当前连接连到别的服务器**」要开一条
+    ///   **连的是另一台机器**的终端 ⇒ 不能照抄当前会话的 `opts`。
+    /// ⚠️ **其余行为与 `new_term_page_cwd_in` 完全一样**（只多一个参数）。
+    pub fn new_term_page_cwd_in_opts(
+        &self,
+        page: &gtk::Widget,
+        sub: Rc<panel::subtabs::SubTabs>,
+        dir: Option<&str>,
+        opts: ConnOptions,
+    ) {
+        let (active, panel_st) = {
+            let tabs = self.tabs.borrow();
+            let Some(t) = tabs.iter().find(|t| t.page == *page) else {
+                return;
+            };
+            (Rc::clone(&t.active), Rc::clone(&t.panel_st))
         };
         let tp = TermPane::new(&opts);
         // 阶段 65：额外终端页签也算进"这个会话有几个终端活着"
