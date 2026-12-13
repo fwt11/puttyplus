@@ -50,6 +50,7 @@ pub mod uitest;
 pub mod util;
 pub mod vault;
 pub mod vaultui;
+pub mod visual_assets;
 pub mod windows;
 
 /* ---------------- 全局文案 lint（阶段 81 / 审计 P2-4、P2-8） ---------------- */
