@@ -10,6 +10,11 @@
 
 **设计文档：** `docs/superpowers/specs/2026-12-13-cross-platform-visual-consistency-design.md`
 
+**实施结果（2026-12-13）**：Task 1–10 全部完成。两处与本计划不同（实测修正）：
+① 图标主题**不**用 `XDG_DATA_DIRS`，改用 GTK 的 `add_search_path` ＋
+`GtkSettings`（理由见设计文档 §12.1）；② 8 个 Adwaita 没有的图标用**别名**
+顶上（§12.2）。⚠️ **Windows 真机验收未做**（CI 无桌面会话）。
+
 ---
 
 ## 背景速览（给零上下文的执行者）

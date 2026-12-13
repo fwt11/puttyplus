@@ -125,3 +125,12 @@
   渲染。✅ **阶段 216 的 fontconfig 覆盖已修**（2026-12-10 晚）：`compare="subset"`
   非法 ⇒ 覆盖退化成「无条件匹配」⇒ 所有字体都被关 hinting ⇒ 改用 `lang` 语言标签
   ＋ 新增**行为级**单测（真调 fc-match 比对前后差别，负面对照已验必红）。
+- 阶段 223（2026-12-13）**已实现，未发版**：Linux / Windows 界面观感统一 ——
+  随包字体（`assets/fonts/`，35MB）＋ 随包图标主题（`assets/icons/PuttyPlus/`，
+  93 个）＋ 固定主题写死字体族 ＋ 新装默认浅色 ＋ 终端默认字体统一 ＋
+  五种打包形态都带 `share/puttyplus/{fonts,icons}`。
+  ⇒ **Windows 真机验收还没做**（CI 没有桌面会话）⇒ 只能说「实现 + Linux/CI
+  验证完成」，**不能**宣称「跨平台视觉验收已全部完成」。
+  ⇒ 遗留待办：① Windows 真机看字体/像素/界面字号三档；② 界面字号在 Windows
+  上靠 `gtk-xft-dpi`（Win32 后端是否认它**未验**）；③ 后续可选项：让 Linux
+  也默认 ghostty、给「界面字体」加显式开关、固定 GTK/Pango 运行时版本。

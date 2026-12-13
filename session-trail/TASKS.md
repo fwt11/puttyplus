@@ -107,3 +107,29 @@
       一致（`Cargo.toml` 0.9.15 ⟷ `debian/changelog` 0.9.15-1 ⟷ tag）、
       `cli_contract_check` 73 条全过、发布说明 `docs/发布说明/v0.9.15.md` 已写好
       ⇒ **已发布**（run 48813709008 **success**；GitHub Release **8 个资产**齐全）
+
+- [x] 阶段 223：**Linux / Windows 界面观感统一**（2026-12-13）
+- [x] 阶段 223：设计（`docs/superpowers/specs/2026-12-13-cross-platform-visual-consistency-design.md`）
+      ＋ 实施计划（`docs/plans/2026-12-13-cross-platform-visual-consistency.md`）
+- [x] 阶段 223：**随包字体入库**（`assets/fonts/`：Noto Sans / Sans Mono /
+      Sans CJK SC 六件套 ＋ OFL ＋ manifest.json ＋ README）＋
+      `tools/check_assets.py`（SHA-256 闸门）＋ `tools/fetch_fonts.sh`（可重入下载）
+- [x] 阶段 223：**资源定位层 `src/visual_assets.rs`**（路径判定是**纯函数**
+      ⇒ Windows 的目录形态能在 Linux 上单测）＋ `src/platform/fonts.rs`
+      （Windows 的 `pango_font_map_add_font_file`）
+- [x] 阶段 223：Linux 侧把字体目录注入 fontconfig（`src/fontfix.rs` 的 `<dir>`）；
+      逃生门 `PUTTYPLUS_CJK_HINTING=keep` **只关 hinting、不关字体目录**
+- [x] 阶段 223：**固定主题写死随包字体族**（`src/theme.rs`）＋ **新装默认浅色**
+      （老用户配置一字不改）＋ **终端默认字体**统一
+- [x] 阶段 223：**随包图标主题**（`assets/icons/PuttyPlus/`，93 个 symbolic）
+      ＋ `tools/build_icon_theme.py`（含 8 个 Adwaita 没有的**别名**）
+- [x] 阶段 223：**五种打包形态**都携带 `share/puttyplus/{fonts,icons}`
+      （deb / Linux 主线 tar / 无 vte tar / Windows 安装包 / 绿色包）
+- [x] 阶段 223：冒烟 `examples/visual_assets_smoke`（字体真加载 ＋ 93 个图标
+      真在包里 ＋ 固定主题 CSS ＋ **负面对照**）＋ 登记进 CI
+- [x] 阶段 223：**反向验证三条**（规则 11）：① 字体族名写错 ⇒ 单测与冒烟都红
+      ② 随包图标少一个 ⇒ 校验脚本与冒烟都红 ③ fontconfig 少注入目录 ⇒ 单测红
+- [x] 阶段 223：`cargo test --lib` **1165 绿** ＋ `cargo check --examples` 0 错
+      ＋ `tools/win_cross_check.sh` 零错误
+- [ ] 阶段 223：**Windows 真机验收**（字体真加载、像素、界面字号三档）——
+      CI 里没有桌面会话 ⇒ 只能真机验；未验前**不许**宣称「跨平台视觉验收完成」

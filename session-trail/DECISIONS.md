@@ -270,3 +270,32 @@
   用户在「补丁号 v0.9.15 / 新功能号 v0.10.0」之间选了补丁号）⇒ 版本号三处一致
   ＋ `cli_contract_check` 73 条全过 ＋ 发布说明按 `docs/发布说明/_模板.md` 写好
   ⇒ tag 推上去后 `release.yml` **一次全绿**（run 48813709008，**8 个资产**齐全）。
+
+- 2026-12-13 **阶段 223：Linux / Windows 界面观感统一**（用户问「两个版本
+  观感不一致能不能一致」⇒ 拍板「按建议来」⇒ 统一**应用层**观感，
+  **不换 Linux 默认终端后端**）：
+  ① **字体随包携带**（外部文件，**不用 `include_bytes!`** —— 会被库与 158 个
+  example 重复链入，放大本仓库已经敏感的构建体积）；选 Noto Sans ＋ Noto Sans
+  Mono ＋ Noto Sans CJK SC（**独立 TTF/OTF，不用 TTC/可变字体** ⇒ 避开
+  DirectWrite 的集合下标差异）；**不裁字符集**（终端要显示任意汉字）。
+  ② **固定主题写死字体族**；`System` 主题保留系统字体与系统图标
+  （**不承诺**跨平台一致）；**新装默认浅色、老用户配置一字不改**。
+  ③ **Linux 用 fontconfig 目录注入、Windows 用 Pango `add_font_file`**
+  （Win32 后端走 DirectWrite，**没有「字体目录」概念**；且**不装进系统字体表**
+  ⇒ 只在本进程可见）。`pango/v1_56` **只给 Windows 目标开**（Linux 上老发行版
+  的 Pango 可能 < 1.55 ⇒ 开了会编不过）。
+  ④ ⚠️ **图标主题名必须经 `GtkSettings` 设**：`gtk_icon_theme_set_theme_name()`
+  对 display 的那个主题会 `assertion '!self->is_display_singleton' failed`
+  （实测）⇒ 只能走 `gtk-icon-theme-name` 设置项；**搜索路径用
+  `gtk_icon_theme_add_search_path()`（追加，不覆盖）**。
+  ⑤ ⚠️ **不改 `XDG_DATA_DIRS`**：改它会**顶掉** Windows 上 GTK 自己算出来的
+  前缀目录（`share/icons` 就在那儿）⇒ 系统的 Adwaita 反而找不到 ⇒
+  图标全变缺图占位符。这条是**实测排除**的（原设计里写的是改环境变量）。
+  ⑥ **随包图标主题只带用到的 93 个**（Adwaita 有 600+）＋ `Inherits=Adwaita`
+  兜底；**8 个 Adwaita 压根没有的图标用语义相近的别名顶上**（查过 upstream
+  gnome-icon-theme，最新版也没有 ⇒ 两个平台今天都是缺图占位符）。
+  ⑦ **许可**：字体 SIL OFL 1.1；图标取 Adwaita 的 symbolic（**CC-BY-SA-3.0 或
+  LGPL-3** ⇒ 选 LGPL-3 一支）⇒ `debian/copyright` 相应分段。
+  ⑧ **验收口径**：同布局 / 同配色 / 同字体文件 / 同终端字体 / 同图标；
+  允许文字边缘与系统缩放带来的轻微像素差异；**不做逐像素对拍**。
+  ⇒ 本阶段**不发版、不打包、不安装**。

@@ -15,6 +15,55 @@
 > ⚠️ **下面的第二节及以后是 2026-10-27 那轮的历史记录**（阶段 19/20 的收尾），
 > 留着是为了别把当时的坑忘了；**当前状态看第一节**。
 
+## 〇之二之二二三、Linux / Windows 界面观感统一（阶段 223，2026-12-13）
+
+> 用户：「这个项目 linux 版和 windows 版的界面观感会有些微不一样，是否可能做到
+> 一致呢」⇒ 分析出四个分叉（跟随系统的主题 / 界面字体族 / 终端字体 / 图标主题）
+> ⇒ 拍板「统一**应用层**观感，不换 Linux 默认终端后端，不做逐像素对拍」。
+
+### ① 随包资源（新增 `assets/`）
+
+- `assets/fonts/`：Noto Sans（Regular/Bold）＋ Noto Sans Mono（Regular/Bold）
+  ＋ Noto Sans CJK SC（Regular/Bold，OTF）＝ **34.2MB**；`OFL.txt`（SIL OFL 1.1）
+  ＋ `manifest.json`（每个文件的 URL / 字节数 / SHA-256 / 字体族 / 字重）。
+- `assets/icons/PuttyPlus/`：**93 个** Adwaita symbolic 图标 ＋ `index.theme`
+  （`Inherits=Adwaita,hicolor`）＋ `LICENSE`（LGPL-3 一支）。
+- ⚠️ **8 个图标 Adwaita 压根没有**（查过 upstream gnome-icon-theme，最新版也没有）
+  ⇒ 两个平台今天都是缺图占位符 ⇒ 用**语义相近的别名**顶上
+  （`tools/build_icon_theme.py` 的 `ALIASES`）。
+
+### ② 代码层
+
+- `src/visual_assets.rs`：资源定位（**纯函数** ⇒ Windows 目录形态能在 Linux 上
+  单测）＋ 字体族常量 ＋ `bundled_fonts_ready()` ＋ 图标主题安装。
+- `src/platform/fonts.rs`：Windows 的 `pango_font_map_add_font_file`
+  （Pango ≥ 1.56 ⇒ `Cargo.toml` 里**只给 Windows 目标**开 `pango/v1_56`）。
+- `src/fontfix.rs`：Linux 把字体目录注入 fontconfig（`<dir>`）；
+  逃生门 `PUTTYPLUS_CJK_HINTING=keep` **只关 hinting、不关字体目录**。
+- `src/theme.rs`：固定主题（浅色/深色/高对比）在 CSS 里**写死字体族**；
+  **新装默认浅色**（老用户配置一字不改）；固定主题下用随包图标主题。
+- `src/termview/mod.rs`：终端默认西文 `Noto Sans Mono`、汉字 `Noto Sans CJK SC`。
+
+### ③ ⚠️ 三个实测得出的坑（照抄前先读）
+
+1. `gtk_icon_theme_set_theme_name()` 对 **display 的那个**图标主题会
+   `assertion '!self->is_display_singleton' failed` ⇒ 主题名**只能经
+   `GtkSettings` 的 `gtk-icon-theme-name` 设**。
+2. `gtk_icon_theme_add_search_path()` 是**追加**（不覆盖）⇒ 系统的 Adwaita 仍
+   兜底；**顺序**要「先加路径、再设主题名」。
+3. ⚠️ **不要改 `XDG_DATA_DIRS`**：会顶掉 Windows 上 GTK 自己算出来的前缀目录
+   （`share/icons` 就在那儿）⇒ 系统的 Adwaita 反而找不到 ⇒ 图标全变缺图占位符。
+
+### ④ 验证
+
+- `examples/visual_assets_smoke`：字体真加载 ＋ 93 个图标真在包里 ＋ 固定主题
+  CSS ＋ **负面对照**（字体目录指到空目录 ⇒ 必须观察到「没加载」）。
+- `tools/check_assets.py`（SHA-256 闸门）＋ `tools/build_icon_theme.py --check`
+  ⇒ 两者都接进 CI。
+- ⚠️ **反向验证时发现自己的测试有洞**：原来的断言只是「CSS 里含有那个字体族名」
+  ⇒ 字体族**写错**也绿 ⇒ 补了「族名必须在随包清单里」＋「Pango 真的能取到」。
+- ⚠️ **Windows 真机还没验**（CI 无桌面会话）⇒ 只能说「实现 + Linux/CI 验证完成」。
+
 ## 〇之二之二二二、数据库「全局清单」（阶段 222，2026-12-11）
 
 > 用户：「数据库连接也要像代理那样有一份独立的清单……点一下选一条就连，地址端口

@@ -1,7 +1,14 @@
 # Linux / Windows 界面观感统一设计
 
 日期：2026-12-13  
-状态：待用户确认
+状态：**已实现**（2026-12-13；用户 2026-12-13 拍板「按你的建议来」）
+
+⚠️ **实施中相对本设计的两处修正**（实测得出，见文末「实施记录」）：
+1. **图标主题不靠 `XDG_DATA_DIRS`**，改用 GTK 自己的
+   `gtk_icon_theme_add_search_path()` ＋ `GtkSettings` 的 `gtk-icon-theme-name`
+   （原设计 §4.3/§6.2 写的是环境变量 ⇒ 实测会顶掉 Windows 的前缀目录）。
+2. **8 个 Adwaita 压根没有的图标**用语义相近的 Adwaita 图标顶上
+   （原设计只说「随包的 Adwaita」⇒ 实际有缺口）。
 
 ## 1. 背景与目标
 
@@ -213,3 +220,39 @@ Windows CI 没有桌面会话，Linux 也不能替代真实 Win32/DirectWrite �
 - 是否固定 GTK/Pango 的完整运行时版本，进一步消除 GTK 4.18 与 4.24 的内部差异。
 
 这些都不属于本次交付范围。
+
+---
+
+## 12. 实施记录（2026-12-13）
+
+### 12.1 修正一：图标主题的挂载方式
+
+**原设计**：把资源根塞进 `XDG_DATA_DIRS` ⇒ GTK 在那儿找图标主题。
+
+**实测不成立**：改 `XDG_DATA_DIRS` 会**顶掉** Windows 上 GTK 自己算出来的
+前缀目录（`share/icons` 就在那儿，Adwaita 装在那儿）⇒ 系统的图标反而找不到
+⇒ 图标全变缺图占位符（2026-11-20 用户报过的那个现象）。
+
+**改成**：
+1. `gtk_icon_theme_add_search_path(<随包图标目录>)` —— 是**追加**（实测），
+   系统的目录仍然有效；
+2. 主题名经 `GtkSettings` 的 `gtk-icon-theme-name` 设
+   —— `gtk_icon_theme_set_theme_name()` 对 display 的那个主题会
+   `assertion '!self->is_display_singleton' failed`（实测）。
+
+### 12.2 修正二：8 个图标 Adwaita 没有
+
+查过 upstream `gnome-icon-theme`（最新版的 Adwaita 也没有）：
+`database` / `document-export` / `document-import` / `emblem-default` /
+`emblem-synchronizing` / `go-right` / `media-playlist-start` / `text-html`
+——⇒ **两个平台今天都是缺图占位符**（不是跨平台差异，是共同的坑）。
+
+⇒ 用**语义相近的 Adwaita 图标**顶上（`tools/build_icon_theme.py` 的 `ALIASES`），
+   顺带把这 8 个坑也填了。
+
+### 12.3 实施中发现并补上的测试洞
+
+反向验证时发现：原计划的断言只是「CSS 里含有那个字体族名」⇒
+**字体族名写错也绿**（Pango 会静默回退）⇒ 补了两道：
+① 族名必须在随包清单里（`visual_assets` 单测拿 `manifest.json` 当唯一事实来源）；
+② 冒烟里 Pango **真的能取到**那几个族（不是「名字对得上」）。

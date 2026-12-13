@@ -66,11 +66,22 @@ fn main() {
     let families = map.list_families();
     let names: Vec<String> = families.iter().map(|f| f.name().to_string()).collect();
 
-    for want in [
-        puttyplus::visual_assets::TERM_LATIN_FAMILY, // Noto Sans Mono
-        puttyplus::visual_assets::TERM_CJK_FAMILY,   // Noto Sans CJK SC
-        "Noto Sans",
+    // ⚠️ **从常量里取名字**（不写死）⇒ 字体族被改名时这里会红，
+    //    而不是「悄悄回退到系统字体」。
+    let mut wanted: Vec<&str> = Vec::new();
+    for fam in [
+        puttyplus::visual_assets::UI_FAMILY,
+        puttyplus::visual_assets::MONO_FAMILY,
+        puttyplus::visual_assets::TERM_LATIN_FAMILY,
+        puttyplus::visual_assets::TERM_CJK_FAMILY,
     ] {
+        for one in fam.split(',').map(str::trim) {
+            if !wanted.contains(&one) {
+                wanted.push(one);
+            }
+        }
+    }
+    for want in wanted {
         if !names.iter().any(|n| n == want) {
             die(&format!(
                 "Pango 的字体列表里没有 {want} ⇒ 随包字体**没被加载**（界面会静默回退到系统字体）"
@@ -79,7 +90,37 @@ fn main() {
         ok(&format!("Pango 能取到字体族 {want}"));
     }
 
-    /* ---------------- ③ Linux：fontconfig 真的扫到了我们的目录 ---------------- */
+    /* ---------------- ③ Pango 把这个族解析成哪个字体 ---------------- */
+    // ⚠️ **「列表里有这个族」还不够**：还要确认**解析后真的落到它**
+    //   （不是被系统别的字体抢走）。
+    {
+        let desc = gtk::pango::FontDescription::from_string(
+            &format!("{} 11", puttyplus::visual_assets::UI_FAMILY),
+        );
+        let font = ctx
+            .load_font(&desc)
+            .unwrap_or_else(|| die("Pango 连这个字体描述都解析不出来"));
+        let got = font.describe().family().map(|f| f.to_string()).unwrap_or_default();
+        assert_eq!(
+            got, "Noto Sans",
+            "界面西文解析后不是 Noto Sans（实际 {got}）⇒ 随包字体没真正生效"
+        );
+        ok("Pango 把界面字体族解析成 Noto Sans");
+
+        let desc_mono = gtk::pango::FontDescription::from_string(
+            &format!("{} 11", puttyplus::visual_assets::MONO_FAMILY),
+        );
+        let font = ctx
+            .load_font(&desc_mono)
+            .unwrap_or_else(|| die("Pango 连等宽字体描述都解析不出来"));
+        let got = font.describe().family().map(|f| f.to_string()).unwrap_or_default();
+        assert_eq!(
+            got, "Noto Sans Mono",
+            "等宽字体解析后不是 Noto Sans Mono（实际 {got}）"
+        );
+        ok("Pango 把等宽字体族解析成 Noto Sans Mono");
+    }
+
     #[cfg(target_os = "linux")]
     {
         // 用 fontconfig 自己回答「这个字体族是从哪个文件来的」。
@@ -124,6 +165,10 @@ fn main() {
     let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("assets/icons/manifest.txt");
     let text = std::fs::read_to_string(&manifest).expect("读不到图标清单");
+    // ⚠️ **图标文件必须真在随包目录里**（不能只看「GTK 能不能取到」——
+    //    主题有 `Inherits=Adwaita` ⇒ 少一个图标时 GTK 会**回落到系统那份**
+    //    ⇒ 界面照样有图 ⇒ 但那是**系统的版本** ⇒ 两端又不一致了）。
+    let icon_root = puttyplus::visual_assets::icon_dir().expect("找不到随包图标目录");
     let mut n = 0usize;
     for line in text.lines() {
         let name = line.trim();
@@ -133,9 +178,23 @@ fn main() {
         if !theme.has_icon(name) {
             die(&format!("图标 {name} 取不到 ⇒ 会显示成缺图占位符"));
         }
+        let on_disk = icon_root
+            .join("PuttyPlus/symbolic")
+            .read_dir()
+            .map(|mut dirs| {
+                dirs.any(|d| d.map(|d| d.path().join(format!("{name}.svg")).is_file()).unwrap_or(false))
+            })
+            .unwrap_or(false);
+        if !on_disk {
+            die(&format!(
+                "图标 {name} 不在随包图标主题里（{}/PuttyPlus/symbolic/*/）⇒ \
+                 GTK 会回落到**系统**的那份 ⇒ 两端观感又不一致",
+                icon_root.display()
+            ));
+        }
         n += 1;
     }
-    ok(&format!("随包图标主题里 {n} 个图标全部可取"));
+    ok(&format!("随包图标主题里 {n} 个图标全部可取，且都在随包目录里"));
 
     /* ---------------- ⑤ 固定主题的 CSS 真的写着随包字体族 ---------------- */
     for t in [
