@@ -63,13 +63,22 @@ const SYSTEM_FONTCONFIG: &str = "/etc/fonts/fonts.conf";
 /// **装上覆盖**（幂等）。**必须在 GTK 初始化之前调。**
 ///
 /// 返回覆盖文件的路径（没装成则 `None`）。
+///
+/// ⚠️ **阶段 223：这里同时负责「把随包字体目录交给 fontconfig」** ——
+///    Linux 上 Pango 走 fontconfig ⇒ 只有把**目录**告诉它，它才会去扫
+///    那个目录 ⇒ 随包的 Noto Sans / Sans Mono / Sans CJK SC 才真的能用上
+///    （否则固定主题写死的 `font-family` 找不到字形 ⇒ 静默回退到系统字体
+///    ⇒ 两端观感又不一致了）。
+///
+/// ⚠️ **逃生门 `PUTTYPLUS_CJK_HINTING=keep` 只关「中文禁 hinting」那部分**，
+///    **不关**随包字体的目录注入 —— 否则用户为了留住系统 hinting，
+///    顺手把「跨平台字体一致」也一起关掉了。
 pub fn install() -> Option<PathBuf> {
-    if std::env::var(ENV_KEEP).as_deref() == Ok("keep") {
-        return None;
-    }
+    let keep_hinting = std::env::var(ENV_KEEP).as_deref() == Ok("keep");
     let base = base_config()?;
     let path = override_path()?;
-    let xml = override_xml(&base);
+    let dirs = app_font_dirs();
+    let xml = override_xml_with(&base, &dirs, !keep_hinting);
     // 内容一样就别重写（省得每次启动都动文件）。
     let same = std::fs::read_to_string(&path).map(|s| s == xml).unwrap_or(false);
     if !same {
@@ -85,6 +94,14 @@ pub fn install() -> Option<PathBuf> {
         std::env::set_var("FONTCONFIG_FILE", &path);
     }
     Some(path)
+}
+
+/// **随包字体目录**（存在就交给 fontconfig；没有就空着）。
+///
+/// ⚠️ 这里只取**第一个真实存在**的候选目录 ⇒ 装好的包里命中
+///    `share/puttyplus/fonts`，开发树里命中 `assets/fonts`。
+fn app_font_dirs() -> Vec<PathBuf> {
+    crate::visual_assets::font_dir().into_iter().collect()
 }
 
 /// 底配置：优先用**用户自己设的** `FONTCONFIG_FILE`，否则用系统那份。
@@ -166,6 +183,14 @@ fn base_from_our_own(path: &Path) -> Option<PathBuf> {
 ///    ⚠️ 一个 `<test>` 里**只能放一个值** ⇒ 多个语言标签写成
 ///       **多个独立的 `<match>` 块**（块与块之间是「或」）。
 pub fn override_xml(base: &Path) -> String {
+    override_xml_with(base, &[], true)
+}
+
+/// 覆盖文件的内容（**带随包字体目录**、可选择**要不要**关 hinting）。
+///
+/// ⚠️ `no_hinting = false` ⇒ 只注入 `<dir>`，**不加**那些 `<match>` 块
+///    （逃生门 `PUTTYPLUS_CJK_HINTING=keep` 走这条路）。
+pub fn override_xml_with(base: &Path, app_font_dirs: &[PathBuf], no_hinting: bool) -> String {
     let mut xml = format!(
         r#"<?xml version="1.0"?>
 <!DOCTYPE fontconfig SYSTEM "fonts.dtd">
@@ -176,15 +201,25 @@ pub fn override_xml(base: &Path) -> String {
 "#,
         base = base.display()
     );
-    for tag in ZH_LANG_TAGS {
+    // ⚠️ **阶段 223：随包字体目录** ⇒ fontconfig 会去扫它 ⇒ 固定主题
+    //    写死的 `font-family` 才真的能找到字形。
+    for dir in app_font_dirs {
         xml.push_str(&format!(
-            r#"  <match target="font">
+            "  <dir>{}</dir>\n",
+            dir.display()
+        ));
+    }
+    if no_hinting {
+        for tag in ZH_LANG_TAGS {
+            xml.push_str(&format!(
+                r#"  <match target="font">
     <test name="lang" compare="contains"><string>{tag}</string></test>
     <edit name="hinting" mode="assign"><bool>false</bool></edit>
   </match>
 "#,
-            tag = tag
-        ));
+                tag = tag
+            ));
+        }
     }
     xml.push_str("</fontconfig>
 ");
@@ -222,6 +257,58 @@ mod tests {
             xml.contains(r#"<include ignore_missing="yes">/etc/fonts/fonts.conf</include>"#),
             "要原样 include 底配置（用户的字体映射不能丢）"
         );
+    }
+
+    /* ---------------- 阶段 223：随包字体目录 ---------------- */
+
+    /// **随包字体目录必须进 fontconfig 配置** ——
+    /// 否则固定主题写死的 `font-family: Noto Sans` 找不到字形 ⇒
+    /// 静默回退到系统字体 ⇒ 两端观感又不一致了（而且**不报错**）。
+    #[test]
+    fn 覆盖文件含应用字体目录() {
+        let xml = override_xml_with(
+            Path::new("/etc/fonts/fonts.conf"),
+            &[PathBuf::from("/opt/pp/share/puttyplus/fonts")],
+            true,
+        );
+        assert!(
+            xml.contains("<dir>/opt/pp/share/puttyplus/fonts</dir>"),
+            "随包字体目录没进 fontconfig 配置：\n{xml}"
+        );
+        // 底配置仍要原样 include
+        assert!(xml.contains(r#"<include ignore_missing="yes">/etc/fonts/fonts.conf</include>"#));
+    }
+
+    #[test]
+    fn 没有字体目录时_配置里不出现_dir() {
+        let xml = override_xml_with(Path::new("/etc/fonts/fonts.conf"), &[], true);
+        assert!(!xml.contains("<dir>"), "没有目录就不该写空的 <dir>：\n{xml}");
+    }
+
+    /// **逃生门只关 hinting，不关字体目录** ——
+    /// 用户为了留住系统 hinting，不该顺手把「跨平台字体一致」也关掉。
+    #[test]
+    fn 逃生门只关_hinting_不关字体目录() {
+        let xml = override_xml_with(
+            Path::new("/etc/fonts/fonts.conf"),
+            &[PathBuf::from("/opt/pp/share/puttyplus/fonts")],
+            false,
+        );
+        assert!(
+            !xml.contains(r#"<edit name="hinting" mode="assign">"#),
+            "keep 模式下不该再关 hinting：\n{xml}"
+        );
+        assert!(
+            xml.contains("<dir>/opt/pp/share/puttyplus/fonts</dir>"),
+            "keep 模式**也要**注入随包字体目录：\n{xml}"
+        );
+    }
+
+    /// 老接口的行为**不能变**（`override_xml` 仍要带 hinting 规则）。
+    #[test]
+    fn 老接口_仍然带_hinting_规则() {
+        let xml = override_xml(Path::new("/etc/fonts/fonts.conf"));
+        assert!(xml.contains(r#"<edit name="hinting" mode="assign"><bool>false</bool></edit>"#));
     }
 
     /// ⚠️ **行为级护栏**（2026-12-10 加）
