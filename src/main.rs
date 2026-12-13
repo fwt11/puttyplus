@@ -151,10 +151,6 @@ fn main() {
     //   （Linux 上 Pango 走 fontconfig ⇒ 不给目录它就找不到随包字体）。
     puttyplus::fontfix::install();
 
-    // ⚠️ **阶段 223：必须在 GTK 初始化之前**把随包图标主题挂进
-    //   `XDG_DATA_DIRS` ⇒ GTK 初始化时才会去那儿找图标主题。
-    puttyplus::visual_assets::install_data_dirs();
-
     let app = gtk::Application::builder()
         .application_id("org.puttyplus.PuttyPlus")
         // C 版（GTK3 gtk_init）没有单实例语义：堡垒机每次拉起

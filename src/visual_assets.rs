@@ -156,19 +156,6 @@ pub fn icon_dir_candidates(exe: Option<&Path>, env: Option<&std::ffi::OsStr>) ->
     out
 }
 
-/// **XDG 数据目录**候选（图标主题要靠它被 GTK 找到）。
-///
-/// ⚠️ GTK 找图标主题的规则是「在 `$XDG_DATA_DIRS` 的每个目录下找
-/// `icons/<主题名>`」⇒ 我们把 `share/puttyplus` 整个塞进 `XDG_DATA_DIRS`
-/// ⇒ `share/puttyplus/icons/PuttyPlus` 就能被认出来。
-pub fn data_dir_candidates(exe: Option<&Path>) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    for root in share_roots_from(exe) {
-        out.push(root.join(RES_SUBDIR));
-    }
-    out
-}
-
 /* ---------------- 运行期 ---------------- */
 
 /// 自身的 exe 路径（拿不到就 `None`）。
@@ -242,35 +229,61 @@ pub fn bundled_fonts_ready() -> bool {
 
 /* ---------------- 启动时装资源 ---------------- */
 
-/// **必须在 GTK 初始化之前**调：把随包资源挂进进程的环境。
+/// **GTK 初始化之后**调：把随包图标主题挂进 GTK 的图标搜索路径。
 ///
-/// - `XDG_DATA_DIRS`：让 GTK 找得到随包图标主题；
-/// - Windows：走 `platform::fonts` 注册字体文件（那步需要 GTK 已初始化，
-///   由 [`register_fonts`] 单独调）。
+/// ⚠️ **为什么不用 `XDG_DATA_DIRS`**（2026-12-13 实测）：
+///   改 `XDG_DATA_DIRS` 会**顶掉** Windows 上 GTK 自己算出来的前缀目录
+///   （`share/icons` 就在那儿，Adwaita 装在那儿）⇒ 系统的图标反而找不到
+///   ⇒ 图标全变缺图占位符。
+///   ⇒ 用 GTK 自己的 API：`gtk_icon_theme_add_search_path()` 是**追加**，
+///   系统的目录仍然有效（实测：追加后 `view-refresh-symbolic` 照样找得到）。
 ///
-/// ⚠️ `XDG_DATA_DIRS` 是**追加**而不是覆盖 ⇒ 系统的图标目录仍然有效
-/// （Adwaita 等主题照样能用）⇒ 随包主题只是**排在前面**。
-pub fn install_data_dirs() {
-    let exe = self_exe();
-    let dirs = data_dir_candidates(exe.as_deref());
-    if dirs.is_empty() {
-        return;
-    }
-    // 只加**真实存在**的那个（加不存在的目录 GTK 会当噪音忽略，但别添乱）。
-    let Some(ours) = dirs.into_iter().find(|p| p.is_dir()) else {
-        return;
+/// ⚠️ **主题名必须通过 `GtkSettings` 设**：`gtk_icon_theme_set_theme_name()`
+///   对「display 的那个图标主题」会直接
+///   `assertion '!self->is_display_singleton' failed`（实测）⇒
+///   只能走 `gtk-icon-theme-name` 这个设置项。
+///
+/// ⚠️ **顺序要紧**：先加搜索路径、再设主题名 ⇒ 设主题名的那一刻 GTK
+///   就能在搜索路径里找到 `PuttyPlus`。
+pub fn install_icon_theme() -> bool {
+    use gtk::prelude::*;
+
+    let Some(dir) = icon_dir() else { return false };
+    let Some(display) = gtk::gdk::Display::default() else {
+        return false;
     };
-    let existing = std::env::var("XDG_DATA_DIRS").unwrap_or_default();
-    let mut parts: Vec<String> = vec![ours.display().to_string()];
-    for p in existing.split(':') {
-        if !p.is_empty() && !parts.iter().any(|x| x == p) {
-            parts.push(p.to_string());
-        }
+    // ⚠️ 搜索路径**只加一次**（`add_search_path` 是追加 ⇒ 反复调会攒重复项）。
+    let already = ICON_PATH_ADDED.with(|c| c.get());
+    if !already {
+        let theme = gtk::IconTheme::for_display(&display);
+        // 追加（不是覆盖）⇒ 系统的 Adwaita 仍然兜底。
+        theme.add_search_path(&dir);
+        ICON_PATH_ADDED.with(|c| c.set(true));
     }
-    // ⚠️ **必须在 GTK 初始化之前**改 ⇒ GTK 初始化时才会读这个变量。
-    unsafe {
-        std::env::set_var("XDG_DATA_DIRS", parts.join(":"));
-    }
+    let Some(settings) = gtk::Settings::default() else {
+        return false;
+    };
+    settings.set_gtk_icon_theme_name(Some(ICON_THEME_NAME));
+    true
+}
+
+thread_local! {
+    /// 图标搜索路径**加过了没有**（避免反复追加重复项）。
+    static ICON_PATH_ADDED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// **切回系统的图标主题**（「跟随系统」主题用）。
+pub fn use_system_icon_theme() {
+    use gtk::prelude::*;
+    let Some(settings) = gtk::Settings::default() else { return };
+    settings.set_gtk_icon_theme_name(None);
+}
+
+/// **当前图标主题名**（`None` = 系统默认）。
+pub fn current_icon_theme() -> Option<String> {
+    use gtk::prelude::*;
+    let settings = gtk::Settings::default()?;
+    settings.gtk_icon_theme_name().map(|s| s.to_string())
 }
 
 /// **GTK 初始化之后、建任何控件之前**调：注册随包字体。
@@ -363,13 +376,6 @@ mod tests {
         for (f, i) in fonts.iter().zip(icons.iter()) {
             assert_eq!(f.parent(), i.parent(), "字体与图标应在同一个 share 子树下");
         }
-    }
-
-    #[test]
-    fn xdg_数据目录_指向_share_下的_puttyplus() {
-        let exe = p("/usr/bin/puttyplus");
-        let got = data_dir_candidates(Some(&exe));
-        assert!(got.contains(&p("/usr/share/puttyplus")), "实际：{got:?}");
     }
 
     #[test]

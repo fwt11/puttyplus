@@ -924,6 +924,15 @@ pub fn apply(t: Theme) -> bool {
     crate::tabs::refresh_theme_colors();
     // 侧边栏行内地址用的是 markup 灰字，同理
     refresh_sidebar();
+    // ⚠️ **阶段 223：图标主题跟着主题走** ——
+    //   固定主题 ⇒ 用**随包**的那套图标（两端画的是同一批 SVG）；
+    //   跟随系统 ⇒ 交回系统图标主题（它承诺完全跟随系统）。
+    match t {
+        Theme::System => crate::visual_assets::use_system_icon_theme(),
+        _ => {
+            crate::visual_assets::install_icon_theme();
+        }
+    }
     ok
 }
 

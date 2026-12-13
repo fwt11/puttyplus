@@ -1,0 +1,41 @@
+随包图标主题 PuttyPlus 的许可与署名
+====================================
+
+本目录（assets/icons/PuttyPlus/）里的 SVG 图标**全部取自 Adwaita 图标主题**
+（GNOME 项目，https://gitlab.gnome.org/GNOME/gnome-icon-theme）。
+
+上游许可
+--------
+
+Adwaita 图标主题的 symbolic 图标按以下方式授权：
+
+    License: CC-BY-SA-3.0 or LGPL-3, and CC-BY-SA-4.0
+
+    Copyright:
+     Symbolic Icons
+     ==============
+     Metaphors
+     ---------
+     Claire Alexander <claire.alexander@intel.com>
+     Hylke Bons <hylke.bons@intel.com>
+     Darren Wilson <darren.wilson@intel.com>
+     ...（其余作者见上游 copyright 文件）
+
+本项目选择 **LGPL-3** 一支分发（上游是「二选一」）。
+
+- LGPL-3 全文见本机 `/usr/share/common-licenses/LGPL-3`
+  （Debian/Ubuntu 都有）；也见上游
+  https://gitlab.gnome.org/GNOME/gnome-icon-theme/-/raw/master/COPYING
+
+若你选 CC-BY-SA 一支，则署名要求如下：
+
+    Attribution-ShareAlike 3.0 Unported（CC BY-SA 3.0）
+    https://creativecommons.org/licenses/by-sa/3.0/
+
+署名
+----
+
+- 图标作者：Adwaita 图标主题的作者们（见上游 copyright 文件）。
+- 主题改编：PuTTYPlus Contributors（只做了「抽出用到的那些 + 起个新名字」）。
+
+本项目与 GNOME / Adwaita 图标主题没有从属关系；Adwaita 是其上游作者的作品。
