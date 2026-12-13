@@ -210,6 +210,21 @@ pub fn cell_is_truncated(text_px: i32, col_w: i32, has_hint: bool, multiline: bo
     text_px > avail
 }
 
+/// 一格能不能用**行内编辑器**直接改（= 这一格的字**放得下**）。
+///
+/// ⚠️ **为什么要有这个函数**（阶段 228）：用户 2026-12-13 报
+///   「数据库页面，当 **text 类型的列可以完全显示**时，反倒不能编辑了，
+///   其他列都是可以编辑的」。
+///   ⇒ 根因：以前「能不能编辑」是**列级**判的（这一列**有可能**被截断
+///   ⇒ 整列的渲染器都不许编辑）⇒ 一个短文本列（`created_at` 那种、
+///   内容明明放得下）就**整列**点不开；而 int / bool 列照常能改 ⇒
+///   看着像「text 特殊」。
+///   ⇒ 改成**格级**：**放得下的格 ⇒ 行内可编辑**；放不下的 ⇒ 走
+///   ⓘ / 双击浮层（那一格太窄，行内编辑器看不清）。
+pub fn cell_is_inline_editable(text_px: i32, col_w: i32, has_hint: bool, multiline: bool) -> bool {
+    !cell_is_truncated(text_px, col_w, has_hint, multiline)
+}
+
 /// 这一列要不要**留 ⓘ 的位置**（列级、静态决定）。
 ///
 /// 判据：**这列最宽的一格**在「列最窄时」（[`FIT_MIN`]）也放不下 ⇒
@@ -572,6 +587,10 @@ pub struct DbGrid {
     /// ⚠️ **排序 / 筛选 / 改值之后要清**：显示行号变了 ⇒ 同一格的宽度
     ///   缓存就串位了（见 `DbGrid::rebuild_rows`）。
     cell_px: RefCell<HashMap<(usize, usize), i32>>,
+    /// 单字宽度的**上界**（像素）——「放不放得下」的便宜预筛用（阶段 228）。
+    ///
+    /// ⚠️ **为什么缓存**：字体不变 ⇒ 量一次就够（见 `max_char_px`）。
+    max_char_px: Cell<Option<i32>>,
     /// **双击长文本单元格**的回调（阶段 224：就地弹浮层显示全文）。
     ///
     /// 参数是 `(显示行号, 原始列下标, 格子在控件坐标里的矩形)`。
@@ -676,6 +695,7 @@ impl DbGrid {
                 value_hint_hook: RefCell::new(None),
                 col_hint: RefCell::new(Vec::new()),
                 cell_px: RefCell::new(HashMap::new()),
+                max_char_px: Cell::new(None),
                 cell_expand_hook: RefCell::new(None),
                 status_hook: RefCell::new(None),
                 change_hook: RefCell::new(None),
@@ -1590,9 +1610,83 @@ impl DbGrid {
             //   （宽度一定下来 GTK 会重画一遍 ⇒ 那时才画）。
             return false;
         }
-        let px = self.cell_text_px(display_row, col, text);
-        let has_hint = self.col_hint.borrow().get(col).copied().unwrap_or(false);
-        cell_is_truncated(px, col_w, has_hint, text.contains('\n'))
+        !self.cell_fits_width(display_row, col, col_w, text)
+    }
+
+    /// 这一格的字**放不放得下**（= 不会被列宽截断）。
+    ///
+    /// ⚠️ **便宜的预筛**（阶段 228）：「字数 × 单字**上界**」都放得下 ⇒ 一定
+    ///   放得下 ⇒ 不用量（pango 量字不便宜 ⇒ 一屏几十行 × 十几列）。
+    /// ⚠️ **必须用「上界」**：拿**下界**（4px/字）算会**判错**——26 个汉字
+    ///   实际 ~360px，下界只算出 104px ⇒ 以为放得下 ⇒ 明明被截断了却当成
+    ///   「可编辑」⇒ 长文本格也弹出行内编辑器（阶段 228 的冒烟当场抓出来）。
+    fn cell_fits_width(
+        &self,
+        display_row: usize,
+        orig_col: usize,
+        col_w: i32,
+        text: &str,
+    ) -> bool {
+        let has_hint = self.col_hint.borrow().get(orig_col).copied().unwrap_or(false);
+        let avail = col_w - if has_hint { HINT_W } else { 0 } - TEXT_PAD;
+        let multiline = text.contains('\n');
+        if !multiline {
+            let chars = text.chars().count() as i32;
+            if chars.saturating_mul(self.max_char_px()) <= avail {
+                return true;
+            }
+        }
+        let px = self.cell_text_px(display_row, orig_col, text);
+        cell_is_inline_editable(px, col_w, has_hint, multiline)
+    }
+
+    /// 单字宽度的**上界**（像素）——「放不放得下」的便宜预筛用。
+    ///
+    /// ⚠️ **量一次就够**（阶段 228）：拿 pango 量一个「中」（CJK 全角，最宽的
+    ///   常用字）和一个「W」（最宽的 ASCII），取大的那个当上界。
+    fn max_char_px(&self) -> i32 {
+        if let Some(v) = self.max_char_px.get() {
+            return v;
+        }
+        let ctx = self.view.pango_context();
+        let layout = gtk::pango::Layout::new(&ctx);
+        let px = estimate_text_px(&layout, "中").max(estimate_text_px(&layout, "W"));
+        let v = px.max(MIN_CHAR_PX * 2);
+        self.max_char_px.set(Some(v));
+        v
+    }
+
+    /// 某一格**能不能用行内编辑器改**（阶段 228：**格级**判）。
+    ///
+    /// - 网格本身只读 ⇒ 不能改；
+    /// - 这一列天生不可编辑（表结构页签字段表的「操作」列）⇒ 不能改；
+    /// - **没有「ⓘ / 值编辑器」那套的网格**（表结构页签的字段表）⇒
+    ///   **不按宽度卡**（那边卡了就等于把「改字段名」这条路堵死 ——
+    ///   阶段 225 的教训）；
+    /// - 其余 ⇒ **这格的字放得下就能改**（放不下 ⇒ 走 ⓘ / 双击浮层）。
+    ///
+    /// ⚠️ **为什么要格级**：以前是**列级**（这一列有可能被截断 ⇒ 整列不许
+    ///   编辑）⇒ 用户 2026-12-13 报「text 的列能完全显示时反倒不能编辑」。
+    fn cell_inline_editable(
+        &self,
+        display_row: usize,
+        orig_col: usize,
+        col_w: i32,
+        text: &str,
+    ) -> bool {
+        if !self.editable.get() {
+            return false;
+        }
+        if self.non_editable_cols.borrow().contains(&orig_col) {
+            return false;
+        }
+        // ⚠️ **没有值编辑器的那套不按宽度卡**（表结构页签的字段表）。
+        if !self.value_editor_ready() {
+            return true;
+        }
+        // ⚠️ **「放得下」与 ⓘ 的判据必须是同一个**（见 `cell_fits_width`）
+        //   ⇒ 一格要么两者都成立，要么两者都不成立。
+        self.cell_fits_width(display_row, orig_col, col_w, text)
     }
 
     /// 某一列现在的**显示宽度**（像素）；列被藏了 / 还没建 ⇒ `None`。
@@ -1969,11 +2063,16 @@ impl DbGrid {
             // 就得重建），新渲染器默认不可编辑——不重设的话，换一次结果集
             // 编辑功能就悄悄没了（看着像"改不了"）。
             //
-            // ⚠️ **长文本列的渲染器不许编辑**（阶段 226）：GTK4 的 TreeView 里
-            //   **单击一个可编辑的格就会弹出行内编辑器**（探针实测，2026-12-12）
-            //   ⇒ 长文本列要是也能编辑，点 ⓘ 会被编辑器抢走、双击也弹不成浮层。
-            //   ⇒ 长文本列改值走**双击的浮层** / **ⓘ 的底部值编辑器**。
-            renderer.set_editable(self.editable.get() && !needs_hint);
+            // ⚠️ **阶段 228：能不能编辑改成「格级」判**（用户 2026-12-13 报：
+            //   「数据库页面，当 **text 类型的列可以完全显示**时，反倒不能编辑
+            //   了，其他列都是可以编辑的」）。
+            //   ⇒ 以前这里是**列级**的（这一列**有可能**被截断 ⇒ 整列不许
+            //   编辑）⇒ 一个短文本列（`created_at` 那种、字明明放得下）就
+            //   **整列**点不开，看着像「text 特殊」。
+            //   ⇒ 现在渲染器上的 editable 只是**总闸**；**每一格**能不能改
+            //   由 `cell_data_func` 按格算（见下面）：放得下 ⇒ 行内可编辑；
+            //   放不下 ⇒ 走 ⓘ / 双击浮层。
+            renderer.set_editable(self.editable.get());
             // ⚠️ **某些列天生不可编辑**（阶段 50：字段表的「操作」列）——
             // 双击它弹个文本框纯属添乱。
             if self.non_editable_cols.borrow().contains(&i) {
@@ -2010,6 +2109,40 @@ impl DbGrid {
             // 缩列宽时不会缩到 GTK 又把它顶回去（fixed sizing 也按它兜底）
             col.set_min_width(MIN_COL);
             col.pack_start(&renderer, true);
+            // ---- 每一格「能不能行内编辑」（阶段 228）----
+            //
+            // ⚠️ **为什么放在 `cell_data_func` 里**：GTK4 的 TreeView 在决定
+            //   「要不要弹行内编辑器」**之前**，会**把被点的那一格的
+            //   cell_data_func 再跑一遍**（GTK 源码 `gtk/deprecated/gtktreeview.c`
+            //   的 `gtk_tree_view_click_gesture_pressed` ⇒
+            //   `gtk_tree_view_column_cell_set_cell_data`）⇒ 在这里按格把
+            //   渲染器的 `editable` 设对，GTK 读到的就是**这一格**的值。
+            //   （`editable` 一变，GTK 还会顺手把渲染器的 `mode` 切成
+            //   EDITABLE / INERT —— 那正是「点这一格能不能弹编辑器」的开关。）
+            //
+            // ⚠️ **别再在渲染器上一次性定死**（阶段 226 那样）：那样「一列里
+            //   只要有一格会被截断」⇒ 整列都点不开 ⇒ 用户 2026-12-13 报的
+            //   就是这个。
+            {
+                let weak = weak.clone();
+                let text_model_col = self.model_col(i) as i32;
+                col.set_cell_data_func(&renderer, move |tvc, cell, model, iter| {
+                    let Some(grid) = weak.upgrade() else { return };
+                    let text: String = model.get(iter, text_model_col);
+                    // ⚠️ **行号 = 模型里的行下标**（= 显示行号，见
+                    //   `rebuild_rows`：模型里就只有可见的那些行）。
+                    let row = model
+                        .path(iter)
+                        .indices()
+                        .first()
+                        .copied()
+                        .unwrap_or(0) as usize;
+                    let editable = grid.cell_inline_editable(row, i, tvc.width(), &text);
+                    if let Some(r) = cell.downcast_ref::<gtk::CellRendererText>() {
+                        r.set_editable(editable);
+                    }
+                });
+            }
             // 必须显式绑定 "text"：GTK4 的 pack_start 不会把某一列的文本喂给
             // 渲染器，不绑就是一片空白（列头还在，看着像"查出来是空的"）。
             //
@@ -2739,19 +2872,19 @@ impl DbGrid {
     /// 允许/禁止编辑单元格。
     pub fn set_editable(&self, on: bool) {
         self.editable.set(on);
-        // ⚠️ **长文本列不许编辑**（阶段 226）：GTK4 里单击可编辑的格就会弹
-        //   行内编辑器 ⇒ 长文本列要是能编辑，ⓘ 和双击浮层都会被它抢走。
-        //   ⇒ 按**显示顺序**取每一列的「留没留 ⓘ 位置」标志（= 长文本列）。
+        // ⚠️ **阶段 228：渲染器上的 editable 现在只是「总闸」**（这个网格
+        //   能不能改数据）；**每一格**能不能行内编辑由 `cell_data_func` 按格算
+        //   （放得下就能改 —— 见 `rebuild_columns` 里的说明）。
+        //   ⇒ 天生不可编辑的列（字段表的「操作」列）仍然关掉。
         let order = self.visible_order();
-        let hint = self.col_hint.borrow();
+        let locked = self.non_editable_cols.borrow();
         for (pos, r) in self.renderers.borrow().iter().enumerate() {
-            let is_hint_col = order
-                .get(pos)
-                .and_then(|orig| hint.get(*orig))
-                .copied()
-                .unwrap_or(false);
-            r.set_editable(on && !is_hint_col);
+            let is_locked = order.get(pos).map(|orig| locked.contains(orig)).unwrap_or(false);
+            r.set_editable(on && !is_locked);
         }
+        // ⚠️ **要重画一遍**：每格的可编辑性是**画的时候**算出来的 ⇒ 总闸变了
+        //   ⇒ 得让网格重画，格级判定才会跟着更新。
+        self.view.queue_draw();
     }
 
     pub fn is_editable(&self) -> bool {
@@ -3540,6 +3673,27 @@ mod tests {
         assert!(!cell_is_truncated(174, 200, true, false));
         // 多行 ⇒ 一行高的格子永远放不下 ⇒ 永远算「看不全」
         assert!(cell_is_truncated(10, 200, false, true));
+    }
+
+    /// **格级「能不能行内编辑」判定**（阶段 228）。
+    ///
+    /// ⚠️ **这条是阶段 228 的核心**：用户 2026-12-13 报「当 text 类型的列
+    ///   **可以完全显示**时，反倒不能编辑了，其他列都是可以编辑的」。
+    ///   ⇒ 以前是**列级**判的 ⇒ 整列都点不开；现在改成**格级**：
+    ///   **放得下的格就能行内改**，放不下的才走 ⓘ / 双击浮层。
+    #[test]
+    fn 放得下的格能行内编辑() {
+        // 放得下 ⇒ 能行内改
+        assert!(cell_is_inline_editable(50, 200, false, false));
+        assert!(cell_is_inline_editable(192, 200, false, false));
+        // 放不下 ⇒ 不能行内改（太窄 ⇒ 走 ⓘ / 双击浮层）
+        assert!(!cell_is_inline_editable(193, 200, false, false));
+        assert!(!cell_is_inline_editable(300, 200, false, false));
+        // 留了 ⓘ 的位置 ⇒ 文字区少 18px ⇒ 更容易放不下
+        assert!(!cell_is_inline_editable(180, 200, true, false));
+        assert!(cell_is_inline_editable(174, 200, true, false));
+        // 多行 ⇒ 一行高的格子永远放不下 ⇒ 不能行内改
+        assert!(!cell_is_inline_editable(10, 200, false, true));
     }
 
     /// **要不要留 ⓘ 的位置**（阶段 225：按「最宽的一格在最窄时放不放得下」判）。

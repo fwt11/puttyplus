@@ -15,6 +15,48 @@
 > ⚠️ **下面的第二节及以后是 2026-10-27 那轮的历史记录**（阶段 19/20 的收尾），
 > 留着是为了别把当时的坑忘了；**当前状态看第一节**。
 
+## 〇之二之二二八、结果表：放得下的 text 格能行内编辑（阶段 228，2026-12-13）
+
+> 用户（贴截图）：「数据库页面，当 **text 类型的列可以完全显示**时，反倒不能编辑了，
+> 其他列都是可以编辑的。」
+
+**① 根因：可编辑性是「列级」的**
+
+- 阶段 226 定的「长文本列的渲染器一律不许编辑」
+  （`renderer.set_editable(editable && !needs_hint)`）⇒ **一列里只要有一格会被
+  截断 ⇒ 整列都点不开**；
+- ⇒ 用户那几列（`email` / `created_at`，类型都显示「文本」）**整列锁死**，而
+  int / bool 列照常能改 ⇒ 看着像「text 特殊」；
+- ⇒ 阶段 225 已把「看不看得全」改成**按列宽判** ⇒ 「这一列**有可能**被截断」
+  这个**列级**判据就过时了。
+
+**② 改成「格级」：这一格的字放得下 ⇒ 就能行内改**
+
+| 位置 | 改动 |
+|---|---|
+| `src/panel/dbgrid.rs` | 新增纯函数 `cell_is_inline_editable` ＋ `DbGrid::cell_fits_width()`（**ⓘ 的判据与「行内可编辑」共用它**）＋ 给文字渲染器挂 `cell_data_func` **按格**设 `editable` ＋ `set_editable()` 改成总闸 ＋ `max_char_px()`（单字宽**上界**：量一次「中」/「W」） |
+| `examples/db_cell_edit_smoke.rs` | **新**冒烟：真点放得下的 text 格 ⇒ 弹行内编辑器 ⇒ 改值回写待保存；放不下的 ⇒ 不弹；双击放不下的 ⇒ 仍能就地展开（**已进 CI 名单**） |
+
+**③ GTK 的抓手（查了 `/home/fwt/workspace/gtk` 的源码，不是猜）**
+
+- `gtk/deprecated/gtktreeview.c` 的 `gtk_tree_view_click_gesture_pressed()`
+  在决定「要不要弹行内编辑器」**之前**会把**被点的那一格**的 `cell_data_func`
+  再跑一遍 ⇒ 在那里按格设 `editable` ⇒ GTK 读到的就是这一格的值；
+  且 `editable` 一变 ⇒ GTK 把渲染器的 `mode` 切成 EDITABLE / INERT
+  ⇒ **截断的格点不动、放得下的格能改**；
+- ⚠️ **预筛必须用字符宽的「上界」**：用下界（4px/字）⇒ 26 个汉字只算出 104px
+  ⇒ **以为放得下** ⇒ 长文本格也弹行内编辑器（冒烟当场抓出来）。
+
+**④ 验证**
+
+| 项 | 结果 |
+|---|---|
+| `cargo test --lib` | **1158 绿** ＋ 1 条**既有**失败（`term::tests::spawn_路径的环境变量接上共享密码通道`，**干净树上也红**，与本次无关） |
+| `cargo check --examples` | 0 错 ✔ |
+| `examples/db_cell_edit_smoke.rs` | ✔（新，已进 CI） |
+| 十四条受影响的冒烟 | 全绿 ✔（db_value / db_hscroll / db_ui / db_empty / db_rowno / db_sqlheight / db_workspace_empty / tree_panel / newmenu / dbfilter / db_narrow / db_wide / dbschema） |
+| ⚠️ **反向验证** | 把「放得下」判成永远不成立 ⇒ 冒烟**当场红**（「text 列里放得下的格点不开行内编辑器」） |
+
 ## 〇之二之二二七、结果表：双击弹出来的编辑区做「轻」（阶段 227，2026-12-13）
 
 > 用户（贴截图）：「双击 text 区域弹出的编辑区域有点太重了吧，参考下 dbx」。
