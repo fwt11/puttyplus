@@ -199,8 +199,16 @@ fn main() {
             .root()
             .and_then(|w| w.downcast::<gtk::Window>().ok())
             .expect("网格应当在窗口里");
-        let winid = win_id("数据库工作台");
-        assert!(!winid.is_empty(), "xdotool 没找到数据库工作台的窗口");
+        // ⚠️ **窗口名必须用 ASCII**（阶段 233 修 CI 红灯）：
+        //   xdotool 是按**窗口名**找窗口的，而 X11 的 `WM_NAME` 用的是
+        //   **当前 locale 的编码** ⇒ CI 容器是 **C locale** ⇒ 中文标题
+        //   **存不进去** ⇒ xdotool 搜不到 ⇒ 这两个冒烟在 CI 上必红
+        //   （2026-12-13 实测：本地 `LC_ALL=C` 跑同样报「没找到窗口」）。
+        //   ⇒ 这里给测试窗口起一个 **ASCII** 的名字，再按它搜。
+        win.set_title(Some("pp-db-value-smoke"));
+        pump(200);
+        let winid = win_id("pp-db-value-smoke");
+        assert!(!winid.is_empty(), "xdotool 没找到测试窗口");
         println!("窗口 id = {winid}");
 
         // ---- 长文本那一格的位置（控件坐标 → 窗口坐标）----

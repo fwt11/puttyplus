@@ -328,10 +328,16 @@ mod tests {
     fn windows_形态_从_bin_的上一级找_share() {
         let exe = p(r"C:\Program Files\PuTTYPlus\bin\puttyplus.exe");
         let got = font_dir_candidates(Some(&exe), None);
+        // ⚠️ **比较前必须把分隔符归一**：Windows 上 `Path::parent()` 保留的是
+        //   **反斜杠**（`C:\Program Files\PuTTYPlus\share\puttyplus\fonts`），
+        //   Linux 上是**正斜杠** ⇒ 写死一种分隔符 ⇒ 另一个平台必红
+        //   （2026-12-13 第一次发版就被 Windows CI 逮到）。
+        let norm = |s: &str| s.replace('\\', "/");
         assert!(
-            got.iter()
-                .any(|d| d.to_string_lossy().contains("Program Files/PuTTYPlus/share")
-                    && d.to_string_lossy().contains("puttyplus/fonts")),
+            got.iter().any(|d| {
+                let t = norm(&d.to_string_lossy());
+                t.contains("Program Files/PuTTYPlus/share") && t.contains("puttyplus/fonts")
+            }),
             "Windows 形态要能找到 share/puttyplus/fonts，实际：{got:?}"
         );
     }

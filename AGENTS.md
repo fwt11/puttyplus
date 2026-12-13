@@ -226,6 +226,15 @@ bash tools/clean_build.sh        # ⭐ 回收构建产物（examples/incremental
   `CARGO_HOME=/opt/rust/cargo` 是用 `$GITHUB_ENV` 固定到后续步骤的）。
 - 冒烟与单测跑的是 **debug**（`cargo test --lib` / `cargo run --example`），
   慢的时候可以并行，**不能拿 debug 代替 release 交付**。
+- ⚠️ **GUI 冒烟里用 xdotool 按窗口名找窗口 ⇒ 窗口名必须是 ASCII**
+  （2026-12-13 踩过，CI 红了两个）：X11 的 `WM_NAME` 用的是**当前 locale 的
+  编码** ⇒ **CI 容器是 C locale** ⇒ **中文窗口名存不进去** ⇒
+  `xdotool search --name 数据库工作台` 搜不到 ⇒ 冒烟在 CI 上必红，
+  而在开发机（`LANG=zh_CN.UTF-8`）却是绿的 ⇒ **本地全绿也发现不了**。
+  ⇒ 冒烟自己给窗口起一个 **ASCII** 名（如 `pp-db-value-smoke`）再按它搜。
+  ⚠️ 还没改的同类：`ghostty_scroll_smoke` / `ghostty_select_smoke` /
+  `modal_pick_smoke`（后者的窗口名是**应用**的中文对话框标题，冒烟改不了
+  ⇒ 真要进 CI 得先给应用加一个 ASCII 的可测试标题）。
 
 打包：`debian/` 是标准 Debian 打包目录（MIT）。改 `Cargo.toml` 的
 GTK/VTE 特性（`v4_18` / `v0_80`）后要同步 `debian/control` 的版本下限，

@@ -314,4 +314,18 @@
 - [x] 阶段 233：**发版 v0.9.17**（版本号三处一致 ＋ `cli_contract_check` 73 条
       全过 ＋ 发布说明 `docs/发布说明/v0.9.17.md` 已写好）
       ⇒ ⚠️ **本地那个 `v0.9.16` tag 不推**（它那一版的树里 CI 一直是红的）
+- [x] 阶段 233：**修 v0.9.17 那次发版的 CI 红灯**（三处，同一个根因两族）：
+  ① **Windows 单测红**（我自己写的 `visual_assets::tests::windows_形态…`）：
+     断言里写死了**正斜杠**，而 Windows 上 `Path::parent()` 保留**反斜杠**
+     ⇒ 比较前把分隔符归一（`Path` 的 `PartialEq` 是按**分量**比的 ⇒
+     其它几个路径断言本来就跨平台 ✓）。
+  ② **Linux GUI 冒烟红**（`db_value_smoke` / `db_cell_edit_smoke`，阶段 227–232
+     带来的那两个）：**CI 容器是 C locale** ⇒ 中文窗口名进不了 `WM_NAME`
+     ⇒ xdotool 搜不到 ⇒ 冒烟报「没找到数据库工作台的窗口」。
+     ⇒ 冒烟改用 **ASCII 窗口名**（`pp-db-value-smoke` / `pp-db-cell-edit-smoke`）。
+     ⚠️ 本机 `LANG=zh_CN.UTF-8` ⇒ **本地全绿、只有 CI 红** ⇒ 已用
+     `LC_ALL=C` 在本地复现并复验通过。
+  ③ Release 那次：**Linux 两个架构的构建本来就绿**，只有 Windows 那个 job 红
+     ⇒ 「建 Release 并上传资产」被跳过 ⇒ **GitHub 上没有 v0.9.17 的 Release**
+     ⇒ 重打 tag 不会让任何已下载的包对不上。
 
