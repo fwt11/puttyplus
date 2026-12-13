@@ -9182,6 +9182,13 @@ fn open_cell_expand(tab: &Rc<ResultTab>, row: usize, col: usize, rect: gdk::Rect
     let editable = tab.grid.is_editable();
     tv.set_editable(editable);
     tv.set_cursor_visible(editable);
+    // ⚠️ **能改的编辑器用「内容面」（白），只读的留块面（灰）**（阶段 230）：
+    //   灰块面在本程序里 = 只读内容 ⇒ 灰 ⇒ 看着像**被禁用**
+    //   （用户 2026-12-13：「灰色的编辑器感觉怪怪的，灰色一般是表示禁用吧」）
+    //   ⇒ **灰 = 只读、白 = 能改**。
+    if editable {
+        tv.add_css_class("pp-value-input");
+    }
     tv.set_top_margin(4);
     tv.set_bottom_margin(4);
     tv.set_left_margin(4);
@@ -9199,6 +9206,8 @@ fn open_cell_expand(tab: &Rc<ResultTab>, row: usize, col: usize, rect: gdk::Rect
 
     let sw = gtk::ScrolledWindow::new();
     sw.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
+    // ⚠️ **滚动容器的底色跟着正文**（阶段 230）：正文改白 ⇒ 四周别露灰。
+    sw.add_css_class("pp-value-scroll");
     sw.set_size_request(w, h);
     sw.set_child(Some(&tv));
     body.append(&sw);

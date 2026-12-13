@@ -285,6 +285,36 @@ fn main() {
         println!("编辑中点别处 ⇒ 被点的那格立刻选中 ✓");
 
 
+        // ================= ⑤ **可编辑的值编辑器不许是灰块面** =================
+        //
+        // ⚠️ **用户 2026-12-13**：「灰色的编辑器感觉怪怪的，灰色一般是表示禁用吧？」
+        // ⇒ 灰块面在本程序里 = 「一块**只读**的内容」⇒ 灰 ⇒ 看着像被禁用
+        // ⇒ **能改的时候用内容面（白）**，只读的仍留灰 ⇒ 灰 = 只读、白 = 能改。
+        //
+        // ---- 点第 1 行（长文本 ⇒ 有 ⓘ）右侧的 ⓘ ⇒ 底部值编辑器 ----
+        let tcol = grid.view.columns()[2].clone();
+        let tpath = gtk::TreePath::from_indices(&[1]);
+        let tarea = grid.view.background_area(Some(&tpath), Some(&tcol));
+        let (twx, twy) = grid
+            .view
+            .convert_bin_window_to_widget_coords(tarea.x(), tarea.y());
+        let (hint_tx, hint_ty) = grid
+            .view
+            .translate_coordinates(
+                &win,
+                twx as f64 + tarea.width() as f64 - 9.0,
+                twy as f64 + tarea.height() as f64 / 2.0,
+            )
+            .expect("换算坐标失败");
+        click_at(&winid, hint_tx, hint_ty);
+        pump(800);
+        let tpanel = dbui::result_value_panel_now(&panel.st, tidx).expect("应当能拿到值编辑器");
+        assert!(tpanel.is_shown(), "点了 ⓘ 底部的「值编辑器」没出来");
+        assert!(
+            tpanel.editor_is_input_face(),
+            "**可编辑的值编辑器还是灰块面**（看着像被禁用 —— 用户 2026-12-13 反馈）"
+        );
+        println!("可编辑的值编辑器用内容面（白），不再像被禁用 ✓");
         println!("\n全部通过 ✓");
         let _ = std::fs::remove_file(&db_ini);
         println!("db_cell_edit_smoke: OK");

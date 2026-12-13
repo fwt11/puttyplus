@@ -119,6 +119,8 @@ impl ValuePanel {
         let editor_sw = gtk::ScrolledWindow::new();
         editor_sw.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
         editor_sw.set_vexpand(true);
+        // ⚠️ **滚动容器的底色跟着正文**（阶段 230）：正文改白 ⇒ 四周别露灰。
+        editor_sw.add_css_class("pp-value-scroll");
         editor_sw.set_child(Some(&editor));
 
         let notebook = gtk::Notebook::new();
@@ -303,6 +305,15 @@ impl ValuePanel {
         // ---- 值编辑器页：全文 ----
         self.editor.buffer().set_text(&cell.value);
         self.editor.set_editable(editable);
+        // ⚠️ **能改的编辑器用「内容面」（白），只读的留块面（灰）**
+        //   （用户 2026-12-13：「灰色的编辑器感觉怪怪的，灰色一般是表示禁用吧」
+        //   ⇒ 灰块面在本程序里 = 只读内容 ⇒ 灰 ⇒ 看着像被禁用）
+        //   ⇒ **灰 = 只读、白 = 能改**，一眼分得清。
+        if editable {
+            self.editor.add_css_class("pp-value-input");
+        } else {
+            self.editor.remove_css_class("pp-value-input");
+        }
         self.btn_set_null.set_sensitive(editable);
         self.btn_apply.set_sensitive(editable);
         *self.cell.borrow_mut() = Some(cell);
@@ -328,6 +339,15 @@ impl ValuePanel {
     /// 编辑框里的内容（测试钩子）。
     pub fn value_text(&self) -> String {
         self.editor_text()
+    }
+
+    /// 编辑框现在是不是「**能改**」的面（阶段 230）。
+    ///
+    /// ⚠️ **为什么要有这个钩子**：能改 = 内容面（白）、只读 = 块面（灰）
+    ///   ⇒ 灰 ⇒ 看着像**被禁用**（用户 2026-12-13 反馈）⇒ 这条断言守住
+    ///   「可编辑时必须换面」。
+    pub fn editor_is_input_face(&self) -> bool {
+        self.editor.has_css_class("pp-value-input")
     }
 
     /// 当前显示的格子（测试钩子）。
