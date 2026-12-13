@@ -90,7 +90,10 @@ fn main() {
         unsafe { std::env::set_var("PUTTYPLUS_DB_INI", &db_ini) };
 
         let panel = SftpPanel::new(&ConnOptions::default());
-        panel::on_open_db(&panel.st);
+        // ⚠️ **阶段 222**：入口 on_open_db 改成「这个会话没有按会话存的
+        //   数据库连接 ⇒ 打开**全局清单**窗口」（不再直接开工作台）⇒ 这里要的
+        //   是**工作台本身** ⇒ 直接 dbui::ensure 建它（不连库）。
+        puttyplus::panel::dbui::ensure(&panel.st);
         pump(400);
 
         // 存一条连接配置 + 切到「已连接」状态（走**首页那颗「执行历史」**那条路）

@@ -380,7 +380,10 @@ fn main() {
     *panel.st.sub_tabs.borrow_mut() = Some(panel::subtabs::SubTabs::new());
     pump(200);
 
-    panel::on_open_db(&panel.st);
+    // ⚠️ **阶段 222**：入口 on_open_db 改成「这个会话没有按会话存的
+    //   数据库连接 ⇒ 打开**全局清单**窗口」（不再直接开工作台）⇒ 这里要的
+    //   是**工作台本身** ⇒ 直接 dbui::ensure 建它（不连库）。
+    puttyplus::panel::dbui::ensure(&panel.st);
     puttyplus::panel::dbui::mount_for_test(&panel.st);
     pump(400);
     let db_open = panel.st.db_ui.borrow().is_some();
@@ -624,6 +627,28 @@ fn main() {
             "表达式被当字符串存了：{}",
             sqls[0]
         );
+
+        // ⚠️ **阶段 226**：改过的格子**不用进「编辑模式」也算「有待保存的改动」**
+        //   ⇒ 关数据库页签时会弹「有未保存的工作」确认框（这是**对**的行为：
+        //   改动没存就关 ⇒ 得先问一句）。
+        //   ⇒ 这里走真按钮把它**放弃掉**，免得后面关页签被弹框卡住。
+        let (_i, _d, cells) = puttyplus::panel::dbui::grid_pending(&panel.st, tidx);
+        assert_eq!(
+            cells, 1,
+            "改了一格却没算成「待保存的改动」（阶段 226 起不用进编辑模式也算）"
+        );
+        puttyplus::panel::dbui::click_discard(&panel.st, tidx);
+        pump(200);
+        let (_i2, _d2, cells2) = puttyplus::panel::dbui::grid_pending(&panel.st, tidx);
+        assert_eq!(cells2, 0, "点了「放弃修改」，改动却还在");
+        // 别的页签也可能有改动（关页签的确认框是**全局**算的）⇒ 一并清掉
+        for idx in 0..8 {
+            let (ins, del, c) = puttyplus::panel::dbui::grid_pending(&panel.st, idx);
+            if ins + del + c > 0 {
+                puttyplus::panel::dbui::click_discard(&panel.st, idx);
+            }
+        }
+        pump(200);
     }
 
     eprintln!("P4.1 sub tab begin");
@@ -636,7 +661,10 @@ fn main() {
         assert!(sub.close_page(tab_id), "关数据库页签失败");
         assert!(!sub.has(tab_id), "页签还在 notebook 里");
         // 再点「数据库」要能重新挂回来（否则用户看到的是"点了没反应"）
-        panel::on_open_db(&panel.st);
+        // ⚠️ **阶段 222**：入口 on_open_db 改成「这个会话没有按会话存的
+        //   数据库连接 ⇒ 打开**全局清单**窗口」（不再直接开工作台）⇒ 这里要的
+        //   是**工作台本身** ⇒ 直接 dbui::ensure 建它（不连库）。
+        puttyplus::panel::dbui::ensure(&panel.st);
         puttyplus::panel::dbui::mount_for_test(&panel.st);
         pump(200);
         let new_id = panel.st.db_ui.borrow().as_ref().unwrap().tab_id.get();

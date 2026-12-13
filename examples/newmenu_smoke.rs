@@ -147,7 +147,11 @@ fn main() {
         newmenu::build_menu(NewEntry::TopBar, &vb, NewCtx::empty(), |_| {});
         let items = NewEntry::TopBar.items();
         for (b, it) in buttons_in(&vb).iter().zip(items.iter()) {
-            let want = it.scope != puttyplus::topmenus::NewScope::Session;
+            // ⚠️ **按动作逐个写死期望**（**别从 scope 推**）：阶段 222 起
+            //   「连接数据库…」打开的是**全局清单**（没会话也能管清单）
+            //   ⇒ 它虽然 scope 仍写着 Session，**没有会话时也必须可用**。
+            //   （之前这里按 scope 推 ⇒ 阶段 222 之后这条一直是红的。）
+            let want = matches!(it.action, "new" | "import" | "new_db");
             check!(
                 &format!(
                     "没有会话时「{}」{}",
@@ -252,9 +256,10 @@ fn main() {
             labels == want,
             format!("{labels:?} vs {want:?}")
         );
-        // 没有会话 ⇒ 会话内的项应当是灰的
+        // 没有会话 ⇒ **会话内的**项应当是灰的（「连接数据库…」除外：
+        // 阶段 222 起它是**全局清单**，没会话也能管 ⇒ 必须可用）。
         for (b, it) in btns.iter().zip(NewEntry::Sidebar.items().iter()) {
-            if it.scope == puttyplus::topmenus::NewScope::Session {
+            if matches!(it.action, "new_term" | "docker") {
                 check!(
                     &format!("没有会话时侧栏「{}」置灰", it.label),
                     !b.is_sensitive(),
@@ -355,7 +360,9 @@ fn main() {
             .collect();
         check!(
             "子标签菜单 = 会话内的三项",
-            labels == vec!["新建终端", "新建数据库连接…", "容器…"],
+            // ⚠️ **阶段 222**：「新建数据库连接…」改叫「连接数据库…」（它开的是
+            //   **全局清单**，不再是「给当前会话建一条」）⇒ 文案跟着改。
+            labels == vec!["新建终端", "连接数据库…", "容器…"],
             format!("{labels:?}")
         );
         // 有会话 ⇒ 三项都该能点

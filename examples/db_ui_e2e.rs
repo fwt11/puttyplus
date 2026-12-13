@@ -884,7 +884,7 @@ fn main() {
         let n0 = before[0].1.len();
         println!("[3.9] 插入前行数：{n0}（探针 id = {probe_id}）");
 
-        // 插入一行（会自动开事务，事务开好后这一行才出现）
+        // 插入一行（⚠️ **阶段 226**：不再开事务 ⇒ 这一行**立刻**出现）
         //
         // ⚠️ **轮询等，不要固定 sleep**：远端 SSH + 真库，回包慢的时候
         // 固定等待会读到"还没插进去"的网格 → 假失败。
@@ -914,7 +914,9 @@ fn main() {
         // **为什么现在才钉住**：这段流程以前全走 `grid_save` 这个**测试钩子
         // 直接调内部函数**，**从来不点真实按钮**——按钮一直是灰的，钩子照样
         // 跑通，所以这个 bug 一直没被发现。
-        let Some((btn_edit, btn_save, btn_discard)) = dbui::edit_toolbar_buttons(&st, 0) else {
+        // ⚠️ **阶段 226**：没有「进入编辑模式」按钮了（打开表就能改）⇒
+        //   工具条上只剩「保存修改 / 放弃修改」两颗。
+        let Some((btn_save, btn_discard)) = dbui::edit_toolbar_buttons(&st, 0) else {
             panic!("拿不到编辑工具栏的按钮");
         };
         assert!(
@@ -924,10 +926,6 @@ fn main() {
         assert!(
             btn_discard.is_sensitive(),
             "「放弃修改」按钮是**禁用**的 —— 改了数据点不动（用户 2026-10-28 报的）"
-        );
-        assert!(
-            !btn_edit.is_visible(),
-            "进了编辑模式就不该再显示「编辑」按钮"
         );
         println!("[3.9.1.1] 保存/放弃按钮可点：save={} discard={}",
             btn_save.is_sensitive(), btn_discard.is_sensitive());

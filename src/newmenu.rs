@@ -98,7 +98,7 @@ pub fn run(action: &str) {
 fn run_in_ctx(tabs: &std::rc::Rc<Tabs>, st: Option<&std::rc::Rc<PanelState>>, action: &str) {
     match action {
         "new" => new_connection(tabs, st),
-        "new_term" => new_terminal(tabs),
+        "new_term" => new_terminal(tabs, st),
         "new_db" => open_db_manager(tabs, st),
         // ⚠️ **容器页**（阶段 141）：挂在**当前这条连接**上（复用它的 SSH
         //   连接开 exec 通道）⇒ 跟「新建数据库连接」一样要 `st`。
@@ -123,12 +123,38 @@ fn new_connection(tabs: &std::rc::Rc<Tabs>, st: Option<&std::rc::Rc<PanelState>>
     crate::connmgr::ui_new_connection(parent.as_ref(), move |o| t.open(&o));
 }
 
-/// 在**当前会话**里新建一个终端页。
-fn new_terminal(tabs: &std::rc::Rc<Tabs>) {
-    let Some(page) = tabs.current_page_widget() else {
+/// 在**当前会话**里新建一个终端页（阶段 223：**先问一句去哪儿**）。
+///
+/// ⚠️ **先问一句**：用户要「当前服务器」还是「**通过当前连接**连到别的服务器」
+///   ⇒ 弹一个二选一的对话框（默认项 = 当前服务器 ⇒ 回车即开，与老行为一致）。
+///
+/// ⚠️ **对话框只有一份实现**（阶段 223）：顶栏按钮 / 「+」菜单 / 子标签栏「+」
+///   全走这里 ⇒ 同一个动作不会两套行为。
+fn new_terminal(tabs: &std::rc::Rc<Tabs>, st: Option<&std::rc::Rc<PanelState>>) {
+    let Some(st) = st else {
         return;
     };
-    tabs.new_term_page(&page);
+    let parent = st.topwin();
+    // ⚠️ **当前会话的密码**（会话期存着的）⇒ 开跳板时能直接复用，
+    //   不用再问一遍（问密码走的是终端那套流程）。
+    let pw = st.pw.borrow().as_ref().map(|p| p.to_string());
+    let t = tabs.clone();
+    let st2 = std::rc::Rc::clone(st);
+    crate::jumpterm::open_dialog(
+        parent.as_ref(),
+        &st.opts,
+        pw,
+        std::rc::Rc::new(move |pick| {
+            // ⚠️ **落在这个会话里**（不是「当前页」——那可能不是同一个会话）。
+            let Some(page) = t.page_of_session(&st2) else {
+                return;
+            };
+            match pick {
+                crate::jumpterm::Pick::Current => t.new_term_page(&page),
+                crate::jumpterm::Pick::Target(opts) => t.new_term_page_with_opts(&page, opts),
+            }
+        }),
+    );
 }
 
 /// 打开**数据库清单**窗口（阶段 222：清单是全局一份，不绑会话）。

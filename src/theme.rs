@@ -1717,6 +1717,27 @@ popover.pp-menu > contents {
   box-shadow: none;
 }
 .pp-menu-body { min-width: 236px; }
+/* ---------------- 单元格的「原地膨胀」编辑区（阶段 227） ----------------
+   双击长文本格弹出来的编辑区**不是一张卡片**，而是「那一格长大了一点」：
+   细边、小圆角、无阴影、内边距收紧；动作按钮是小字平铺（默认按钮又高又带
+   边框 ⇒ 一排四个摆在那儿就是「重」）。
+   ⚠️ **别把 box-shadow 写回来**（GTK4 把它画成不透明黑块，见上面那段）。 */
+popover.pp-cell-overlay, popover.pp-cell-overlay.background {
+  background-color: @pp_panel;
+  border: none;
+  box-shadow: none;
+}
+popover.pp-cell-overlay > contents {
+  background-color: @pp_panel;
+  border: 1px solid @pp_border;
+  border-radius: 4px;
+  padding: 4px;
+  box-shadow: none;
+}
+/* ⚠️ **阶段 231：浮层里那排小字按钮（pp-cell-action）的样式删了**——
+   浮层现在**只剩编辑器**（提交＝Enter / 取消＝Esc）⇒ 那排按钮没了 ⇒
+   样式也一起撤（别留死 CSS）。 */
+label.pp-cell-title { font-size: 0.85em; }
 button.pp-menu-item {
   background-color: transparent;
   background-image: none;
@@ -2062,6 +2083,21 @@ textview {
   background-color: @pp_block;
   border-radius: 8px;
 }
+/* ---- 值编辑器：一个**能打字**的字段（阶段 230）----
+   ⚠️ **为什么不用块面（灰）**：块面在本程序里 = 「一块**只读**的内容」
+     （代码 / 日志 / 文件正文）⇒ 值编辑器是**能改的**，却也是灰的 ⇒ 用户
+     看着像**被禁用**（用户 2026-12-13 反馈：「灰色的编辑器感觉怪怪的，
+     灰色一般是表示禁用吧」）。
+   ⇒ **能改的时候用内容面（白）**，**只读的时候仍用块面（灰）** ⇒
+     **灰 = 只读、白 = 能改**，一眼分得清。
+   ⚠️ **放在 `.view` 之后**：TextView 的样式类里含 `view` ⇒ 同为类选择器
+     ⇒ 谁写在后面谁赢（见上面 `.pp-log-block` 那条注释）。 */
+.pp-value-input {
+  background-color: @pp_panel;
+  border-color: @pp_border;
+}
+/* 值编辑器的滚动容器：跟着正文走（不然白正文四周露一圈灰）。 */
+.pp-value-scroll { background-color: @pp_panel; }
 /* ---- 输入面（阶段 175 / UI-08）----
    ⚠️ **为什么单独一个面**：输入框跟面板**分开** ⇒ 一眼看出「这里能打字」。
    ⚠️ **只改 entry / spinbutton**：`.view` 是列表、textview 是编辑器 ⇒
@@ -3604,6 +3640,17 @@ mod tests {
             assert!(
                 css.contains(".pp-log-scroll {\n  background-color: @pp_block;\n  border-radius: 8px;\n}"),
                 "{t:?}：日志块不是「圆角块面」⇒ 跟 Davish 的观感差一层"
+            );
+            // ⚠️ **阶段 230：值编辑器「能改」的时候要用内容面（白）**——
+            //   灰块面在本程序里 = 只读内容 ⇒ 灰 ⇒ 看着像**被禁用**
+            //   （用户 2026-12-13：「灰色的编辑器感觉怪怪的，灰色一般是表示禁用吧」）
+            assert!(
+                css.contains(".pp-value-input {"),
+                "{t:?}：值编辑器没有「能改时用内容面」的规则"
+            );
+            assert!(
+                css.contains(".pp-value-scroll { background-color: @pp_panel; }"),
+                "{t:?}：值编辑器的滚动容器底色不是内容面 ⇒ 白正文四周会露一圈灰"
             );
             // ⚠️ **类选择器之间比的是「谁写在后面」** ⇒ 日志块的类必须在
             //   `.view` 之后（BASE 段）才赢 ⇒ 它必须在 COMPONENTS 段。
