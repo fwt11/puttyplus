@@ -300,7 +300,7 @@ mod tests {
         );
         assert!(
             xml.contains("<dir>/opt/pp/share/puttyplus/fonts</dir>"),
-            "keep 模式**也要**注入随包字体目录：\n{xml}"
+            "keep 模式也要注入随包字体目录：\n{xml}"
         );
     }
 
