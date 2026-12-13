@@ -857,8 +857,38 @@ pub fn current_theme() -> Theme {
 }
 
 /// 当前主题下的注册键，供 settings 使用（读磁盘，仅在切换时用）。
+///
+/// ⚠️ **阶段 223：新装默认固定浅色，老用户不动**。
+/// - **没有 settings.ini** ⇒ 全新安装 ⇒ 默认 [`Theme::Light`]
+///   （跟随系统的话，两端的配色会随各自的系统变 ⇒ 「像两个软件」）；
+/// - **有 settings.ini 但没存过 `ui/theme`** ⇒ 老用户 ⇒ 维持
+///   [`Theme::System`]（不擅自改他的观感）；
+/// - 显式存过 ⇒ 一律按他存的值来。
+///
+/// ⇒ **只读不写**：绝不为了「统一」去改用户的配置文件。
 fn saved_theme() -> Theme {
-    Theme::parse(&crate::settings::get_str("ui", "theme"))
+    default_theme_for(
+        crate::settings::settings_file_exists(),
+        crate::settings::get_str_opt("ui", "theme").as_deref(),
+    )
+}
+
+/// **默认主题的纯逻辑**（不碰磁盘 ⇒ 直接单测）。
+///
+/// ⚠️ `saved` 是「用户存过的 `ui/theme`」：`None` = 从没存过。
+///   ⚠️ 存了但值不认识（老版本写过的怪值）⇒ 走 `Theme::parse` 的兜底
+///   ⇒ 仍是 `System`（**不改老用户的观感**）。
+pub fn default_theme_for(has_settings_file: bool, saved: Option<&str>) -> Theme {
+    match saved {
+        Some(v) => Theme::parse(v),
+        None => {
+            if has_settings_file {
+                Theme::System
+            } else {
+                Theme::Light
+            }
+        }
+    }
 }
 
 use crate::i18n::tr;
@@ -2436,17 +2466,72 @@ fn tokens_for(t: Theme) -> Option<&'static Tokens> {
 
 /// 某主题实际要交给 GTK 的完整 CSS。
 ///
-/// - 显式主题：令牌 + 骨架 + 组件类
+/// - 显式主题：令牌 + 骨架 + 组件类 + **字体规则**
 /// - 跟随系统：系统语义色 + 修复规则 + 组件类（拿不到系统色时 None，
 ///   即完全不注入，保持原来的行为）
 pub fn css_text(t: Theme) -> Option<String> {
     match t {
-        Theme::System => system_tokens().map(|tok| format!("{tok}{FIX}{COMPONENTS}")),
+        Theme::System => system_tokens().map(|tok| {
+            format!(
+                "{tok}{FIX}{}",
+                components_with_mono(t)
+            )
+        }),
         _ => {
             let tk = tokens_for(t)?;
-            Some(format!("{}{}{}", tk.css_block(), BASE, COMPONENTS))
+            Some(format!(
+                "{}{}{}{}",
+                tk.css_block(),
+                BASE,
+                fixed_font_css(),
+                components_with_mono(t)
+            ))
         }
     }
+}
+
+/// **固定主题的字体规则**（阶段 223：跨平台观感一致的关键）。
+///
+/// ⚠️ **为什么必须点名一堆节点类型**：GTK4 的 Adwaita 主题在 `label` 上
+///   就写了 `font-family` ⇒「只在 `window` 上设一次」是**没用**的
+///   （子节点本来会继承，但 `label` 自己被指定了 ⇒ 继承不到）。
+///   ⇒ 这里把**画文字的节点类型**逐个点名。
+///
+/// ⚠️ **不写 `*`**：GTK4 里不是每个节点类型都支持 font 样式类
+///   （`GtkBox` 之类就不支持）⇒ `*` 会刷一堆 GTK-WARNING。
+///
+/// ⚠️ **只在固定主题里加**：`System` 主题承诺「完全跟随系统 GTK 主题」
+///   ⇒ 它的字体也该跟着系统走。
+fn fixed_font_css() -> String {
+    format!(
+        r#"/* ⚠️ 阶段 223：固定主题的界面字体**写死**成随包那一套（Noto Sans +
+   Noto Sans CJK SC）⇒ Linux 与 Windows 的字宽、行高、换行完全一致。
+   ⚠️ 逗号是**回退链**：西文用 Noto Sans，汉字用它没有的字形 ⇒ 落到
+      Noto Sans CJK SC（不是系统的中文字体！）⇒ 这正是「不依赖系统字体」
+      的关键。 */
+label, entry, textview, treeview, button, checkbutton, radiobutton,
+menubutton, modelbutton, menuname, menuitem {{
+  font-family: {ui};
+}}
+"#,
+        ui = crate::visual_assets::UI_FAMILY
+    )
+}
+
+/// 组件类（把等宽字体族按主题替换掉）。
+///
+/// ⚠️ **为什么按主题替换**：`System` 主题要用**系统的**等宽字体
+///   （`monospace`），固定主题要用**随包的那款** ⇒ 组件类里写占位，
+///   在这里按主题替换。
+///
+/// ⚠️ 组件类里凡是要等宽字体的地方（键帽、技术值、计数）**统一**用
+///   `font-family: monospace;` 这一种写法 ⇒ 替换时不会漏。
+fn components_with_mono(t: Theme) -> String {
+    let mono = match t {
+        Theme::System => "monospace",
+        _ => crate::visual_assets::MONO_FAMILY,
+    };
+    COMPONENTS.replace("font-family: monospace;", &format!("font-family: {mono};"))
 }
 
 /// **间距尺度**（阶段 175 / UI-08，治 P2-2）。
@@ -3654,6 +3739,72 @@ mod tests {
                 "{t:?}：又写回了 `treeview.view cell` 规则（GTK 4.18 里没有这个节点 ⇒ 空转）"
             );
         }
+    }
+
+    /* ---------------- 阶段 223：跨平台观感统一 ---------------- */
+
+    /// **固定主题必须写死随包字体族** —— 这是「两端看起来是同一个软件」的核心。
+    #[test]
+    fn 固定主题的_css_里有_明确的字体族() {
+        for t in [Theme::Light, Theme::Dark, Theme::HighContrast] {
+            let css = css_text(t).expect("固定主题有 CSS");
+            assert!(
+                css.contains(crate::visual_assets::UI_FAMILY),
+                "{t:?}：缺界面字体族 {:?}",
+                crate::visual_assets::UI_FAMILY
+            );
+            assert!(
+                css.contains(crate::visual_assets::MONO_FAMILY),
+                "{t:?}：缺等宽字体族 {:?}",
+                crate::visual_assets::MONO_FAMILY
+            );
+        }
+    }
+
+    /// **`System` 主题不许被随包字体污染** —— 它承诺「完全跟随系统」。
+    #[test]
+    fn 跟随系统_不注入随包字体族() {
+        // ⚠️ 没有显示服务时 `system_tokens()` 是 None ⇒ 这条测不了，跳过。
+        let Some(css) = css_text(Theme::System) else {
+            return;
+        };
+        assert!(
+            !css.contains("Noto Sans CJK SC"),
+            "「跟随系统」不该用随包字体（它要跟着系统走）"
+        );
+        assert!(
+            css.contains("font-family: monospace;"),
+            "「跟随系统」的技术值应当用系统的等宽字体"
+        );
+    }
+
+    /// **等宽场景不许再写 `monospace`**（固定主题下它会落到平台默认等宽字体
+    /// ⇒ 两端不一致）。
+    #[test]
+    fn 固定主题里_不许残留_monospace() {
+        for t in [Theme::Light, Theme::Dark, Theme::HighContrast] {
+            let css = css_text(t).expect("固定主题有 CSS");
+            assert!(
+                !css.contains("font-family: monospace;"),
+                "{t:?}：还有 `monospace` ⇒ 那个会落到平台默认等宽字体 ⇒ 两端不一致"
+            );
+        }
+    }
+
+    /// **新装默认浅色，老用户维持跟随系统**（阶段 223 的拍板口径）。
+    #[test]
+    fn 新装默认浅色_老用户不动() {
+        // 全新安装：没有 settings.ini，也没存过主题
+        assert_eq!(default_theme_for(false, None), Theme::Light);
+        // 老用户：有 settings.ini，但从来没碰过主题
+        assert_eq!(default_theme_for(true, None), Theme::System);
+        // 显式存过的，一律按他存的来
+        assert_eq!(default_theme_for(false, Some("dark")), Theme::Dark);
+        assert_eq!(default_theme_for(true, Some("light")), Theme::Light);
+        assert_eq!(default_theme_for(true, Some("system")), Theme::System);
+        assert_eq!(default_theme_for(true, Some("contrast")), Theme::HighContrast);
+        // 存了但值不认识 ⇒ 仍旧是跟随系统（**不改老用户观感**）
+        assert_eq!(default_theme_for(true, Some("看不懂")), Theme::System);
     }
 
 }

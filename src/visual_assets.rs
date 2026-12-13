@@ -209,6 +209,37 @@ pub fn fonts_complete() -> bool {
     font_files().len() == FONT_FILES.len()
 }
 
+thread_local! {
+    /// 上一次注册的结果（Windows 上才用得上；Linux 上是空的）。
+    static REGISTERED: std::cell::RefCell<Vec<crate::platform::fonts::Registered>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// **随包字体是不是真的能用**（⇒ 可以拿它当默认字体）。
+///
+/// ⚠️ **为什么不能只看「文件在不在」**：文件在 ≠ 字体真的被加载了
+///   （Windows 上 `add_font_file` 可能失败；Linux 上 fontconfig 可能没扫到）。
+///   ⇒ Windows 看**注册结果**，Linux 看**目录齐不齐**（fontconfig 那条路
+///   是「目录给了就一定扫到」）。
+///
+/// ⚠️ **负面对照靠的就是它**：把 `PUTTYPLUS_FONT_DIR` 指到空目录 ⇒
+///   `fonts_complete()` 为假 ⇒ 默认字体退回平台候选 ⇒ 冒烟能观察到
+///   「随包字体没生效」，而**不会**因为本机恰好装了 Noto 就假绿。
+pub fn bundled_fonts_ready() -> bool {
+    if !fonts_complete() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        let reg = REGISTERED.with(|r| r.borrow().clone());
+        !reg.is_empty() && reg.iter().all(|r| r.ok)
+    }
+    #[cfg(not(windows))]
+    {
+        true
+    }
+}
+
 /* ---------------- 启动时装资源 ---------------- */
 
 /// **必须在 GTK 初始化之前**调：把随包资源挂进进程的环境。
@@ -253,7 +284,9 @@ pub fn register_fonts() -> Vec<crate::platform::fonts::Registered> {
     if files.is_empty() {
         return Vec::new();
     }
-    crate::platform::fonts::register_files(&files)
+    let out = crate::platform::fonts::register_files(&files);
+    REGISTERED.with(|r| *r.borrow_mut() = out.clone());
+    out
 }
 
 #[cfg(test)]

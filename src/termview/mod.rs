@@ -171,11 +171,23 @@ pub fn latin_family() -> String {
 
 /// 平台默认的**西文**终端字体。
 ///
+/// ⚠️ **阶段 223：随包字体在位时，一律用随包那款等宽**
+///   （`Noto Sans Mono`）⇒ 两端终端观感一致。
+///   ⇒ 没在位（资源缺失 / 注册失败）才退回**平台候选**。
+pub fn default_latin_family() -> String {
+    if crate::visual_assets::bundled_fonts_ready() {
+        return crate::visual_assets::TERM_LATIN_FAMILY.to_string();
+    }
+    default_latin_family_platform()
+}
+
+/// **平台候选**的西文终端字体（老行为；随包字体没在位时用）。
+///
 /// ⚠️ **Windows 上为什么不是 `Monospace`**：Pango 的 Win32 后端把
 ///   `Monospace` 落到 **Courier New**（又宽又丑——用户 2026-12-08 报
 ///   「win 版本默认的终端字体不好看」）⇒ 换成 Windows 自带的
 ///   **Cascadia / Consolas**（装了就用；都没装才退回 `Monospace`）。
-pub fn default_latin_family() -> String {
+pub fn default_latin_family_platform() -> String {
     #[cfg(windows)]
     {
         for cand in ["Cascadia Mono", "Cascadia Code", "Consolas", "Lucida Console"] {
@@ -196,9 +208,20 @@ pub fn cjk_family() -> Option<String> {
 
 /// 平台默认的**汉字**字体。
 ///
+/// ⚠️ **阶段 223：随包字体在位时用随包那款**（`Noto Sans CJK SC`）
+///   ⇒ 两端终端的汉字字形完全一样（不再一个用微软雅黑、一个用思源黑体）。
+pub fn default_cjk_family() -> Option<String> {
+    if crate::visual_assets::bundled_fonts_ready() {
+        return Some(crate::visual_assets::TERM_CJK_FAMILY.to_string());
+    }
+    default_cjk_family_platform()
+}
+
+/// **平台候选**的汉字字体（老行为；随包字体没在位时用）。
+///
 /// - Windows：**微软雅黑**（`Microsoft YaHei`，Vista 起自带；再退黑体/宋体）；
 /// - 其它：思源黑体 / Noto CJK 那一族（装了就用）。
-pub fn default_cjk_family() -> Option<String> {
+pub fn default_cjk_family_platform() -> Option<String> {
     #[cfg(windows)]
     let cands = [
         "Microsoft YaHei",

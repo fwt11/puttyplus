@@ -38,6 +38,17 @@ fn path() -> PathBuf {
     crate::platform::paths::config_dir().join("settings.ini")
 }
 
+/// 配置文件**存不存在**。
+///
+/// ⚠️ **为什么需要区分「没有配置文件」与「有配置文件但没某个键」**：
+///   阶段 223 的「新装默认浅色主题」要靠它 ——
+///   - **没有 settings.ini** ⇒ 全新安装 ⇒ 默认固定浅色（跨平台观感一致）；
+///   - **有 settings.ini 但没有 `ui/theme`** ⇒ 老用户 ⇒ 维持「跟随系统」，
+///     不动他的观感。
+pub fn settings_file_exists() -> bool {
+    path().is_file()
+}
+
 pub fn columns(remote: bool) -> ColumnsCfg {
     let kf = glib::KeyFile::new();
     if kf
