@@ -244,3 +244,20 @@
       灰色一般是表示禁用吧？」）⇒ 约定 **灰 = 只读、白 = 能改** ＋ 新增
       `.pp-value-input` / `.pp-value-scroll` 两条 CSS ＋ 底部值编辑器与就地
       展开浮层都按可编辑态切面 ＋ 像素对照（白 `(255,255,255)` / 灰 `(244,245,247)`）
+- [x] 阶段 231：**值编辑器与双击浮层「只留一个编辑器」**（用户 2026-12-13 贴截图
+      圈红：「不需要红框里这么多，只需要简单的编辑，同样，双击 text 或 json 类型
+      单元格出来的那个控件也不要有这些东西，否则他们的行为与其他列的行为差得太远
+      用户会疑惑」）⇒ 底部面板**去页签 + 去五颗按钮**、双击浮层**去按钮行** ⇒
+      两处都只剩「标题行 + 编辑区」＋ **Enter 提交 / Shift+Enter 换行 / Esc 取消**
+- [x] 阶段 231：「复制 SQL 条件」从面板挪进**网格右键菜单**（新增
+      `GridMenuAction::CopySqlCondition`）⇒ 面板瘦身**功能一个不丢**
+- [x] 阶段 231：GTK 抓手（探针实测）：GTK4 `Widget` 无 `key-press-event` ⇒ 用
+      `gtk::EventControllerKey`；`GtkTextView` 自带 key 控制器 ⇒ **后加的先派发**
+      （`g_list_prepend`）⇒ 后挂的控制器能抢在前面 ⇒ Stop 拦得住「Enter 插换行」
+- [x] 阶段 231：单测 4 条（Enter=提交 / Shift+Enter=换行 / Esc=取消 / 别的键不管）
+      ＋ 冒烟 `db_value_smoke` 改写（无按钮 / 无页签 / 有提示 / 浮层回车提交 /
+      底部面板回车提交）＋ `grid_header_smoke` 加期望「复制 SQL 条件」
+- [x] 阶段 231：**反向验证两条**：「Enter＝提交」判坏 ⇒ 红在「回车提交后浮层没收
+      起来」；偷偷塞回「复制值」按钮 ⇒ 红在「底部面板里还有「复制值」按钮」
+- [x] 阶段 231：台账同步（`AGENTS.md` / `RESUME.md` / `docs/功能说明-内部.md` /
+      `tools/DBX_PLAN.md` / `session-trail/{PROJECT,DECISIONS,TASKS}.md`）

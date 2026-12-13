@@ -1695,20 +1695,9 @@ popover.pp-cell-overlay > contents {
   padding: 4px;
   box-shadow: none;
 }
-button.pp-cell-action {
-  background-color: transparent;
-  background-image: none;
-  border: none;
-  border-radius: 4px;
-  padding: 1px 7px;
-  /* ⚠️ **高度跟着字号走**（别写死 px：中文 fallback 字体的行高会被削掉，
-     见上面 .pp-menu-item 那段「削字」的坑）。 */
-  min-height: 1.8em;
-  font-size: 0.92em;
-  color: @pp_dim;
-}
-button.pp-cell-action:hover { background-color: @pp_hover; color: @pp_fg; }
-button.pp-cell-action:active { background-color: mix(@pp_fg, @pp_panel, 0.16); }
+/* ⚠️ **阶段 231：浮层里那排小字按钮（pp-cell-action）的样式删了**——
+   浮层现在**只剩编辑器**（提交＝Enter / 取消＝Esc）⇒ 那排按钮没了 ⇒
+   样式也一起撤（别留死 CSS）。 */
 label.pp-cell-title { font-size: 0.85em; }
 button.pp-menu-item {
   background-color: transparent;

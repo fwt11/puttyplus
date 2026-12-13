@@ -3358,14 +3358,15 @@ fn build_result_tab(st: &Rc<PanelState>, ui: &DbUi, title: &str) -> Rc<ResultTab
             open_cell_expand(&tab, row, col, rect);
         }));
     }
-    // 底部面板的动作（改网格 / 拼 SQL 要网格与连接 ⇒ 面板做不了 ⇒ 抛到这里）
+    // 底部面板的动作（改网格要网格上下文 ⇒ 面板做不了 ⇒ 抛到这里）
     {
         let weak_tab = Rc::downgrade(&tab);
         tab.value_panel.set_hook(Rc::new(move |action, cell| {
             let Some(tab) = weak_tab.upgrade() else { return };
             handle_value_action(&tab, action, cell);
         }));
-        tab.value_panel.set_clipboard(tab.grid.view.clipboard());
+        // ⚠️ **阶段 231**：面板**不再有剪贴板按钮**（复制单元格 / 复制列名 /
+        //   复制 SQL 条件都在**网格右键菜单**里）⇒ 这里不用再给剪贴板。
     }
 
     // 「隐藏此列」（阶段 46）：网格只管"用户点了隐藏"，**落盘由这里做**
@@ -9093,6 +9094,11 @@ fn handle_grid_menu(
             open_gen_value_dialog(st, ui, tab, row, col)
         }
         dbgrid::GridMenuAction::Transpose => open_transpose_window(st, ui, tab),
+        // ⚠️ **阶段 231**：原先这个动作只挂在**底部值编辑器**的按钮上 ⇒
+        //   面板瘦身（只剩编辑器）后按钮没了 ⇒ 挪进**网格右键菜单**。
+        dbgrid::GridMenuAction::CopySqlCondition { row, col } => {
+            copy_sql_condition(tab, row, col)
+        }
     }
 }
 
@@ -9117,10 +9123,11 @@ fn open_value_panel(tab: &Rc<ResultTab>, row: usize, col: usize) {
         col_name,
         value,
     };
-    let detail = detail_cell_rows(tab, row, col);
     let editable = tab.grid.is_editable();
-    tab.value_panel.show_cell(cell, detail, editable);
-    tab.value_panel.focus_value_tab();
+    // ⚠️ **阶段 231**：面板**只剩「标题行 + 编辑器」** ⇒ 不再传详情行、
+    //   也不再切页签（「单元格详情」在**网格右键菜单**里另有入口：
+    //   「单元格详情…」窗口，本来就有）。
+    tab.value_panel.show_cell(cell, editable);
     // ⚠️ **要等一帧再挪分隔条**：面板刚显示出来时 Paned 还没重新分配，
     //   这时算高度会拿到旧值。
     let paned = tab.value_paned.clone();
@@ -9212,7 +9219,12 @@ fn open_cell_expand(tab: &Rc<ResultTab>, row: usize, col: usize, rect: gdk::Rect
     sw.set_child(Some(&tv));
     body.append(&sw);
 
-    // ---- 动作行：左边「列名 · 第 N 行」（**不单独占一行**），右边小字按钮 ----
+    // ---- 标题行：左边「列名 · 第 N 行」，右边**一行小字提示**（阶段 231）----
+    //
+    // ⚠️ **阶段 231：这一行的按钮全撤**（用户：「双击 text 或 json 类型单元格
+    //   出来的那个控件也不要有这些东西，否则他们的行为与其他列的行为差得太远
+    //   用户会疑惑」）⇒ 提交＝**Enter**、取消＝**Esc** ⇒ 与行内编辑同一套
+    //   手感（别的列就是「打完回车就生效」）。
     let bar = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     let title = gtk::Label::new(Some(&trf!(
         "{col} · 第 {row} 行",
@@ -9227,55 +9239,62 @@ fn open_cell_expand(tab: &Rc<ResultTab>, row: usize, col: usize, rect: gdk::Rect
     let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     spacer.set_hexpand(true);
     bar.append(&spacer);
-    let btn_copy = flat_cell_button(tr("复制值"));
-    // ⚠️ **阶段 227：这里不再摆「在底部编辑」**——它跟格子里那颗 **ⓘ** 是
-    //   同一件事（打开底部值编辑器）⇒ 摆两份只是把这一行撑宽、看着更重。
-    //   需要底部编辑器：点 ⓘ（或先按 Esc 关掉这里）。
-    // ⚠️ **阶段 226：浮层里直接改这一格**（写回网格的待保存改动 ⇒ 还得点
-    // 「保存修改」才写库，与底部值编辑器同一条路）。
-    let btn_apply = flat_cell_button(tr("应用到单元格"));
-    let btn_close = flat_cell_button(tr("关闭"));
-    bar.append(&btn_copy);
-    if editable {
-        bar.append(&btn_apply);
-    }
-    bar.append(&btn_close);
+    let hint = gtk::Label::new(Some(tr("Enter 应用 · Esc 取消")));
+    hint.add_css_class("dim-label");
+    hint.add_css_class("pp-cell-title");
+    bar.append(&hint);
     body.append(&bar);
 
+    // ---- 键盘：**Enter 应用 / Shift+Enter 换行 / Esc 取消**（阶段 231）----
+    //
+    // ⚠️ **口径与底部值编辑器共用一份**（`dbvalue::editor_key_action`）
+    //   ⇒ 两处不会分叉。
+    // ⚠️ **阶段 226：浮层里改完 ⇒ 回写网格的待保存改动**（类型校验与底部
+    //   值编辑器共用 `handle_value_action` ⇒ 校验口径一致）。
     {
         let weak_tab = Rc::downgrade(tab);
-        let value2 = value.clone();
-        btn_copy.connect_clicked(move |_| {
-            let Some(tab) = weak_tab.upgrade() else { return };
-            tab.grid.view.clipboard().set_text(&value2);
-        });
-    }
-    {
-        // ⚠️ **阶段 226：浮层里改完 ⇒ 回写网格的待保存改动**（类型校验与底部
-        //   值编辑器共用 `handle_value_action` ⇒ 校验口径一致）。
-        let weak_tab = Rc::downgrade(tab);
+        let pop2 = pop.clone();
         let tv2 = tv.clone();
         let col_name2 = col_name.clone();
-        btn_apply.connect_clicked(move |_| {
-            let Some(tab) = weak_tab.upgrade() else { return };
-            let buf = tv2.buffer();
-            let text = buf
-                .text(&buf.start_iter(), &buf.end_iter(), false)
-                .to_string();
-            let cell = dbvalue::CellRef {
-                row,
-                col,
-                col_name: col_name2.clone(),
-                value: text.clone(),
-            };
-            handle_value_action(&tab, dbvalue::ValueAction::Apply(text), cell);
+        let ctrl = gtk::EventControllerKey::new();
+        ctrl.connect_key_pressed(move |_c, keyval, _keycode, state| {
+            let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
+            match dbvalue::editor_key_action(keyval, shift) {
+                dbvalue::EditorKey::Apply => {
+                    // ⚠️ **只读页签**（查询结果 / 视图）⇒ Enter 不做事。
+                    if !editable {
+                        return glib::Propagation::Proceed;
+                    }
+                    let Some(tab) = weak_tab.upgrade() else {
+                        return glib::Propagation::Stop;
+                    };
+                    let buf = tv2.buffer();
+                    let text = buf
+                        .text(&buf.start_iter(), &buf.end_iter(), false)
+                        .to_string();
+                    let cell = dbvalue::CellRef {
+                        row,
+                        col,
+                        col_name: col_name2.clone(),
+                        value: text.clone(),
+                    };
+                    handle_value_action(&tab, dbvalue::ValueAction::Apply(text), cell);
+                    // ⚠️ **提交完就关掉浮层**（跟行内编辑一样：回车＝完成）。
+                    pop2.popdown();
+                    glib::Propagation::Stop
+                }
+                dbvalue::EditorKey::Cancel => {
+                    // ⚠️ **Esc = 取消**（改动丢弃）⇒ 跟行内编辑一个样。
+                    pop2.popdown();
+                    glib::Propagation::Stop
+                }
+                // ⚠️ **Shift+Enter 放行** ⇒ TextView 自己插换行（JSON 多行）。
+                dbvalue::EditorKey::Newline | dbvalue::EditorKey::Ignore => {
+                    glib::Propagation::Proceed
+                }
+            }
         });
-    }
-    {
-        let pop2 = pop.clone();
-        btn_close.connect_clicked(move |_| {
-            pop2.popdown();
-        });
+        tv.add_controller(ctrl);
     }
 
     pop.set_child(Some(&body));
@@ -9288,16 +9307,9 @@ fn open_cell_expand(tab: &Rc<ResultTab>, row: usize, col: usize, rect: gdk::Rect
     let anchor = gdk::Rectangle::new(rect.x(), rect.y(), w, rect.height());
     pop.set_pointing_to(Some(&anchor));
     pop.popup();
-}
-
-/// 编辑区里的小字按钮（阶段 227）。
-///
-/// ⚠️ **别用默认按钮样式**：GTK 默认按钮又高、又带边框 ⇒ 一排四个摆在那儿
-///   就是一张卡片的样子 ⇒ 用户说「太重」（2026-12-13）⇒ 改成小字平铺。
-fn flat_cell_button(label: &str) -> gtk::Button {
-    let b = gtk::Button::with_label(label);
-    b.add_css_class("pp-cell-action");
-    b
+    // ⚠️ **阶段 231**：浮层里**直接就能打字**（不用先点一下编辑区）
+    //   ⇒ 焦点给编辑区。
+    tv.grab_focus();
 }
 
 /// 底部「值编辑器」的动作（阶段 224）。
@@ -9310,14 +9322,6 @@ fn handle_value_action(
     cell: dbvalue::CellRef,
 ) {
     match action {
-        dbvalue::ValueAction::SetNull => {
-            if !tab.grid.is_editable() {
-                return;
-            }
-            let n = tab.grid.set_edit_rows(&[cell.row], cell.col, "NULL");
-            let msg = trf!("已把 {n} 行的该列设为 NULL，点「保存修改」才生效", n = n);
-            tab.grid.set_status(&msg);
-        }
         dbvalue::ValueAction::Apply(text) => {
             if !tab.grid.is_editable() {
                 return;
@@ -9334,20 +9338,29 @@ fn handle_value_action(
             let msg = trf!("已改这一格，点「保存修改」才写库");
             tab.grid.set_status(&msg);
         }
-        dbvalue::ValueAction::CopySqlCondition => {
-            let ty = tab.grid.types().get(cell.col).copied().unwrap_or(ColType::Text);
-            match dbmeta::edit_literal(current_proto_of(tab), ty, &cell.value) {
-                Ok(lit) => {
-                    // ⚠️ **列名不加工引号**：查询结果的列名可能是表达式
-                    //   （`count(*)`）⇒ 加引号反而错。
-                    let cond = format!("{} = {}", cell.col_name, lit);
-                    tab.grid.view.clipboard().set_text(&cond);
-                }
-                Err(e) => {
-                    let msg = trf!("复制不了：{e}", e = e);
-                    tab.grid.set_status(&msg);
-                }
-            }
+    }
+}
+
+/// 把「列名 = 值」复制到剪贴板（**网格右键菜单**里的「复制 SQL 条件」）。
+///
+/// ⚠️ **阶段 231**：这个动作原先只挂在**底部值编辑器**的按钮上 ⇒ 那个面板
+///   瘦身成「只留编辑器」后按钮没了 ⇒ 挪进**网格右键菜单**（跟「设为 NULL」
+///   「复制单元格」摆在一起）⇒ 功能不丢。
+fn copy_sql_condition(tab: &Rc<ResultTab>, row: usize, col: usize) {
+    let d = tab.grid.display_data();
+    let col_name = d.columns.get(col).cloned().unwrap_or_default();
+    let value = tab.grid.cell_text(row, col);
+    let ty = tab.grid.types().get(col).copied().unwrap_or(ColType::Text);
+    match dbmeta::edit_literal(current_proto_of(tab), ty, &value) {
+        Ok(lit) => {
+            // ⚠️ **列名不加工引号**：查询结果的列名可能是表达式
+            //   （`count(*)`）⇒ 加引号反而错。
+            let cond = format!("{} = {}", col_name, lit);
+            tab.grid.view.clipboard().set_text(&cond);
+        }
+        Err(e) => {
+            let msg = trf!("复制不了：{e}", e = e);
+            tab.grid.set_status(&msg);
         }
     }
 }

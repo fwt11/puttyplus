@@ -15,8 +15,6 @@
 
 #![allow(deprecated)] // 结果表沿用 TreeView/ListStore（与主程序一致）
 
-use std::rc::Rc;
-
 use gtk::prelude::*;
 use puttyplus::args::ConnOptions;
 use puttyplus::backend::dbmeta::ColType;
@@ -95,6 +93,40 @@ fn find_button(root: &gtk::Widget, label: Option<&str>, tip: Option<&str>) -> Op
             let tip_ok = tip.map(|x| t == x).unwrap_or(true);
             if label_ok && tip_ok {
                 return Some(b.clone());
+            }
+        }
+        let mut child = w.first_child();
+        while let Some(c) = child {
+            stack.push(c.clone());
+            child = c.next_sibling();
+        }
+    }
+    None
+}
+
+/// 在控件树里找一个**页签容器**（阶段 231：面板里不许再有页签）。
+fn find_notebook(root: &gtk::Widget) -> Option<gtk::Notebook> {
+    let mut stack = vec![root.clone()];
+    while let Some(w) = stack.pop() {
+        if let Some(nb) = w.downcast_ref::<gtk::Notebook>() {
+            return Some(nb.clone());
+        }
+        let mut child = w.first_child();
+        while let Some(c) = child {
+            stack.push(c.clone());
+            child = c.next_sibling();
+        }
+    }
+    None
+}
+
+/// 在控件树里找一段文字（阶段 231：面板里要看得见「Enter 应用 · Esc 取消」）。
+fn find_label(root: &gtk::Widget, text: &str) -> Option<gtk::Label> {
+    let mut stack = vec![root.clone()];
+    while let Some(w) = stack.pop() {
+        if let Some(l) = w.downcast_ref::<gtk::Label>() {
+            if l.text() == text {
+                return Some(l.clone());
             }
         }
         let mut child = w.first_child();
@@ -210,36 +242,36 @@ fn main() {
         );
         println!("只读的值编辑器仍是灰块面 ✓");
 
-        // ---- ② 底部面板的「复制值」⇒ 剪贴板里是全文 ----
+        // ---- ② 阶段 231：**面板里只剩「标题 + 编辑器」** ----
         //
-        // ⚠️ **必须在双击之前做**：双击弹出的浮层会**盖住**底部的按钮
-        //   （弹层抓着输入 ⇒ 点按钮点不到）。
-        let btn_copy = find_button(vpanel.root.upcast_ref::<gtk::Widget>(), Some("复制值"), None)
-            .expect("底部面板里该有「复制值」按钮");
-        let (cx, cy) = btn_copy
-            .translate_coordinates(&win, 8.0, 8.0)
-            .expect("换算按钮坐标失败");
-        click_at(&winid, cx, cy);
-        let got: Rc<std::cell::RefCell<Option<String>>> = Rc::new(std::cell::RefCell::new(None));
-        let got2 = Rc::clone(&got);
-        let cancellable: Option<gtk::gio::Cancellable> = None;
-        win.clipboard()
-            .read_text_async(cancellable.as_ref(), move |res| {
-                *got2.borrow_mut() = res.ok().flatten().map(|s| s.to_string());
-            });
-        for _ in 0..60 {
-            pump(100);
-            if got.borrow().is_some() {
-                break;
-            }
+        // ⚠️ **用户 2026-12-13 贴截图**：「不需要红框里这么多，只需要简单的编辑，
+        //   同样，双击 text 或 json 类型单元格出来的那个控件也不要有这些东西，
+        //   否则他们的行为与其他列的行为差得太远用户会疑惑」
+        //   ⇒ 红框里 = 「单元格详情 / 值编辑器」两枚**页签** ＋ 底行**五颗按钮**
+        //   （设为 NULL / 复制列名 / 复制 SQL 条件 / 复制值 / 应用到单元格）。
+        // ⇒ 提交＝**Enter**、取消＝**Esc** ⇒ 与行内编辑同一套手感。
+        let vroot = vpanel.root.upcast_ref::<gtk::Widget>();
+        for gone in [
+            "复制值",
+            "应用到单元格",
+            "设为 NULL",
+            "复制 SQL 条件",
+            "复制列名",
+        ] {
+            assert!(
+                find_button(vroot, Some(gone), None).is_none(),
+                "底部面板里还有「{gone}」按钮 —— 阶段 231：面板只留「标题 + 编辑器」"
+            );
         }
-        let clip_text = got.borrow().clone().unwrap_or_default();
-        println!("剪贴板长度：{}", clip_text.chars().count());
-        assert_eq!(
-            clip_text, long_text,
-            "「复制值」复制出来的不是这一格的全文"
+        assert!(
+            find_notebook(vroot).is_none(),
+            "底部面板里还有**页签**（单元格详情 / 值编辑器）—— 阶段 231：只剩编辑器"
         );
-        println!("复制值 ✓");
+        assert!(
+            find_label(vroot, "Enter 应用 · Esc 取消").is_some(),
+            "面板里没有「Enter 应用 · Esc 取消」的提示 ⇒ 用户不知道怎么办"
+        );
+        println!("底部面板只剩「标题 + 编辑器」✓");
 
         // ---- ③ 真双击那一格 ⇒ 就地弹浮层 ----
         let (bx, by) = grid
@@ -434,17 +466,74 @@ fn main() {
         xdo(&["key", "ctrl+a"]);
         xdo(&["type", "changed"]);
         pump(300);
-        let btn_apply = find_button(tgrid.view.upcast_ref::<gtk::Widget>(), Some("应用到单元格"), None)
-            .expect("浮层里该有「应用到单元格」按钮");
-        let (ax, ay) = btn_apply
-            .translate_coordinates(&win, 8.0, 8.0)
-            .expect("换算按钮坐标失败");
-        click_at(&winid, ax, ay);
+        // ⚠️ **阶段 231：浮层里没有按钮了** ⇒ 提交＝**回车**（与行内编辑同构）。
+        assert!(
+            find_button(tgrid.view.upcast_ref::<gtk::Widget>(), Some("应用到单元格"), None).is_none(),
+            "浮层里还有「应用到单元格」按钮 —— 阶段 231：浮层只留编辑器"
+        );
+        xdo(&["key", "Return"]);
+        pump(600);
+        assert!(
+            !dbui::result_expand_visible_now(&panel.st, tidx),
+            "回车提交后浮层没收起来"
+        );
         let (_ins, _del, cells) = dbui::grid_pending(&panel.st, tidx);
-        assert_eq!(cells, 1, "浮层里改完没回写进待保存改动：{cells}");
-        println!("浮层里就地改 + 回写待保存 ✓");
-        xdo(&["key", "Escape"]);
+        assert_eq!(cells, 1, "浮层里改完按回车没回写进待保存改动：{cells}");
+        println!("浮层里就地改 + 回车提交 + 回写待保存 ✓");
+
+        // ---- ⑥-4 阶段 231：**底部值编辑器也是回车提交**（同一套手感）----
+        //
+        // ⚠️ **用户 2026-12-13**：「只需要简单的编辑……否则他们的行为与其他列的
+        //   行为差得太远」⇒ 底部面板与双击浮层**必须一样**：
+        //   **Enter 提交 / Esc 取消**，没有别的按钮。
+        //
+        // ---- 先把数据换回**长文本**（短了就不截断 ⇒ ⓘ 没了）----
+        tgrid.set_data(GridData {
+            columns: vec!["id".into(), "doc".into()],
+            types: vec![ColType::Int, ColType::Text],
+            rows: vec![vec![Some("1".into()), Some(mid2.clone())]],
+            pk: vec![0],
+        });
+        tgrid.set_user_width(1, 200);
+        pump(700);
+        // 点 ⓘ ⇒ 底部面板出来
+        let tcol2 = tgrid.view.columns()[2].clone();
+        let tarea2 = tgrid.view.background_area(Some(&tpath), Some(&tcol2));
+        let (twx2, twy2) = tgrid
+            .view
+            .convert_bin_window_to_widget_coords(tarea2.x(), tarea2.y());
+        let (hint_x3, hint_y3) = tgrid
+            .view
+            .translate_coordinates(
+                &win,
+                twx2 as f64 + tarea2.width() as f64 - 9.0,
+                twy2 as f64 + tarea2.height() as f64 / 2.0,
+            )
+            .expect("换算坐标失败");
+        click_at(&winid, hint_x3, hint_y3);
+        pump(700);
+        let tpanel = dbui::result_value_panel_now(&panel.st, tidx).expect("应当能拿到值编辑器");
+        assert!(tpanel.is_shown(), "点了 ⓘ 底部的「值编辑器」没出来");
+        // 点进底部面板的编辑区 ⇒ 打字 ⇒ 回车提交
+        let ptv = find_text_view(tpanel.root.upcast_ref::<gtk::Widget>())
+            .expect("底部面板里该有一个编辑框");
+        let (ptx, pty) = ptv
+            .translate_coordinates(&win, 20.0, 10.0)
+            .expect("换算编辑框坐标失败");
+        click_at(&winid, ptx, pty);
+        xdo(&["key", "ctrl+a"]);
+        xdo(&["type", "panel-edited"]);
         pump(300);
+        xdo(&["key", "Return"]);
+        pump(600);
+        let edits = tgrid.pending_edits();
+        let vals: Vec<&String> = edits.values().flat_map(|m| m.values()).collect();
+        println!("底部面板回车提交后的改动：{vals:?}");
+        assert!(
+            vals.iter().any(|v| v.as_str() == "panel-edited"),
+            "底部面板里改完按回车，没回写进待保存改动：{vals:?}"
+        );
+        println!("底部值编辑器回车提交 ✓");
 
         // ---- 截图 ----
         let _ = std::fs::remove_file("/tmp/db_value.png");

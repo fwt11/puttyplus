@@ -132,6 +132,16 @@ pub enum GridMenuAction {
         /// 原始列下标
         col: usize,
     },
+    /// 「复制 SQL 条件」：把「列名 = 值」复制到剪贴板。
+    ///
+    /// ⚠️ **阶段 231**：原先这个动作只挂在**底部值编辑器**的按钮上 ⇒
+    ///   面板瘦身（只剩编辑器）后按钮没了 ⇒ 挪进**网格右键菜单**。
+    CopySqlCondition {
+        /// 显示行号
+        row: usize,
+        /// 原始列下标
+        col: usize,
+    },
     /// 「生成值…」：把这一格的值交给**数据库算**（序列 / UUID / 当前时间…）。
     ///
     /// 具体生成哪种、写成什么表达式，由上层（dbui）按**方言**决定——
@@ -1465,6 +1475,29 @@ impl DbGrid {
                 let Some(grid) = weak.upgrade() else { return };
                 let text = grid.row_text(row);
                 v2.clipboard().set_text(&text);
+            });
+            body.append(&b);
+        }
+        {
+            // 「复制 SQL 条件」（阶段 231）：把「列名 = 值」复制到剪贴板。
+            //
+            // ⚠️ **为什么挪到这儿**：原先它只挂在**底部值编辑器**的按钮上 ⇒
+            //   阶段 231 那个面板瘦身成「只留编辑器」⇒ 按钮没了 ⇒ 挪到
+            //   **网格右键菜单**（跟「复制单元格」「复制整行」摆一起）。
+            // ⚠️ **要点在具体某一列上**：没点中列就不知道是哪一列。
+            let b = crate::menu::item("edit-find-replace-symbolic", tr("复制 SQL 条件"), None);
+            b.set_sensitive(col.is_some());
+            if col.is_none() {
+                b.set_tooltip_text(Some(tr("先点一个单元格")));
+            }
+            let weak = self.me.borrow().clone();
+            b.connect_clicked(move |_| {
+                let Some(grid) = weak.upgrade() else { return };
+                let Some(c) = col else { return };
+                let hook = grid.row_menu_hook.borrow().clone();
+                if let Some(h) = hook {
+                    h(GridMenuAction::CopySqlCondition { row, col: c });
+                }
             });
             body.append(&b);
         }
