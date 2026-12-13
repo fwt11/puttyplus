@@ -133,6 +133,10 @@ pango = { version = "0.22", features = ["v1_56"] }
 name = "ghostty_vt_smoke"
 required-features = ["ghostty"]
 
+# 阶段 223：随包视觉资源冒烟（字体真加载 + 图标主题 + 负面对照）
+[[example]]
+name = "visual_assets_smoke"
+
 
 # 自绘终端控件冒烟（阶段 C3）：需要 `ghostty` 特性（要 Zig 0.17）
 [[example]]
