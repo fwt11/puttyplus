@@ -20,6 +20,7 @@ pub mod clipboard;
 /// Windows 的控制台接管（GUI 子系统下把标准输出接回父进程的控制台）。
 pub mod console;
 pub mod exe;
+pub mod fonts;
 pub mod locale;
 pub mod localpath;
 pub mod localuri;

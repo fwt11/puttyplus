@@ -117,6 +117,17 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_Storage_FileSystem",
 ] }
 
+# ⚠️ **阶段 223：Windows 侧注册随包字体**要用 Pango 的
+#    `pango_font_map_add_font_file`（**Pango ≥ 1.56**；Windows 包里的
+#    Pango 是 1.58.2 ⇒ 有这个接口）。
+#
+# ⚠️ **这个特性只给 Windows 开**：Linux 上老发行版的 Pango 可能 < 1.55
+#    ⇒ 开了 `pango-sys/v1_56` 会在**编译期**就被 pkg-config 的版本断言
+#    挡下（`system-deps` 会要求 pango ≥ 1.55）⇒ 把 Linux 用户的构建搞挂。
+#    ⇒ 放在 `[target.'cfg(windows)'.dependencies]` 里 ⇒ 只有 Windows 构建
+#    才会激活这个特性。
+pango = { version = "0.22", features = ["v1_56"] }
+
 # 终端内核冒烟（阶段 C2）：只有开了 `ghostty` 特性才编（需要 Zig 0.17）
 [[example]]
 name = "ghostty_vt_smoke"

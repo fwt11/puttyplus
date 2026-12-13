@@ -2310,6 +2310,7 @@ dependencies = [
  "hmac 0.12.1",
  "libc",
  "mysql_async",
+ "pango",
  "rand_core",
  "russh",
  "russh-sftp",
