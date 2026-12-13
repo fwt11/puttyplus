@@ -49,6 +49,43 @@ enum RowRef {
     Ins(usize),
 }
 
+/// 一格**显示**出来的文本（NULL 显示「NULL」、布尔显示「是/否」、改过的显示新值）。
+///
+/// ⚠️ **纯函数**（阶段 229）：`rebuild_rows`（整表重建）与「只改一格」
+///   共用它 ⇒ 两个口径永远一致。
+fn cell_display_text(
+    data: &GridData,
+    edits: &HashMap<usize, HashMap<usize, String>>,
+    inserts: &[Vec<Option<String>>],
+    r: RowRef,
+    col: usize,
+) -> String {
+    match r {
+        RowRef::Src(src) => {
+            let Some(row) = data.rows.get(src) else {
+                return String::new();
+            };
+            let ty = data.types.get(col).copied().unwrap_or(ColType::Text);
+            if let Some(v) = edits.get(&src).and_then(|m| m.get(&col)) {
+                return v.clone();
+            }
+            match row.get(col).and_then(|v| v.as_ref()) {
+                None => "NULL".to_string(),
+                Some(s) => match ty {
+                    // 布尔显示「是/否」（阶段 64）
+                    ColType::Bool => bool_display(s).unwrap_or(s.as_str()).to_string(),
+                    _ => s.clone(),
+                },
+            }
+        }
+        RowRef::Ins(i) => inserts
+            .get(i)
+            .and_then(|r| r.get(col))
+            .and_then(|v| v.clone())
+            .unwrap_or_default(),
+    }
+}
+
 /// 按**显式行序**重排（**纯函数** ⇒ 能单测）。
 ///
 /// - 行序里**有的**行：按行序排；
@@ -2783,40 +2820,16 @@ impl DbGrid {
         let store = self.model.borrow();
         store.clear();
         for (disp, &r) in self.visible.borrow().iter().enumerate() {
-            let vals: Vec<String> = match r {
-                RowRef::Src(src) => {
-                    let Some(row) = data.rows.get(src) else { continue };
-                    (0..data.columns.len())
-                        .map(|c| {
-                            let ty = data.types.get(c).copied().unwrap_or(ColType::Text);
-                            if let Some(v) = edits.get(&src).and_then(|m| m.get(&c)) {
-                                return v.clone();
-                            }
-                            match row.get(c).and_then(|v| v.as_ref()) {
-                                None => "NULL".to_string(),
-                                Some(s) => match ty {
-                                    // 布尔显示「是/否」（阶段 64）
-                                    ColType::Bool => {
-                                        bool_display(s).unwrap_or(s.as_str()).to_string()
-                                    }
-                                    _ => s.clone(),
-                                },
-                            }
-                        })
-                        .collect()
+            // ⚠️ **原始行没了就跳过这一行**（老行为）
+            if let RowRef::Src(src) = r {
+                if data.rows.get(src).is_none() {
+                    continue;
                 }
-                RowRef::Ins(i) => {
-                    let row = inserts.get(i);
-                    (0..data.columns.len())
-                        .map(|c| {
-                            // 新行里没填的格子显示空白（区别于已有行的 "NULL"）
-                            row.and_then(|r| r.get(c))
-                                .and_then(|v| v.clone())
-                                .unwrap_or_default()
-                        })
-                        .collect()
-                }
-            };
+            }
+            // ⚠️ **显示文本走同一个纯函数**（阶段 229）⇒ 与「只改一格」口径一致
+            let vals: Vec<String> = (0..data.columns.len())
+                .map(|c| cell_display_text(&data, &edits, &inserts, r, c))
+                .collect();
             // ⚠️ **行号列**（Excel 式）：模型第 0 列 ⇒ 值放在最前面。
             //   号码 = **分页偏移 + 显示行序 + 1** ⇒ 第 2 页的第一行是
             //   201（跟表里的真实行号对得上）。
@@ -2913,8 +2926,38 @@ impl DbGrid {
                 }
             }
         }
-        self.rebuild_rows();
+        // ⚠️ **只更新那一格**（阶段 229），**不要重建整个 model**：
+        //   「edited」信号是 GTK **结束编辑**时发的 ⇒ 它跑在 GTK 那次
+        //   **点击处理当中** ⇒ 重建 model（`store.clear()` + 重填）会把 GTK
+        //   正在算的**光标 / 选中**冲掉 ⇒ 用户点别的格时「**被点的格没被
+        //   选中**」，得再点一次（用户 2026-12-13 报的现象）。
+        //   ⇒ 现在只把那一个值写回 model ⇒ 选中状态不动 ⇒ 也快得多。
+        self.refresh_cell_model(display_row, col);
         self.fire_change();
+    }
+
+    /// 把**一格**的新值写回 model（**只动那一格**，不重建 model）。
+    fn refresh_cell_model(&self, display_row: usize, col: usize) {
+        let Some(r) = self.visible.borrow().get(display_row).copied() else {
+            return;
+        };
+        let text = {
+            let data = self.data.borrow();
+            let edits = self.edits.borrow();
+            let inserts = self.inserts.borrow();
+            cell_display_text(&data, &edits, &inserts, r, col)
+        };
+        // ⚠️ **这一格的文字宽度缓存要失效**（阶段 225 的缓存）：值变了 ⇒
+        //   宽度变了 ⇒ 「放不放得下」得重算（ⓘ / 能不能行内编辑）。
+        self.cell_px.borrow_mut().remove(&(display_row, col));
+        let store = self.model.borrow();
+        let path = gtk::TreePath::from_indices(&[display_row as i32]);
+        let Some(iter) = store.iter(&path) else {
+            return;
+        };
+        let pairs: Vec<(u32, &dyn ToValue)> =
+            vec![(self.model_col(col) as u32, &text as &dyn ToValue)];
+        store.set(&iter, &pairs);
     }
 
     /// 有没有待保存的改动。
@@ -3694,6 +3737,54 @@ mod tests {
         assert!(cell_is_inline_editable(174, 200, true, false));
         // 多行 ⇒ 一行高的格子永远放不下 ⇒ 不能行内改
         assert!(!cell_is_inline_editable(10, 200, false, true));
+    }
+
+    /// **一格显示成什么**（阶段 229 抽出来的纯函数）。
+    ///
+    /// ⚠️ **为什么要抽出来**：整表重建（`rebuild_rows`）与「只改一格」
+    ///   （`refresh_cell_model`）必须**一个口径** ⇒ 否则改了值屏幕上显示不对。
+    #[test]
+    fn 一格显示成什么() {
+        let data = GridData {
+            columns: vec!["a".into(), "b".into(), "c".into()],
+            types: vec![ColType::Text, ColType::Bool, ColType::Int],
+            rows: vec![vec![Some("x".into()), Some("true".into()), None]],
+            pk: vec![],
+        };
+        let edits: HashMap<usize, HashMap<usize, String>> = HashMap::new();
+        let inserts: Vec<Vec<Option<String>>> = Vec::new();
+        // 普通文本
+        assert_eq!(
+            cell_display_text(&data, &edits, &inserts, RowRef::Src(0), 0),
+            "x"
+        );
+        // 布尔显示「是」（阶段 64）
+        assert_eq!(
+            cell_display_text(&data, &edits, &inserts, RowRef::Src(0), 1),
+            "是"
+        );
+        // NULL 显示「NULL」
+        assert_eq!(
+            cell_display_text(&data, &edits, &inserts, RowRef::Src(0), 2),
+            "NULL"
+        );
+        // 改过的显示新值
+        let mut e2 = edits.clone();
+        e2.entry(0).or_default().insert(0, "新值".into());
+        assert_eq!(
+            cell_display_text(&data, &e2, &inserts, RowRef::Src(0), 0),
+            "新值"
+        );
+        // 待插入的新行：没填的显示**空白**（区别于已有行的「NULL」）
+        let ins = vec![vec![Some("填了".into()), None, None]];
+        assert_eq!(
+            cell_display_text(&data, &edits, &ins, RowRef::Ins(0), 0),
+            "填了"
+        );
+        assert_eq!(
+            cell_display_text(&data, &edits, &ins, RowRef::Ins(0), 1),
+            ""
+        );
     }
 
     /// **要不要留 ⓘ 的位置**（阶段 225：按「最宽的一格在最窄时放不放得下」判）。
