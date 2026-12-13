@@ -42,7 +42,7 @@ use super::PanelState;
 use super::dbimport;
 use super::dialogs;
 use super::worker::{DbMetaPayload, DbMetaReq, DbTxOp, WorkerCmd};
-use super::{dbgrid, dbtree, dbvalue, erview};
+use super::{dbgrid, dbjson, dbtree, dbvalue, erview};
 use crate::backend::db::{DbConfig, DbProto, DbRows};
 use crate::backend::dbcols;
 use crate::backend::dbexport;
@@ -9114,7 +9114,9 @@ const VALUE_PANEL_H: i32 = 200;
 /// ⚠️ **为什么要有它**：TEXT / JSON 这类长文本在单元格里只剩省略号，
 ///   看全文得有个地方放（dbx 就是底部那个「值编辑器」）。
 fn open_value_panel(tab: &Rc<ResultTab>, row: usize, col: usize) {
-    let value = tab.grid.cell_text(row, col);
+    // ⚠️ **阶段 232：JSON 显示时美化**（只动空白 ⇒ 键序 / 数值 / 转义原样）。
+    //   非 JSON（或 JSON 坏了）⇒ 原样，不打断阅读。
+    let value = dbjson::for_display(&tab.grid.cell_text(row, col));
     let d = tab.grid.display_data();
     let col_name = d.columns.get(col).cloned().unwrap_or_default();
     let cell = dbvalue::CellRef {
@@ -9144,7 +9146,11 @@ fn open_value_panel(tab: &Rc<ResultTab>, row: usize, col: usize) {
 /// ⚠️ **为什么是浮层而不是底部面板**：dbx 的「双击」是那一格**原地膨胀**
 ///   （一眼还在原来的位置）；底部面板是另一条路（点 ⓘ）。
 fn open_cell_expand(tab: &Rc<ResultTab>, row: usize, col: usize, rect: gdk::Rectangle) {
-    let value = tab.grid.cell_text(row, col);
+    // ⚠️ **阶段 232：JSON 显示时美化**（只动空白 ⇒ 键序 / 数值 / 转义原样）。
+    //
+    // ⚠️ **顺序不能反**：下面量浮层高度用的是**这份美化后的文本**
+    //   （create_pango_layout）⇒ 先美化再量 ⇒ 高度与内容一致。
+    let value = dbjson::for_display(&tab.grid.cell_text(row, col));
     let d = tab.grid.display_data();
     let col_name = d.columns.get(col).cloned().unwrap_or_default();
 
@@ -9326,6 +9332,15 @@ fn handle_value_action(
             if !tab.grid.is_editable() {
                 return;
             }
+            // ⚠️ **阶段 232：JSON 存回时压成一行**（去掉所有多余空白；
+            //   **只动空白** ⇒ 键序 / 数值 / 转义一个都不改）。
+            //
+            // ⚠️ **JSON 坏了 ⇒ 原样保存 ＋ 状态栏提示错在哪**（用户 2026-12-13
+            //   拍板：不阻断，反正最后还得点「保存修改」才写库）。
+            let (text, json_err) = match dbjson::for_save(&text) {
+                Ok(t) => (t, None),
+                Err(e) => (text.clone(), Some(e)),
+            };
             // ⚠️ **先校验再写**：类型不符就地报错（服务器那边的报错文本
             //   各家还不一样，不如本地拦下来）。
             let ty = tab.grid.types().get(cell.col).copied().unwrap_or(ColType::Text);
@@ -9335,7 +9350,10 @@ fn handle_value_action(
                 return;
             }
             tab.grid.set_edit(cell.row, cell.col, &text);
-            let msg = trf!("已改这一格，点「保存修改」才写库");
+            let msg = match json_err {
+                Some(e) => e.message(),
+                None => trf!("已改这一格，点「保存修改」才写库"),
+            };
             tab.grid.set_status(&msg);
         }
     }

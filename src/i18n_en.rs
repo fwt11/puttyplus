@@ -13,7 +13,7 @@
 //! ```
 
 /// （中文原文, 英文译文）—— 按中文原文排序，供二分查找。
-pub static EN: [(&str, &str); 2425] = [
+pub static EN: [(&str, &str); 2436] = [
     ("\n\n⚠ 有规则没能写进 PuTTY 会话（该格式表达不了），仍留在 PuTTYPlus 里：\n{v0}", "\n\n⚠ Some rules could not be written into the PuTTY session (that format cannot express them); they stay in PuTTYPlus:\n{v0}"),
     ("\n\n失败：\n{v0}", "\n\nFailed:\n{v0}"),
     ("\n\n当前会话没有保存在连接列表里——不影响使用：从这个会话打开工作台就能看到这条连接。它跟着当前会话走，当前会话不保存，它也不会进连接列表。", "\n\nThis session is not saved in the connection list — that does not affect anything: opening the workbench from this session shows the connection. It follows the current session; if the session is not saved, it is not added to the connection list either."),
@@ -60,6 +60,8 @@ pub static EN: [(&str, &str); 2425] = [
     ("HTTP 代理在应答完成前就断了连接", "The HTTP proxy closed the connection before finishing its reply"),
     ("HTTP 代理应答头过长", "The HTTP proxy reply header is too long"),
     ("HTTP 代理拒绝连接：{line}", "The HTTP proxy refused the connection: {line}"),
+    ("JSON 后面还有多余的内容", "Extra content after the JSON"),
+    ("JSON 格式有误（第 {line} 行第 {col} 列）：{why} —— 已按原样保存", "Invalid JSON (line {line}, column {col}): {why} — saved as-is"),
     ("MySQL 连接已关闭", "MySQL connection closed"),
     ("NULL 数", "NULL count"),
     ("PEM 格式", "PEM format"),
@@ -551,6 +553,7 @@ pub static EN: [(&str, &str); 2425] = [
     ("关闭这个页签", "Close this tab"),
     ("内存", "Memory"),
     ("内存使用率", "Memory usage"),
+    ("内容到头了，但 JSON 还没写完", "Unexpected end of JSON"),
     ("内置查看/编辑器能打开多大的文件（MB）。调太大会让文本控件卡住。", "How large a file the built-in viewer/editor can open (MB). Setting it too high makes the text widget hang."),
     ("再输一遍", "Type it again"),
     ("写一条 SQL，按 Ctrl+Enter 执行；选中一段按 Ctrl+Shift+Enter 只跑那段", "Write a SQL statement and press Ctrl+Enter to run it; select a part and press Ctrl+Shift+Enter to run only that part"),
@@ -878,6 +881,7 @@ pub static EN: [(&str, &str); 2425] = [
     ("字号", "Font size"),
     ("字段", "Field"),
     ("字段改动预览", "Preview of the field changes"),
+    ("字符串没闭合", "String is not closed"),
     ("字符集", "Character set"),
     ("存储过程", "Stored procedure"),
     ("安全", "Security"),
@@ -1345,6 +1349,7 @@ pub static EN: [(&str, &str); 2425] = [
     ("放弃未保存的修改并重新载入？", "Discard the unsaved changes and reload?"),
     ("放弃未保存的修改，从磁盘/远程重新载入 (F5)", "Discard the unsaved changes and reload from disk/the remote (F5)"),
     ("数字", "Number"),
+    ("数字写法不合法", "Invalid number"),
     ("数据", "Data"),
     ("数据位", "Data bits"),
     ("数据位：5–8", "Data bits: 5–8"),
@@ -2114,6 +2119,7 @@ pub static EN: [(&str, &str); 2425] = [
     ("跳过 {v0}", "Skipped {v0}"),
     ("跳过已存在", "Skip the ones that exist"),
     ("跳过这一个", "Skip this one"),
+    ("转义写法不合法", "Invalid escape sequence"),
     ("转发", "Forward"),
     ("转发规则", "Forwarding rules"),
     ("转发规则不存在：{key}", "The forwarding rule does not exist: {key}"),
@@ -2223,6 +2229,10 @@ pub static EN: [(&str, &str); 2425] = [
     ("这条连接的数据库用户是空的（去连接管理器里改）", "The database user of this connection is empty (change it in the connection manager)"),
     ("这条连接的端口无效（去连接管理器里改）", "The port of this connection is invalid (change it in the connection manager)"),
     ("这次填的密码只用这一次，没有存起来（下次连接还要重输）。\n\n想让它记住：解锁凭据库后重新保存一次这条连接，并勾上「记住密码」。", "The password you entered is only used this time; it was not saved (you will have to type it again on the next connection).\n\nTo make it stick: unlock the credential vault, save this connection again and tick \"Remember password (store it in the credential vault)\"."),
+    ("这里多了不该有的字符", "Unexpected character here"),
+    ("这里少了逗号或右括号", "Missing comma or closing bracket here"),
+    ("这里应该是「键名」", "Expected a key name here"),
+    ("这里应该是一个值", "Expected a value here"),
     ("这里是这条连接的默认值，新开的会话都按它来。\n保活、终端类型、认证顺序只对 SSH 连接有意义。\n已经跑着的会话要单独改，用标签上的「会话选项…」——那是临时覆盖，优先于这里。", "These are the defaults of this connection, every new session follows them.\nKeepalive, terminal type and authentication order only make sense for SSH connections.\nA session that is already running is changed separately with \"Session options…\" on the tab — that is a temporary override and takes precedence over this."),
     ("这里留着程序发过的每一条通知（最新的在最上面）。桌面通知发不出去时，             这里就是唯一的记录。", "Every notification the program sent is kept here (the newest one on top). When the desktop notification does not get through,\n             this is the only record."),
     ("进入容器", "Enter container"),
@@ -2364,6 +2374,7 @@ pub static EN: [(&str, &str); 2425] = [
     ("销毁这个 compose 项目（容器和网络会被删除）", "Destroy this compose project (containers and networks are removed)"),
     ("锁定", "Lock"),
     ("错误", "Error"),
+    ("键名后面少了冒号", "Missing colon after the key"),
     ("键盘交互认证失败: {e}", "Keyboard-interactive authentication failed: {e}"),
     ("镜像", "Image"),
     ("镜像「{img}」已删除", "Image \"{img}\" deleted"),
