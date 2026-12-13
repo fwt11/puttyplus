@@ -330,7 +330,7 @@ jobs:
           mkdir -p dist/pkg
           cp target/release/puttyplus dist/pkg/puttyplus
           cp README.md LICENSE dist/pkg/
-          # ⚠️ **阶段 223：随包视觉资源**（字体 + 图标主题）——
+          # ⚠️ **阶段 233：随包视觉资源**（字体 + 图标主题）——
           #    Linux 与 Windows 要「看起来是同一个软件」⇒ 两端必须用同一份
           #    字体文件与同一批图标 ⇒ 资源随包携带（不依赖用户装没装 Noto）。
           #    ⚠️ 路径必须是 share/puttyplus/{fonts,icons}：程序按「exe 同级的
@@ -370,7 +370,7 @@ jobs:
           mkdir -p dist/novte
           cp target/release/puttyplus dist/novte/puttyplus
           cp README.md LICENSE dist/novte/
-          # ⚠️ **阶段 223**：无 vte 变体**同样**要带随包视觉资源
+          # ⚠️ **阶段 233**：无 vte 变体**同样**要带随包视觉资源
           #    （否则两个 tar 包的观感就不一样了）。
           mkdir -p dist/novte/share/puttyplus
           cp -r assets/fonts dist/novte/share/puttyplus/fonts
@@ -458,7 +458,7 @@ jobs:
           for t in dist/puttyplus-novte-linux-x86_64.tar.gz dist/puttyplus-novte-linux-aarch64.tar.gz; do
             [ -f "$t" ] || { echo "::error::缺少 $t"; exit 1; }
           done
-          # ⚠️ **阶段 223：两个 tar 里都必须带随包视觉资源**——
+          # ⚠️ **阶段 233：两个 tar 里都必须带随包视觉资源**——
           #    漏了 ⇒ 那个包的用户看到的是「系统字体 + 系统图标」
           #    ⇒ 跨平台观感又不一致了（而且是**静默**的不一致）。
           for t in dist/puttyplus-linux-x86_64.tar.gz \

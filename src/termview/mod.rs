@@ -171,7 +171,7 @@ pub fn latin_family() -> String {
 
 /// 平台默认的**西文**终端字体。
 ///
-/// ⚠️ **阶段 223：随包字体在位时，一律用随包那款等宽**
+/// ⚠️ **阶段 233：随包字体在位时，一律用随包那款等宽**
 ///   （`Noto Sans Mono`）⇒ 两端终端观感一致。
 ///   ⇒ 没在位（资源缺失 / 注册失败）才退回**平台候选**。
 pub fn default_latin_family() -> String {
@@ -208,7 +208,7 @@ pub fn cjk_family() -> Option<String> {
 
 /// 平台默认的**汉字**字体。
 ///
-/// ⚠️ **阶段 223：随包字体在位时用随包那款**（`Noto Sans CJK SC`）
+/// ⚠️ **阶段 233：随包字体在位时用随包那款**（`Noto Sans CJK SC`）
 ///   ⇒ 两端终端的汉字字形完全一样（不再一个用微软雅黑、一个用思源黑体）。
 pub fn default_cjk_family() -> Option<String> {
     if crate::visual_assets::bundled_fonts_ready() {

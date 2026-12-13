@@ -147,7 +147,7 @@ fn main() {
     //   否则 12～13px 的中文**细横画会被 hinting 对齐舍成 0**（整条横画消失，
     //   看着像"字被从高度方向砍了一刀"）。
     //   ⚠️ fontconfig 只在进程里读一次配置 ⇒ 晚了就白装。
-    //   ⚠️ **阶段 223**：这一步同时把**随包字体目录**交给 fontconfig
+    //   ⚠️ **阶段 233**：这一步同时把**随包字体目录**交给 fontconfig
     //   （Linux 上 Pango 走 fontconfig ⇒ 不给目录它就找不到随包字体）。
     puttyplus::fontfix::install();
 
@@ -162,7 +162,7 @@ fn main() {
     let opts = std::sync::Arc::new(opts);
     let warnings = std::sync::Arc::new(warnings);
     app.connect_activate(move |app| {
-        // ⚠️ **阶段 223：必须在建任何控件之前**注册随包字体。
+        // ⚠️ **阶段 233：必须在建任何控件之前**注册随包字体。
         //   - Linux：fontconfig 那条路已经生效（目录在 `fontfix::install` 里给了）；
         //   - Windows：这里逐个文件调 Pango 的 `add_font_file`
         //     （Win32 后端用 DirectWrite，**没有「字体目录」概念**）。

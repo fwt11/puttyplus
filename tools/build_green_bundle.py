@@ -185,7 +185,7 @@ def main():
             txt = txt.replace("/usr/lib/x86_64-linux-gnu", str(libdir))
             (px_dst.parent / "loaders.cache").write_text(txt)
 
-    print("[4/7] 复制随包字体与图标（阶段 223）…")
+    print("[4/7] 复制随包字体与图标（阶段 233）…")
     # ⚠️ **改成用仓库里的随包资源**（不再从打包机找系统装的 Noto/思源黑体）：
     #    - 绿色包与其它包**必须**是同一份字体与图标，否则「跨平台观感一致」白做；
     #    - 打包机装没装 Noto 也不影响产物。

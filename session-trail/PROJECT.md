@@ -125,7 +125,7 @@
   渲染。✅ **阶段 216 的 fontconfig 覆盖已修**（2026-12-10 晚）：`compare="subset"`
   非法 ⇒ 覆盖退化成「无条件匹配」⇒ 所有字体都被关 hinting ⇒ 改用 `lang` 语言标签
   ＋ 新增**行为级**单测（真调 fc-match 比对前后差别，负面对照已验必红）。
-- 阶段 223（2026-12-13）**已实现，未发版**：Linux / Windows 界面观感统一 ——
+- 阶段 233（2026-12-13）**已实现，未发版**：Linux / Windows 界面观感统一 ——
   随包字体（`assets/fonts/`，35MB）＋ 随包图标主题（`assets/icons/PuttyPlus/`，
   93 个）＋ 固定主题写死字体族 ＋ 新装默认浅色 ＋ 终端默认字体统一 ＋
   五种打包形态都带 `share/puttyplus/{fonts,icons}`。

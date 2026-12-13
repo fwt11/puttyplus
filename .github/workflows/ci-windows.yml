@@ -502,7 +502,7 @@ jobs:
           Copy-Item "$env:CARGO_TARGET_DIR\release\puttyplus.exe" "release-windows\bin\"
           Copy-Item "C:\gtk\bin\*.dll" "release-windows\bin\"
           Copy-Item "C:\gtk\share\icons" "release-windows\share\icons" -Recurse -Force
-          # ⚠️ **阶段 223：随包视觉资源**（字体 + 图标主题）——
+          # ⚠️ **阶段 233：随包视觉资源**（字体 + 图标主题）——
           #    Linux 与 Windows 要「看起来是同一个软件」⇒ 两端必须用同一份
           #    字体文件与同一批图标 ⇒ 资源随包携带（不依赖用户装没装 Noto）。
           #    ⚠️ 路径：share\puttyplus\{fonts,icons} —— 程序按「exe 所在目录
@@ -538,7 +538,7 @@ jobs:
           # staging 自检：把数量打进日志（将来再挂，先看这里的数字）
           $nDll = @(Get-ChildItem "release-windows\bin\*.dll").Count
           $nIco = @(Get-ChildItem "release-windows\share\icons" -Recurse -File).Count
-          # ⚠️ **阶段 223**：随包资源也要在 staging 里（漏了 ⇒ 安装出来的
+          # ⚠️ **阶段 233**：随包资源也要在 staging 里（漏了 ⇒ 安装出来的
           #    Windows 版用系统字体/系统图标 ⇒ 跟 Linux 版观感不一致）。
           $nFont = @(Get-ChildItem "release-windows\share\puttyplus\fonts" -File -ErrorAction SilentlyContinue).Count
           $nTheme = @(Get-ChildItem "release-windows\share\puttyplus\icons\PuttyPlus" -Recurse -File -ErrorAction SilentlyContinue).Count

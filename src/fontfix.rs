@@ -64,7 +64,7 @@ const SYSTEM_FONTCONFIG: &str = "/etc/fonts/fonts.conf";
 ///
 /// 返回覆盖文件的路径（没装成则 `None`）。
 ///
-/// ⚠️ **阶段 223：这里同时负责「把随包字体目录交给 fontconfig」** ——
+/// ⚠️ **阶段 233：这里同时负责「把随包字体目录交给 fontconfig」** ——
 ///    Linux 上 Pango 走 fontconfig ⇒ 只有把**目录**告诉它，它才会去扫
 ///    那个目录 ⇒ 随包的 Noto Sans / Sans Mono / Sans CJK SC 才真的能用上
 ///    （否则固定主题写死的 `font-family` 找不到字形 ⇒ 静默回退到系统字体
@@ -201,7 +201,7 @@ pub fn override_xml_with(base: &Path, app_font_dirs: &[PathBuf], no_hinting: boo
 "#,
         base = base.display()
     );
-    // ⚠️ **阶段 223：随包字体目录** ⇒ fontconfig 会去扫它 ⇒ 固定主题
+    // ⚠️ **阶段 233：随包字体目录** ⇒ fontconfig 会去扫它 ⇒ 固定主题
     //    写死的 `font-family` 才真的能找到字形。
     for dir in app_font_dirs {
         xml.push_str(&format!(
@@ -259,7 +259,7 @@ mod tests {
         );
     }
 
-    /* ---------------- 阶段 223：随包字体目录 ---------------- */
+    /* ---------------- 阶段 233：随包字体目录 ---------------- */
 
     /// **随包字体目录必须进 fontconfig 配置** ——
     /// 否则固定主题写死的 `font-family: Noto Sans` 找不到字形 ⇒

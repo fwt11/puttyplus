@@ -63,7 +63,7 @@ finalize（详见 RESUME.md 阶段 221 的 ⑤）。
 ⚠️ 新增测试/冒烟**不许碰用户真实配置**：把 `PUTTYPLUS_DB_INI` /
 `PUTTYPLUS_CONN_INI` / `PUTTYPLUS_VAULT` 等环境变量一律指到临时文件。
 
-⚠️ **阶段 223（2026-12-13）：Linux 与 Windows 的界面观感统一** —— 「两个版本
+⚠️ **阶段 233（2026-12-13）：Linux 与 Windows 的界面观感统一** —— 「两个版本
 像两个软件」的根因是**字体 / 图标 / 默认主题**各随系统变 ⇒ 现在：
 ① **字体随包携带**（`assets/fonts/`：Noto Sans + Noto Sans Mono +
 Noto Sans CJK SC，SIL OFL 1.1，35MB）；② **图标主题随包携带**
@@ -98,9 +98,9 @@ readelf -d target/debug/puttyplus | grep libvte    # ⚠️ 阶段 221：必须*
 PUTTYPLUS_NO_VTE=1 PUTTYPLUS_EXPECT_NO_VTE=1 \
     xvfb-run -a cargo run --example vte_optional_smoke   # 模拟「系统没装 libvte」也要能起
 xvfb-run -a cargo run --example db_ui_smoke         # 数据库工作台 GUI 冒烟（不连库）
-xvfb-run -a cargo run --example visual_assets_smoke  # ⚠️ 阶段 223：随包字体/图标真加载（负面对照也在里）
-python3 tools/check_assets.py                    # ⚠️ 阶段 223：随包字体的 SHA-256 闸门
-python3 tools/build_icon_theme.py --check        # ⚠️ 阶段 223：随包图标主题齐不齐
+xvfb-run -a cargo run --example visual_assets_smoke  # ⚠️ 阶段 233：随包字体/图标真加载（负面对照也在里）
+python3 tools/check_assets.py                    # ⚠️ 阶段 233：随包字体的 SHA-256 闸门
+python3 tools/build_icon_theme.py --check        # ⚠️ 阶段 233：随包图标主题齐不齐
 xvfb-run -a cargo run --example db_conn_smoke       # 数据库连接树冒烟（多连接/树形/老格式）
 xvfb-run -a cargo run --example dbmgr_ui_smoke      # ⚠️ 阶段 222：全局清单管理窗口（9 项）
 xvfb-run -a cargo run --example dbmgr_connect_smoke # ⚠️ 阶段 222：选一条就连（真发连接，4 项）

@@ -681,7 +681,7 @@ cp target/release/puttyplus release/puttyplus
 
 **Step 3: 台账**
 
-- `AGENTS.md`：新增一节「跨平台视觉统一（阶段 223）」，写清四件事：字体随包、图标主题随包、新装默认浅色、终端默认字体；
+- `AGENTS.md`：新增一节「跨平台视觉统一（阶段 233）」，写清四件事：字体随包、图标主题随包、新装默认浅色、终端默认字体；
 - `session-trail/*`：记决策与取舍；
 - `RESUME.md`：写当前状态与「Windows 真机仍需验收」的提醒。
 
@@ -689,7 +689,7 @@ cp target/release/puttyplus release/puttyplus
 
 ```bash
 git add -A
-git commit -m "台账：跨平台视觉统一落地（阶段 223）"
+git commit -m "台账：跨平台视觉统一落地（阶段 233）"
 ```
 
 ---
