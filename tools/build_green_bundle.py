@@ -21,7 +21,8 @@
         lib/                   全部依赖库 + 自带的 ld-linux-x86-64.so.2
         lib/gtk-4.0/4.0.0/immodules/       输入法模块（fcitx5，中文输入要）
         lib/gdk-pixbuf-2.0/2.10.0/loaders/ 图片解码器（PNG 等）
-        share/fonts/           中文字体（目标机没中文字体时不至于豆腐块）
+        share/fonts/           随包字体（Noto Sans / Sans Mono / Sans CJK SC）
+        share/puttyplus/       程序认的那份随包资源（fonts + icons）
         etc/fonts/fonts.conf   fontconfig 配置（引用宿主字体 + 自带字体）
 
 用法
@@ -184,15 +185,23 @@ def main():
             txt = txt.replace("/usr/lib/x86_64-linux-gnu", str(libdir))
             (px_dst.parent / "loaders.cache").write_text(txt)
 
-    print("[4/7] 复制中文字体…")
+    print("[4/7] 复制随包字体与图标（阶段 223）…")
+    # ⚠️ **改成用仓库里的随包资源**（不再从打包机找系统装的 Noto/思源黑体）：
+    #    - 绿色包与其它包**必须**是同一份字体与图标，否则「跨平台观感一致」白做；
+    #    - 打包机装没装 Noto 也不影响产物。
     fonts_dst = bundle / "share" / "fonts"
     fonts_dst.mkdir(parents=True, exist_ok=True)
-    for c in ["/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-              "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
-              "/usr/share/fonts/opentype/source-han-sans/SourceHanSans-Regular.ttc",
-              "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"]:
-        if os.path.exists(c):
-            shutil.copy2(c, fonts_dst / os.path.basename(c))
+    ours_fonts = ROOT / "assets" / "fonts"
+    if not ours_fonts.is_dir():
+        raise SystemExit("仓库里没有 assets/fonts ⇒ 先跑 tools/fetch_fonts.sh")
+    for f in sorted(ours_fonts.iterdir()):
+        if f.is_file():
+            shutil.copy2(f, fonts_dst / f.name)
+    # 程序按「exe 同级的 share/puttyplus/{fonts,icons}」找随包资源 ⇒ 放一份在那儿。
+    puttyplus_res = bundle / "share" / "puttyplus"
+    puttyplus_res.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(ROOT / "assets" / "fonts", puttyplus_res / "fonts", dirs_exist_ok=True)
+    shutil.copytree(ROOT / "assets" / "icons", puttyplus_res / "icons", dirs_exist_ok=True)
 
     print("[5/7] 写 fontconfig 配置…")
     etc = bundle / "etc" / "fonts"
@@ -205,6 +214,8 @@ def main():
         + '  <include ignore_missing="yes">/etc/fonts/fonts.conf</include>' + chr(10)
         + "  <!-- 再加打包自带的中文字体 -->" + chr(10)
         + "  <dir>" + str(fonts_dst) + "</dir>" + chr(10)
+        + "  <!-- 以及程序自己认的那份（share/puttyplus/fonts） -->" + chr(10)
+        + "  <dir>" + str(bundle / "share" / "puttyplus" / "fonts") + "</dir>" + chr(10)
         + "</fontconfig>" + chr(10)
     )
 

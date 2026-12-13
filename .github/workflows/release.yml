@@ -330,11 +330,21 @@ jobs:
           mkdir -p dist/pkg
           cp target/release/puttyplus dist/pkg/puttyplus
           cp README.md LICENSE dist/pkg/
+          # ⚠️ **阶段 223：随包视觉资源**（字体 + 图标主题）——
+          #    Linux 与 Windows 要「看起来是同一个软件」⇒ 两端必须用同一份
+          #    字体文件与同一批图标 ⇒ 资源随包携带（不依赖用户装没装 Noto）。
+          #    ⚠️ 路径必须是 share/puttyplus/{fonts,icons}：程序按「exe 同级的
+          #    share/puttyplus」找（见 src/visual_assets.rs）。
+          python3 tools/check_assets.py
+          mkdir -p dist/pkg/share/puttyplus
+          cp -r assets/fonts dist/pkg/share/puttyplus/fonts
+          cp -r assets/icons dist/pkg/share/puttyplus/icons
+          cp assets/fonts/OFL.txt dist/pkg/share/puttyplus/fonts/OFL.txt
           # ⚠️ deb 在仓库根（dpkg-buildpackage 写在上一级），**得先拷进 dist/**
           #    —— 否则下一步在 dist/ 里找不到它。
           cp puttyplus_*.deb dist/
           tar -C dist/pkg -czf "$GITHUB_WORKSPACE/dist/${{ matrix.tarname }}" \
-            puttyplus README.md LICENSE
+            puttyplus README.md LICENSE share
           ls -l dist
 
       - name: 编译「无 vte」变体（纯 ghostty）
@@ -360,8 +370,13 @@ jobs:
           mkdir -p dist/novte
           cp target/release/puttyplus dist/novte/puttyplus
           cp README.md LICENSE dist/novte/
+          # ⚠️ **阶段 223**：无 vte 变体**同样**要带随包视觉资源
+          #    （否则两个 tar 包的观感就不一样了）。
+          mkdir -p dist/novte/share/puttyplus
+          cp -r assets/fonts dist/novte/share/puttyplus/fonts
+          cp -r assets/icons dist/novte/share/puttyplus/icons
           tar -C dist/novte -czf "$GITHUB_WORKSPACE/dist/${{ matrix.novte_tarname }}" \
-            puttyplus README.md LICENSE
+            puttyplus README.md LICENSE share
           ls -l dist
 
       - name: 上传构建产物
@@ -442,6 +457,20 @@ jobs:
           # ⚠️ 阶段 221：「无 vte」变体（纯 ghostty）也必须在
           for t in dist/puttyplus-novte-linux-x86_64.tar.gz dist/puttyplus-novte-linux-aarch64.tar.gz; do
             [ -f "$t" ] || { echo "::error::缺少 $t"; exit 1; }
+          done
+          # ⚠️ **阶段 223：两个 tar 里都必须带随包视觉资源**——
+          #    漏了 ⇒ 那个包的用户看到的是「系统字体 + 系统图标」
+          #    ⇒ 跨平台观感又不一致了（而且是**静默**的不一致）。
+          for t in dist/puttyplus-linux-x86_64.tar.gz \
+                   dist/puttyplus-linux-aarch64.tar.gz \
+                   dist/puttyplus-novte-linux-x86_64.tar.gz \
+                   dist/puttyplus-novte-linux-aarch64.tar.gz; do
+            [ -f "$t" ] || { echo "::error::缺少 $t"; exit 1; }
+            n=$(tar -tzf "$t" | grep -c 'share/puttyplus/fonts/NotoSans' || true)
+            [ "$n" -ge 4 ] || {
+              echo "::error::$t 里随包字体只有 $n 个（至少要 4 个西文/等宽）"; exit 1; }
+            n=$(tar -tzf "$t" | grep -c 'share/puttyplus/icons/PuttyPlus/index.theme' || true)
+            [ "$n" -ge 1 ] || { echo "::error::$t 里缺随包图标主题"; exit 1; }
           done
           # ⚠️ **Windows 的安装包也要在**：它跟两个 deb 一样是「用户直接
           #    下载就能用」的东西 ⇒ 少它 ⇒ Release 里就没有 Windows 版

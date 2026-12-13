@@ -91,6 +91,17 @@ jobs:
           set -euo pipefail
           python3 tools/check_version.py
 
+      - name: 随包视觉资源校验（阶段 223）
+        # ⚠️ **为什么要有这道闸**：字体/图标是**二进制资源**，改坏了
+        #    **编译不出来、测试也测不出来**（少了字形只会静默回退到系统
+        #    字体 ⇒ 界面看着没变 ⇒ CI 全绿）。
+        #    ⇒ 这里钉死：① 六个字体文件的 SHA-256 与清单一致；
+        #    ② 随包图标主题里**一个图标都不缺**（对照源码里用到的名字）。
+        run: |
+          set -euo pipefail
+          python3 tools/check_assets.py
+          python3 tools/build_icon_theme.py --check
+
 
       - name: 装 Rust（stable）
         # ⚠️ 装到**固定路径** /opt/rust：容器 job 里 HOME 不是 /root
@@ -532,6 +543,11 @@ jobs:
           #     ① 汉字那几格**有墨迹**；② 换一款中文字体 ⇒ 那几格**像素变了**
           #     （证明确实用了「汉字字体」那一档，不是碰巧画出来了）；
           #     ③ 西文那格**像素完全没变**。⚠️ 容器里没装中文字体 ⇒ 自行跳过。
+          #   - `visual_assets_smoke`：**阶段 223 的「随包视觉资源」** ⇒
+          #     六个字体文件真在、Pango 真能取到那三个字体族、93 个图标
+          #     真能取到（少一个就是缺图占位符）、固定主题的 CSS 真写着
+          #     随包字体族，**外加负面对照**（字体目录指到空目录 ⇒ 必须
+          #     观察到「没加载」，否则会因为容器装了 fonts-noto-cjk 而假绿）。
           for ex in db_ui_smoke db_empty_smoke tree_panel_smoke fileedit_panel_smoke selfheal_smoke \
                      sidebar_rowmenu_pos_smoke dbedit_remember_smoke sidebar_menu_smoke \
                      docker_perm_smoke editor_dock_smoke compose_jump_smoke newmenu_smoke \
@@ -542,7 +558,8 @@ jobs:
                      db_sqlheight_smoke topbar_actions_smoke proxy_ui_smoke \
                      sessproxy_smoke proxy_modal_smoke \
                      dbmgr_ui_smoke dbmgr_connect_smoke dbmgr_modal_smoke \
-                     docker_nav_clip_smoke text_clip_smoke ghostty_cjk_font_smoke; do
+                     docker_nav_clip_smoke text_clip_smoke ghostty_cjk_font_smoke \
+                     visual_assets_smoke; do
             echo "::group::$ex"
             # ⚠️⚠️ **先编，再直接跑二进制**（别用 `cargo run`）：2026-11-26 实测
             #    `cargo run` 会把**几百行编译警告**也混进同一个日志 ⇒ 失败时

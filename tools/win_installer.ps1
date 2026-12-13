@@ -74,7 +74,15 @@ Copy-Item "$bin\*.dll" "$stage\bin\" -Force
 # 图标主题整棵重拷（避免上次残留的旧主题混进来）
 if (Test-Path "$stage\share\icons") { Remove-Item "$stage\share\icons" -Recurse -Force }
 Copy-Item $icons "$stage\share\icons" -Recurse -Force
-Say "staging：$stage\bin（exe + DLL）+ $stage\share\icons"
+# ⚠️ **阶段 223：随包视觉资源**（字体 + 图标主题）——
+#    Linux 与 Windows 要「看起来是同一个软件」⇒ 两端必须用同一份字体与图标。
+$ours = "assets"
+if (-not (Test-Path "$ours\fonts")) { throw "仓库里没有 assets\fonts ⇒ 先把随包字体拉下来" }
+if (Test-Path "$stage\share\puttyplus") { Remove-Item "$stage\share\puttyplus" -Recurse -Force }
+New-Item -ItemType Directory -Force "$stage\share\puttyplus" | Out-Null
+Copy-Item "$ours\fonts" "$stage\share\puttyplus\fonts" -Recurse -Force
+Copy-Item "$ours\icons" "$stage\share\puttyplus\icons" -Recurse -Force
+Say "staging：$stage\bin（exe + DLL）+ $stage\share\icons + $stage\share\puttyplus（随包字体与图标）"
 
 # ------------------------------------------------------- 4) 打安装包
 Say "ISCC：$iscc"

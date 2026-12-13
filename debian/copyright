@@ -25,3 +25,23 @@ License: MIT
  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  SOFTWARE.
+
+Files: usr/share/puttyplus/fonts/*
+Copyright: 2012-2026 The Noto Project Authors (https://github.com/notofonts)
+License: OFL-1.1
+ The bundled Noto fonts are licensed under the SIL Open Font License, Version 1.1.
+ The full license text is shipped in usr/share/puttyplus/fonts/OFL.txt
+ (upstream: https://github.com/notofonts/notofonts.github.io/blob/main/LICENSE
+  and https://github.com/notofonts/noto-cjk/blob/main/Sans/LICENSE).
+
+Files: usr/share/puttyplus/icons/*
+Copyright: 2002-2026 The Adwaita Icon Theme Authors and the GNOME Project
+License: LGPL-3
+ The bundled icon theme "PuttyPlus" is a subset of the Adwaita icon theme
+ (https://gitlab.gnome.org/GNOME/gnome-icon-theme), which is licensed under
+ either CC-BY-SA-3.0 or LGPL-3; the LGPL-3 option is used here.
+ .
+ The full attribution is shipped in usr/share/doc/puttyplus/LICENSE.
+ .
+ On Debian systems, the complete text of the GNU Lesser General Public
+ License version 3 can be found in "/usr/share/common-licenses/LGPL-3".

@@ -60,6 +60,28 @@ override_dh_auto_install:
 		debian/puttyplus/usr/share/icons/hicolor/48x48/apps/puttyplus.png
 	install -D -m 0644 debian/icons/puttyplus-24.png \
 		debian/puttyplus/usr/share/icons/hicolor/24x24/apps/puttyplus.png
+	# ⚠️ **阶段 223：随包视觉资源**（字体 + 图标主题）——
+	#    Linux 与 Windows 要「看起来是同一个软件」⇒ 两端必须用**同一份**
+	#    字体文件与同一批图标 ⇒ 资源随包携带，不依赖用户装没装 Noto。
+	#    ⚠️ 路径必须是 /usr/share/puttyplus/{fonts,icons}：
+	#    程序按「exe 所在目录的上一级/share/puttyplus」找（见
+	#    src/visual_assets.rs 的 share_roots_from）。
+	install -d debian/puttyplus/usr/share/puttyplus/fonts
+	install -m 0644 assets/fonts/NotoSans-Regular.ttf \
+		assets/fonts/NotoSans-Bold.ttf \
+		assets/fonts/NotoSansMono-Regular.ttf \
+		assets/fonts/NotoSansMono-Bold.ttf \
+		assets/fonts/NotoSansCJKsc-Regular.otf \
+		assets/fonts/NotoSansCJKsc-Bold.otf \
+		assets/fonts/OFL.txt \
+		assets/fonts/manifest.json \
+		debian/puttyplus/usr/share/puttyplus/fonts/
+	install -d debian/puttyplus/usr/share/puttyplus/icons
+	cp -r assets/icons/PuttyPlus debian/puttyplus/usr/share/puttyplus/icons/
+	install -D -m 0644 assets/icons/LICENSE \
+		debian/puttyplus/usr/share/doc/puttyplus/icons-LICENSE
+	install -D -m 0644 assets/icons/README.md \
+		debian/puttyplus/usr/share/doc/puttyplus/icons-README.md
 	install -D -m 0644 debian/icons/puttyplus-16.png \
 		debian/puttyplus/usr/share/icons/hicolor/16x16/apps/puttyplus.png
 

@@ -79,6 +79,10 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#StageDir}\bin\puttyplus.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "{#StageDir}\bin\*.dll"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "{#StageDir}\share\icons\*"; DestDir: "{app}\share\icons"; Flags: ignoreversion recursesubdirs createallsubdirs
+; ⚠️ **阶段 223：随包视觉资源**（字体 + 图标主题）——
+;    装到 {app}\share\puttyplus 下 ⇒ 程序按「exe 所在目录的上一级」的
+;    share\puttyplus 找得到（见 src/visual_assets.rs）。
+Source: "{#StageDir}\share\puttyplus\*"; DestDir: "{app}\share\puttyplus"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\PuTTYPlus"; Filename: "{app}\bin\puttyplus.exe"
