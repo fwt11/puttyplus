@@ -1678,6 +1678,38 @@ popover.pp-menu > contents {
   box-shadow: none;
 }
 .pp-menu-body { min-width: 236px; }
+/* ---------------- 单元格的「原地膨胀」编辑区（阶段 227） ----------------
+   双击长文本格弹出来的编辑区**不是一张卡片**，而是「那一格长大了一点」：
+   细边、小圆角、无阴影、内边距收紧；动作按钮是小字平铺（默认按钮又高又带
+   边框 ⇒ 一排四个摆在那儿就是「重」）。
+   ⚠️ **别把 box-shadow 写回来**（GTK4 把它画成不透明黑块，见上面那段）。 */
+popover.pp-cell-overlay, popover.pp-cell-overlay.background {
+  background-color: @pp_panel;
+  border: none;
+  box-shadow: none;
+}
+popover.pp-cell-overlay > contents {
+  background-color: @pp_panel;
+  border: 1px solid @pp_border;
+  border-radius: 4px;
+  padding: 4px;
+  box-shadow: none;
+}
+button.pp-cell-action {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  border-radius: 4px;
+  padding: 1px 7px;
+  /* ⚠️ **高度跟着字号走**（别写死 px：中文 fallback 字体的行高会被削掉，
+     见上面 .pp-menu-item 那段「削字」的坑）。 */
+  min-height: 1.8em;
+  font-size: 0.92em;
+  color: @pp_dim;
+}
+button.pp-cell-action:hover { background-color: @pp_hover; color: @pp_fg; }
+button.pp-cell-action:active { background-color: mix(@pp_fg, @pp_panel, 0.16); }
+label.pp-cell-title { font-size: 0.85em; }
 button.pp-menu-item {
   background-color: transparent;
   background-image: none;

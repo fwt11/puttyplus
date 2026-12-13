@@ -9150,49 +9150,83 @@ fn open_cell_expand(tab: &Rc<ResultTab>, row: usize, col: usize, rect: gdk::Rect
     };
     let Some(pop) = pop else { return };
 
-    let body = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    // ⚠️ **阶段 227：把这个编辑区做「轻」**（用户 2026-12-13：「双击 text 区域
+    //   弹出的编辑区域有点太重了吧，参考下 dbx」）。
+    //   dbx 的路子是「**那一格原地膨胀**」⇒ 咱们也别弹一张卡片：
+    //   ① 宽度**贴着那一格**（太窄的格子给个下限、最宽不超过 520）；
+    //   ② 高度**按内容的行数**算（一句短话就一行高；最多 6 行，再多在里面滚）；
+    //   ③ 样式**扁平**（pp-cell-overlay：细边 / 小圆角 / 无阴影）；
+    //   ④ 锚点**左上角对齐那一格**（看着像「那格下面长了块板」）。
+    pop.remove_css_class("pp-menu");
+    pop.add_css_class("pp-cell-overlay");
+    pop.set_offset(0, 0);
+
+    /// 编辑区宽度：贴着那一格，但别窄到没法看、也别宽到盖掉半个表。
+    const OVERLAY_MIN_W: i32 = 320;
+    const OVERLAY_MAX_W: i32 = 520;
+    /// 一行文字大约这么高（12~13px 字号 + 行距）。
+    const OVERLAY_LINE_H: i32 = 20;
+    /// 最多显示几行（再多就在里面滚）。
+    const OVERLAY_MAX_LINES: i32 = 6;
+
+    let w = rect.width().clamp(OVERLAY_MIN_W, OVERLAY_MAX_W);
+
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
+
+    let tv = gtk::TextView::new();
+    tv.set_monospace(true);
+    tv.set_wrap_mode(gtk::WrapMode::Word);
+    // ⚠️ **阶段 226：可编辑**——「打开表就能改」⇒ 双击弹出来的编辑区也要能就地
+    //   改（用户 2026-12-12 拍板：「弹可编辑浮层：看全文 + 就地改，回写待保存」）。
+    //   只读页签（查询结果 / 视图）还是只读。
+    let editable = tab.grid.is_editable();
+    tv.set_editable(editable);
+    tv.set_cursor_visible(editable);
+    tv.set_top_margin(4);
+    tv.set_bottom_margin(4);
+    tv.set_left_margin(4);
+    tv.set_right_margin(4);
+    tv.buffer().set_text(&value);
+
+    // ⚠️ **量一下这段文字要占几行**（按编辑区可用宽度换行）⇒ 高度按行数给。
+    //   以前是**写死 240px** ⇒ 一句短话也撑出一个大盒子（用户说「太重」）。
+    let avail_w = (w - 20).max(80);
+    let layout = tv.create_pango_layout(Some(&value));
+    layout.set_width(avail_w * gtk::pango::SCALE);
+    layout.set_height(-1);
+    let lines = layout.line_count().max(1);
+    let h = lines.min(OVERLAY_MAX_LINES) * OVERLAY_LINE_H + 8;
+
+    let sw = gtk::ScrolledWindow::new();
+    sw.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
+    sw.set_size_request(w, h);
+    sw.set_child(Some(&tv));
+    body.append(&sw);
+
+    // ---- 动作行：左边「列名 · 第 N 行」（**不单独占一行**），右边小字按钮 ----
+    let bar = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     let title = gtk::Label::new(Some(&trf!(
         "{col} · 第 {row} 行",
         col = col_name,
         row = row + 1
     )));
     title.set_xalign(0.0);
+    title.set_ellipsize(gtk::pango::EllipsizeMode::End);
     title.add_css_class("dim-label");
-    body.append(&title);
-
-    let tv = gtk::TextView::new();
-    tv.set_monospace(true);
-    tv.set_wrap_mode(gtk::WrapMode::Word);
-    // ⚠️ **阶段 226：可编辑**——「打开表就能改」⇒ 双击弹出来的浮层也要能就地
-    //   改（用户 2026-12-12 拍板：「弹可编辑浮层：看全文 + 就地改，回写待保存」）。
-    //   只读页签（查询结果 / 视图）还是只读。
-    let editable = tab.grid.is_editable();
-    tv.set_editable(editable);
-    tv.set_cursor_visible(editable);
-    tv.set_top_margin(6);
-    tv.set_bottom_margin(6);
-    tv.set_left_margin(6);
-    tv.set_right_margin(6);
-    tv.buffer().set_text(&value);
-    let sw = gtk::ScrolledWindow::new();
-    sw.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
-    // ⚠️ **固定尺寸**：浮层比那一格大 ⇒ 看上去就是「那一格膨胀了」。
-    sw.set_size_request(520, 240);
-    sw.set_child(Some(&tv));
-    body.append(&sw);
-
-    let btn_copy = gtk::Button::with_label(tr("复制值"));
-    let btn_bottom = gtk::Button::with_label(tr("在底部编辑"));
-    // ⚠️ **阶段 226：浮层里直接改这一格**（写回网格的待保存改动 ⇒ 还得点
-    //   「保存修改」才写库，与底部值编辑器同一条路）。
-    let btn_apply = gtk::Button::with_label(tr("应用到单元格"));
-    let btn_close = gtk::Button::with_label(tr("关闭"));
+    title.add_css_class("pp-cell-title");
+    bar.append(&title);
     let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     spacer.set_hexpand(true);
-    let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     bar.append(&spacer);
+    let btn_copy = flat_cell_button(tr("复制值"));
+    // ⚠️ **阶段 227：这里不再摆「在底部编辑」**——它跟格子里那颗 **ⓘ** 是
+    //   同一件事（打开底部值编辑器）⇒ 摆两份只是把这一行撑宽、看着更重。
+    //   需要底部编辑器：点 ⓘ（或先按 Esc 关掉这里）。
+    // ⚠️ **阶段 226：浮层里直接改这一格**（写回网格的待保存改动 ⇒ 还得点
+    // 「保存修改」才写库，与底部值编辑器同一条路）。
+    let btn_apply = flat_cell_button(tr("应用到单元格"));
+    let btn_close = flat_cell_button(tr("关闭"));
     bar.append(&btn_copy);
-    bar.append(&btn_bottom);
     if editable {
         bar.append(&btn_apply);
     }
@@ -9205,15 +9239,6 @@ fn open_cell_expand(tab: &Rc<ResultTab>, row: usize, col: usize, rect: gdk::Rect
         btn_copy.connect_clicked(move |_| {
             let Some(tab) = weak_tab.upgrade() else { return };
             tab.grid.view.clipboard().set_text(&value2);
-        });
-    }
-    {
-        let weak_tab = Rc::downgrade(tab);
-        let pop2 = pop.clone();
-        btn_bottom.connect_clicked(move |_| {
-            let Some(tab) = weak_tab.upgrade() else { return };
-            open_value_panel(&tab, row, col);
-            pop2.popdown();
         });
     }
     {
@@ -9247,8 +9272,23 @@ fn open_cell_expand(tab: &Rc<ResultTab>, row: usize, col: usize, rect: gdk::Rect
     pop.set_child(Some(&body));
     // ⚠️ **锚点用控件坐标的格子矩形**：网格那边算好传过来（横向滚动后
     //   也不会偏——它不是 `get_cell_area` 那种树坐标）。
-    pop.set_pointing_to(Some(&rect));
+    //
+    // ⚠️ **阶段 227：锚点宽度换成编辑区的宽度** ⇒ GTK 把浮层**水平居中**在这个
+    //   锚点上 ⇒ 浮层的左边缘正好落在那一格的左边 ⇒ 看着像「那格下面长了
+    //   块板」，而不是「弹了一张卡片盖在表上」。
+    let anchor = gdk::Rectangle::new(rect.x(), rect.y(), w, rect.height());
+    pop.set_pointing_to(Some(&anchor));
     pop.popup();
+}
+
+/// 编辑区里的小字按钮（阶段 227）。
+///
+/// ⚠️ **别用默认按钮样式**：GTK 默认按钮又高、又带边框 ⇒ 一排四个摆在那儿
+///   就是一张卡片的样子 ⇒ 用户说「太重」（2026-12-13）⇒ 改成小字平铺。
+fn flat_cell_button(label: &str) -> gtk::Button {
+    let b = gtk::Button::with_label(label);
+    b.add_css_class("pp-cell-action");
+    b
 }
 
 /// 底部「值编辑器」的动作（阶段 224）。
@@ -12367,6 +12407,21 @@ pub fn result_expand_visible_now(st: &Rc<PanelState>, tab_idx: usize) -> bool {
         .as_ref()
         .map(|p| p.is_visible())
         .unwrap_or(false)
+}
+
+/// 冒烟测试用：双击弹出来的**编辑区有多大**（像素宽 × 高）。
+///
+/// ⚠️ **阶段 227**：这个尺寸就是「编辑区重不重」的度量——以前是**写死的
+///   520×240**（一句短话也撑出一个大盒子）⇒ 现在宽度贴着格子、高度按内容
+///   的行数走 ⇒ 冒烟可以断言「短文本不该撑成大盒子」。
+pub fn result_expand_size_now(st: &Rc<PanelState>, tab_idx: usize) -> Option<(i32, i32)> {
+    let slot = st.db_ui.borrow();
+    let Some(ui) = slot.as_ref() else { return None };
+    let Some(tab) = ui.tabs.borrow().get(tab_idx).cloned() else {
+        return None;
+    };
+    let pop = tab.expand_pop.borrow().clone()?;
+    Some((pop.width(), pop.height()))
 }
 
 /// 冒烟测试用：第 `tab_idx` 个结果页签的**本地筛行框**文案与 **WHERE 框**提示。

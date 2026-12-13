@@ -386,6 +386,31 @@ fn main() {
             dbui::result_expand_visible_now(&panel.st, tidx),
             "表浏览页签里双击被截断的格，没有弹出就地浮层"
         );
+
+        // ---- ⑥-3 **编辑区不许再是「大盒子」**（阶段 227）----
+        //
+        // ⚠️ **用户 2026-12-13**：「双击 text 区域弹出的编辑区域有点太重了吧，
+        //   参考下 dbx」⇒ dbx 是「**那一格原地膨胀**」⇒ 咱们也别弹一张卡片。
+        // ⇒ **宽度贴着那一格**（这一列被钉成 200px ⇒ 上限约 320 + 边距）、
+        //   **高度按内容的行数**走（最多 6 行）。
+        // ⚠️ 旧版是**写死 520×240** ⇒ 下面两条断言都会红（反向验证）。
+        let (ow, oh) = dbui::result_expand_size_now(&panel.st, tidx)
+            .expect("应当能问出编辑区的尺寸");
+        println!("编辑区尺寸：{ow}×{oh}");
+        assert!(
+            ow <= 200 + 160,
+            "编辑区宽度 {ow}px 太宽了 —— 阶段 227：宽度要贴着那一格（格宽 200 ⇒ 上限约 360）"
+        );
+        assert!(
+            oh <= 180,
+            "编辑区高度 {oh}px 还是个大盒子 —— 阶段 227：高度按内容的行数走（最多 6 行）"
+        );
+        // 留一张「编辑区开着」的截图（看样子用；CI 里也能翻到）
+        let _ = std::fs::remove_file("/tmp/db_value_overlay.png");
+        let _ = std::process::Command::new("/usr/bin/scrot")
+            .arg("-o")
+            .arg("/tmp/db_value_overlay.png")
+            .status();
         // 浮层里的文本框要能改 ⇒ 找它、点它、打字
         let tv = find_text_view(&tgrid.view.upcast_ref::<gtk::Widget>())
             .expect("浮层里该有一个可编辑的文本框");

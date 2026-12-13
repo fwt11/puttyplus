@@ -218,3 +218,15 @@
       —— 版本号三处一致（`Cargo.toml` 0.9.16 ⟷ `debian/changelog` 0.9.16-1 ⟷ tag）、
       发布说明 `docs/发布说明/v0.9.16.md` 已写好、`python3 tools/check_version.py v0.9.16`
       通过 ⇒ **本地已打 tag（未推远端；推上去才由 `release.yml` 出 GitHub Release）**
+- [x] 阶段 227：**双击弹出来的编辑区做「轻」**（用户 2026-12-13 贴截图：「双击 text 区域
+      弹出的编辑区域有点太重了吧，参考下 dbx」）⇒ dbx 的路子是「**那一格原地膨胀**」
+- [x] 阶段 227：`dbui.rs` 改 `open_cell_expand()`：**宽度贴着那一格**（`clamp(格宽, 320, 520)`，
+      不再写死 520）＋ **高度按内容的行数**（Pango 量一遍 ⇒ `行数 × 20 + 8`，最多 6 行，
+      不再写死 240）＋ **锚点宽度 = 编辑区宽度** ⇒ 左边缘对齐那一格、紧贴格子下方
+- [x] 阶段 227：`theme.rs` 加 `.pp-cell-overlay`（扁平弹层）＋ `.pp-cell-action`（小字按钮）
+- [x] 阶段 227：编辑区里那颗「**在底部编辑**」去掉（跟格子里那颗 **ⓘ** 是一件事 ⇒ 少一颗更轻）
+- [x] 阶段 227：真·GUI 冒烟 `db_value_smoke` 新增断言「**编辑区不许再是大盒子**」
+      （宽度 ≤ 格宽+160、高度 ≤ 180）＋ 钩子 `result_expand_size_now()` ＋ 多留一张截图
+- [x] 阶段 227：**反向验证两条**：宽度写死 520 ⇒ 红（530×280）；高度写死 240 ⇒ 红（330×280）
+- [x] 阶段 227：台账同步（`AGENTS.md` / `RESUME.md` / `docs/功能说明-内部.md` /
+      `tools/DBX_PLAN.md` / `session-trail/{PROJECT,DECISIONS,TASKS}.md`）
