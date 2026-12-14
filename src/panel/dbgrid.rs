@@ -2318,6 +2318,9 @@ impl DbGrid {
             if let Some(t) = ty {
                 let l2 = gtk::Label::new(Some(t.label()));
                 l2.add_css_class("dim-label");
+                // P6：类型小字用字号刻度的 caption 档（0.85em）⇒ 比列名
+                // 明显小一号，层次是「列名 > 类型」而不是两行同号。
+                l2.add_css_class("pp-caption");
                 l2.set_xalign(0.0);
                 l2.set_ellipsize(gtk::pango::EllipsizeMode::End);
                 l2.set_max_width_chars(18);

@@ -958,10 +958,14 @@ fn build_cond_bar() -> Rc<CondBar> {
 
     let btn_dir = gtk::Button::with_label(order_dir_text(true));
     btn_dir.set_tooltip_text(Some(tr("切换排序方向（升序 / 降序）")));
+    // P6：条件栏里这两颗是「次级动作」⇒ 扁平（无边框、悬停才高亮）
+    // ⇒ 一排按钮不再全是带框的「控件」，整条更轻。
+    btn_dir.add_css_class("flat");
     row.append(&btn_dir);
 
     let btn_clear = gtk::Button::with_label(tr("清除"));
     btn_clear.set_tooltip_text(Some(tr("清掉 WHERE 条件与排序，恢复查整张表")));
+    btn_clear.add_css_class("flat");
     row.append(&btn_clear);
 
     // 整条默认藏着：只有**表浏览页签**有条件条
