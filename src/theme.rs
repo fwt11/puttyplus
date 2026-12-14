@@ -1054,6 +1054,13 @@ fn system_tokens() -> Option<String> {
     let accent_active = solid_state_bg(&accent, &on_accent, 0.16);
     let err_hover = solid_state_bg(&err, &on_err, 0.08);
     let err_active = solid_state_bg(&err, &on_err, 0.16);
+    // 投影：跟固定主题同口径（浅色淡黑、深色加深）⇒ 三套固定主题 +
+    // 跟随系统四条路的立体感一致。
+    let shadow = if system_base_is_dark() {
+        "rgba(0,0,0,0.55)"
+    } else {
+        "rgba(0,0,0,0.10)"
+    };
 
     Some(system_define_colors(
         &[
@@ -1084,6 +1091,7 @@ fn system_tokens() -> Option<String> {
             ("pp_input", "mix(@pp_fg, @pp_bg, 0.94)"),
             ("pp_block", "mix(@pp_fg, @pp_bg, 0.94)"),
             ("pp_selected", "@pp_accent_soft"),
+            ("pp_shadow", shadow),
         ],
     ))
 }
@@ -1233,6 +1241,10 @@ const COMPONENTS: &str = r#"
   border: 1px solid @pp_border;
   border-radius: 8px;
   padding: 10px 12px;
+  /* P2a 轻投影：卡片从内容面上「浮」起来。
+     ⚠️ **弹层绝对不能有这条**（X11 弹层不透明 ⇒ box-shadow 画成黑块，
+     见 AGENTS.md「弹层四脾气」）⇒ 弹层那几条规则仍是 `box-shadow: none`。 */
+  box-shadow: 0 1px 2px @pp_shadow;
 }
 /* 表面样块（阶段 175 / UI-08）：把「窗底 / 面板面」画成**看得见**的块。
    ⚠️ **只给画廊与文档用**（`examples/design_gallery.rs`）——业务页面不要
@@ -1457,6 +1469,7 @@ button.pp-xfer-busy {
   background-color: @pp_card;
   border: 1px solid @pp_border;
   border-radius: 12px;
+  box-shadow: 0 1px 2px @pp_shadow;
   /* ⚠️ **宽度不能超过容器**（审计 P0-2，2026-10-30）：DB 工作台活在一块
      被 SFTP 面板挤过的窄区里（默认窗口 1200 宽 → 工作台只剩 630px，
      再扣掉对象树，主区 300px）。原来 padding 左右各 28px + min-width
@@ -2264,6 +2277,7 @@ button.pp-recent-card {
   border: 1px solid @pp_border;
   border-radius: 8px;
   padding: 8px 12px;
+  box-shadow: 0 1px 2px @pp_shadow;
   /* 高度用 em：两行文字 + 内边距，字号变了余量也跟着变（阶段 60 的坑：
      高度写死 px 的话，用户调大字号时最后一行会被削掉半截）。 */
   min-height: 3.4em;
@@ -2271,6 +2285,8 @@ button.pp-recent-card {
 button.pp-recent-card:hover {
   background-color: @pp_accent_soft;
   border-color: @pp_accent;
+  /* 悬停时投影加深一档 ⇒ 「抬起来」的暗示。 */
+  box-shadow: 0 2px 6px @pp_shadow;
 }
 button.pp-recent-card:focus-visible {
   outline-style: solid;
@@ -2414,6 +2430,14 @@ pub struct Tokens {
     pub input: &'static str,
     /// 选中行底色。
     pub selected: &'static str,
+    /// **投影色**（P2a，阶段 234）：卡片 / 对话框 / 工具窗的轻投影。
+    ///
+    /// ⚠️ **绝不给弹层加阴影**（X11 弹层不透明 ⇒ `box-shadow` 画成黑块，
+    ///   见 AGENTS.md「弹层四脾气」）⇒ 弹层仍然 `box-shadow: none`。
+    /// ⚠️ **深色主题下阴影本来就弱**（暗底上再压暗看不见）⇒ 那一层的
+    ///   立体感靠「三层表面」（窗底 < 面板 < 卡片）本来就够，阴影只是
+    ///   补一丝柔和。
+    pub shadow: &'static str,
 }
 
 impl Tokens {
@@ -2450,6 +2474,7 @@ impl Tokens {
             ("pp_err_active", self.err_active),
             ("pp_input", self.input),
             ("pp_selected", self.selected),
+            ("pp_shadow", self.shadow),
         ] {
             s.push_str(&format!("@define-color {name} {value};\n"));
         }
@@ -2486,6 +2511,9 @@ const TOKENS_DARK: Tokens = Tokens {
     err_active: "#a93c38",
     input: "#141618",
     selected: "#253349",
+    /// 深色下阴影本来就不明显（暗上压暗）⇒ 给足透明度，只求「柔和一丝」；
+    /// 立体感主要靠三层表面（窗底 < 面板 < 卡片）。
+    shadow: "rgba(0,0,0,0.55)",
 };
 
 /// 浅色：视觉基线 v1 的重点 —— **白内容区 + 浅灰块 + 一丝边框**。
@@ -2521,6 +2549,8 @@ const TOKENS_LIGHT: Tokens = Tokens {
     /// 输入面：浅灰（Davish 的搜索框是灰底）⇒ 一眼看出"这里能打字"。
     input: "#f2f3f5",
     selected: "#dbe8fb",
+    /// 浅色下投影要**看得见但不脏**：淡黑 ＋ 低透明度。
+    shadow: "rgba(0,0,0,0.10)",
 };
 
 /// 高对比：黑就是黑 ⇒ 没有第三层可分；块面跟面板同色。
@@ -2553,6 +2583,8 @@ const TOKENS_CONTRAST: Tokens = Tokens {
     err_active: "#ff7a7a",
     input: "#000000",
     selected: "#0000ff",
+    /// 高对比：黑就是黑，靠边框分层次 ⇒ 投影关掉（`none` 在 CSS 里也是合法值）。
+    shadow: "rgba(0,0,0,0)",
 };
 
 /// 某主题的令牌（`None` = 跟随系统 ⇒ 令牌由系统主题现算，见
@@ -3893,6 +3925,7 @@ mod tests {
             "pp_accent_soft",
             "pp_input",
             "pp_selected",
+            "pp_shadow",
         ] {
             assert!(
                 css.contains(&format!("@define-color {name} ")),
