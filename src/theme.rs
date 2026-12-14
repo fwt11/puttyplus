@@ -2110,6 +2110,14 @@ entry, spinbutton {
      ⇒ 光在后面加 `textview` 规则**赢不了**。
    ⇒ 这里只点名要控制的两类；TextView 的底色交给下面那条 `textview` 规则。 */
 treeview.view, iconview.view { background-color: @pp_panel; }
+/* P2b 表格数字对齐：数字列用**等宽数字**（OpenType `tnum`）⇒ 同列数字
+   上下对齐，扫读时位数一眼可比（VS Code / TablePlus / dbx 都是这个做法）。
+   ⚠️ 只给树/列表（表格）：正文与编辑器里数字长短不一本来就该比例字体。
+   ⚠️ `font-feature-settings` 是 GTK4 真支持的属性（gtkcssstylepropertyimpl.c
+     注册了它；语法是 `"tnum"`，缺省即开）⇒ 不是「写了没人认」的假属性。
+   ⚠️ **不动 line-height**：行高口径由 `density::row_padding()` 说了算
+     （阶段 200/205），CSS 里再调会跟它打架，还会动摇「削字」防线。 */
+treeview.view, iconview.view { font-feature-settings: "tnum"; }
 /* ⚠️ **视觉基线 v1（阶段 200）：编辑器正文用块面**（`@pp_block`）。
    原来 textview 跟 `entry` 挤在同一条规则里 ⇒ 跟面板同色 ⇒ 编辑器
    跟页面**连成一片**，看不出"这是一块可以读代码/日志的地方"。
@@ -2489,7 +2497,10 @@ const TOKENS_DARK: Tokens = Tokens {
     panel: "#1e2124",
     card: "#26292e",
     /// 块面比面板**暗**一档（代码块是"嵌进去"的，不是浮出来）。
-    block: "#191c1f",
+    /// ⚠️ **P2c 深色精修**：原来 `#191c1f` 与面板只差 Δlum 5.0（浅色那一档
+    ///   是 10.1）⇒ 代码块 / 日志块在深色下**几乎看不出是块** ⇒ 压深到
+    ///   Δlum ≈ 12（`#121519`）⇒ 「嵌进去」的深度一眼可辨。
+    block: "#121519",
     fg: "#dcdfe4",
     dim: "#9aa0a6",
     dim_sel: "#aab2bb",
@@ -3575,6 +3586,41 @@ mod tests {
                 type_scale::BODY
             );
         }
+    }
+
+    /// **P2c 深色精修**：块面（代码 / 日志）必须跟内容面**分得开**。
+    ///
+    /// ⚠️ **为什么钉这条**：深色下块面原来只比面板深 Δlum 5.0（浅色是
+    ///   10.1）⇒ 代码块 / 日志块几乎看不出是「嵌进去的块」，用户看到的
+    ///   是「一片平的正文」。层次是「看着舒服」的一半，而**看不出来**的
+    ///   层次没有任何单测会红 ⇒ 只能靠这条几何断言钉。
+    /// ⚠️ **高对比豁免**：它的取舍就是「黑就是黑、靠边框分」（已有测试
+    ///   钉住这个决定）⇒ 那里块面与面板同色是**故意的**。
+    #[test]
+    fn 块面与内容面分得开() {
+        fn lum(h: &str) -> f64 {
+            let h = h.trim_start_matches('#');
+            let r = u32::from_str_radix(&h[0..2], 16).unwrap() as f64;
+            let g = u32::from_str_radix(&h[2..4], 16).unwrap() as f64;
+            let b = u32::from_str_radix(&h[4..6], 16).unwrap() as f64;
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        }
+        for (t, tk) in [
+            (Theme::Dark, &TOKENS_DARK),
+            (Theme::Light, &TOKENS_LIGHT),
+        ] {
+            let d = (lum(tk.panel) - lum(tk.block)).abs();
+            assert!(
+                d >= 8.0,
+                "{t:?}：块面 {} 与内容面 {} 只差 Δlum {:.1}（要 ≥ 8）\
+                 ⇒ 代码/日志块看不出是「嵌进去的块」",
+                tk.block,
+                tk.panel,
+                d
+            );
+        }
+        // 高对比：块面与面板同色是故意的
+        assert_eq!(TOKENS_CONTRAST.block, TOKENS_CONTRAST.panel);
     }
 
     /// **P3-A3 圆角刻度**：CSS 里的圆角必须落在 `theme::radius` 上。
