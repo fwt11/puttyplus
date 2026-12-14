@@ -34,6 +34,31 @@ pub struct EmptyState {
     pub primary: Cta,
     /// 次 CTA（可选）。
     pub secondary: Option<Cta>,
+    /// **插画**（P4，阶段 234）：标题上方那枚极简线描。
+    ///
+    /// ⚠️ 纯装饰、**不承载语义**（语义在标题与说明里）⇒ 可以随时换掉。
+    /// ⚠️ 单色、跟图标同一套描边语言（线性、圆角接头）⇒ 不抢 CTA 的注意力。
+    pub ill: Ill,
+}
+
+/// 空态插画（P4）：四款极简线描 + 不画。
+///
+/// ⚠️ **自绘（cairo）而不是图标字体**：图标主题里没有「空盒子」「断线」
+///   这类场景插画，而拿 `folder-open-symbolic` 之类充数语义不对。
+/// ⚠️ **单色**（走 `theme::dim_hex()`）⇒ 深浅主题自适应、跟正文一个调子。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Ill {
+    /// 不画（默认）。
+    #[default]
+    None,
+    /// 空盒子：列表/队列空了。
+    EmptyBox,
+    /// 放大镜：搜了但没结果。
+    Search,
+    /// 断线：连不上 / 掉线。
+    Unplugged,
+    /// 数据库轮廓：没连库 / 库里没对象。
+    Database,
 }
 
 impl EmptyState {
@@ -44,12 +69,19 @@ impl EmptyState {
             desc: desc.to_string(),
             primary,
             secondary: None,
+            ill: Ill::None,
         }
     }
 
     /// 加一个次 CTA。
     pub fn with_secondary(mut self, c: Cta) -> Self {
         self.secondary = Some(c);
+        self
+    }
+
+    /// 配一枚插画。
+    pub fn with_ill(mut self, ill: Ill) -> Self {
+        self.ill = ill;
         self
     }
 }
@@ -66,6 +98,7 @@ pub fn sidebar() -> EmptyState {
             icon: "list-add-symbolic",
         },
     )
+    .with_ill(Ill::EmptyBox)
 }
 
 /// 私钥管理器：~/.ssh 里一把钥匙都没有。
@@ -86,6 +119,7 @@ pub fn keys(has_ssh_dir: bool) -> EmptyState {
             icon: "document-new-symbolic",
         },
     )
+    .with_ill(Ill::EmptyBox)
 }
 
 /// 传输队列：一批都没传。
@@ -98,6 +132,7 @@ pub fn queue() -> EmptyState {
             icon: "folder-download-symbolic",
         },
     )
+    .with_ill(Ill::EmptyBox)
 }
 
 /// 通知中心：一条通知都没有。
@@ -110,6 +145,7 @@ pub fn notifications() -> EmptyState {
             icon: "dialog-information-symbolic",
         },
     )
+    .with_ill(Ill::EmptyBox)
 }
 
 /// 容器工作台：**一台容器都没有**。
@@ -122,6 +158,7 @@ pub fn docker_empty() -> EmptyState {
             icon: "view-refresh-symbolic",
         },
     )
+    .with_ill(Ill::EmptyBox)
 }
 
 /// 容器工作台：**取不到容器**（连不上 / 没权限 / 没装 docker）。
@@ -145,6 +182,7 @@ pub fn docker_error(kind: DockerErrorKind, msg: &str) -> EmptyState {
             icon: "view-refresh-symbolic",
         },
     )
+    .with_ill(Ill::Unplugged)
 }
 
 /// 容器工作台的错误**分类**（决定空态的标题）。
@@ -177,6 +215,7 @@ pub fn quick_commands() -> EmptyState {
             icon: "list-add-symbolic",
         },
     )
+    .with_ill(Ill::EmptyBox)
 }
 
 /// 数据库工作台：**当前会话里还没有数据库连接**（阶段 175 / UI-06）。
@@ -201,6 +240,7 @@ pub fn db_not_connected(has_profile: bool) -> EmptyState {
             icon: "drive-harddisk-symbolic",
         },
     );
+    let s = s.with_ill(Ill::Database);
     if has_profile {
         s.with_secondary(Cta {
             label: tr("重新连接"),
@@ -228,6 +268,7 @@ pub fn db_failed() -> EmptyState {
         label: tr("连接数据库…"),
         icon: "drive-harddisk-symbolic",
     })
+    .with_ill(Ill::Unplugged)
 }
 
 /// 数据库工作台：**连上了，但这个库还没有对象**（阶段 175 / UI-06）。
@@ -244,6 +285,7 @@ pub fn db_connected() -> EmptyState {
             icon: "view-list-symbolic",
         },
     )
+    .with_ill(Ill::Database)
 }
 
 /// 全应用声明过的空态（单元测试照这份清单断言）。
@@ -314,6 +356,15 @@ pub fn build_dynamic(s: &EmptyState) -> DynamicEmptyState {
     box_.set_halign(gtk::Align::Center);
     box_.set_valign(gtk::Align::Center);
 
+    // P4 插画（可选）：标题上方那一枚线描 ⇒ 空白处有一块视觉锚点。
+    if !matches!(s.ill, Ill::None) {
+        let da = illustration(s.ill);
+        da.set_halign(gtk::Align::Center);
+        // 离标题稍微空开一点（画布自己 64×64，再加 4px 的缝）
+        da.set_margin_bottom(4);
+        box_.append(&da);
+    }
+
     let title = gtk::Label::new(Some(&s.title));
     title.add_css_class("pp-empty-title");
     box_.append(&title);
@@ -365,6 +416,126 @@ fn cta_button(c: &Cta, primary: bool) -> gtk::Button {
     b
 }
 
+/* ---------------- 空态插画（P4）---------------- */
+
+/// `#rrggbb` → `(r,g,b)` 0..1（本地小工具；`theme::parse_hex_rgb` 是私有的）。
+fn hex01(h: &str) -> (f64, f64, f64) {
+    let h = h.trim().trim_start_matches('#');
+    let g = |a: &str| u8::from_str_radix(a, 16).unwrap_or(0) as f64 / 255.0;
+    if h.len() == 6 {
+        (g(&h[0..2]), g(&h[2..4]), g(&h[4..6]))
+    } else {
+        (0.5, 0.5, 0.5)
+    }
+}
+
+/// 造一枚空态插画（`DrawingArea`，64×64）。
+///
+/// ⚠️ **自绘**：图标主题里没有这类场景插画（空盒子 / 断线），拿通用图标
+///   充数语义不对。⇒ 用 cairo 画线描，跟图标同一套语言（单色、线性、
+///   圆角接头）。
+/// ⚠️ **取色走 `theme::dim_hex()`** ⇒ 深浅主题自适应，跟说明文字一个调子
+///   ⇒ 不抢 CTA 的注意力。
+pub fn illustration(ill: Ill) -> gtk::DrawingArea {
+    let da = gtk::DrawingArea::new();
+    if matches!(ill, Ill::None) {
+        da.set_size_request(0, 0);
+        return da;
+    }
+    da.set_size_request(64, 64);
+    da.set_draw_func(move |_, cr, w, h| {
+        let (r, g, b) = hex01(&crate::theme::dim_hex());
+        cr.set_source_rgb(r, g, b);
+        cr.set_line_width(2.0);
+        cr.set_line_cap(gtk::cairo::LineCap::Round);
+        cr.set_line_join(gtk::cairo::LineJoin::Round);
+        // 统一画在 64×64 的方框里，居中于实际分配区
+        let ox = (w as f64 - 64.0) / 2.0;
+        let oy = (h as f64 - 64.0) / 2.0;
+        cr.save().ok();
+        cr.translate(ox, oy);
+        match ill {
+            Ill::None => {}
+            Ill::EmptyBox => {
+                // 盒身（梯形）+ 开着的盒盖
+                cr.move_to(10.0, 26.0);
+                cr.line_to(54.0, 26.0);
+                cr.line_to(48.0, 54.0);
+                cr.line_to(16.0, 54.0);
+                cr.close_path();
+                cr.stroke().ok();
+                // 盖子：从盒口往两边翻
+                cr.move_to(10.0, 26.0);
+                cr.line_to(4.0, 14.0);
+                cr.line_to(20.0, 14.0);
+                cr.move_to(54.0, 26.0);
+                cr.line_to(60.0, 14.0);
+                cr.line_to(44.0, 14.0);
+                cr.stroke().ok();
+            }
+            Ill::Search => {
+                // 镜圈 + 手柄
+                cr.arc(27.0, 26.0, 14.0, 0.0, std::f64::consts::TAU);
+                cr.stroke().ok();
+                cr.move_to(37.5, 36.5);
+                cr.line_to(54.0, 53.0);
+                cr.stroke().ok();
+            }
+            Ill::Unplugged => {
+                // 两截插头 + 中间断口
+                cr.move_to(8.0, 32.0);
+                cr.line_to(24.0, 32.0);
+                cr.stroke().ok();
+                cr.move_to(40.0, 32.0);
+                cr.line_to(56.0, 32.0);
+                cr.stroke().ok();
+                // 左插头的两根针
+                cr.move_to(24.0, 24.0);
+                cr.line_to(24.0, 40.0);
+                cr.stroke().ok();
+                // 右插头的两根针
+                cr.move_to(40.0, 24.0);
+                cr.line_to(40.0, 40.0);
+                cr.stroke().ok();
+                // 断口的火花（两道短斜线）
+                cr.move_to(28.0, 22.0);
+                cr.line_to(32.0, 16.0);
+                cr.move_to(32.0, 48.0);
+                cr.line_to(36.0, 42.0);
+                cr.stroke().ok();
+            }
+            Ill::Database => {
+                // 圆柱（库）：顶椭圆 + 两条侧线 + 底弧
+                let cx = 32.0;
+                let top = 18.0;
+                let bot = 46.0;
+                let rx = 18.0;
+                let ry = 7.0;
+                cr.save().ok();
+                cr.translate(cx, top);
+                cr.scale(1.0, ry / rx);
+                cr.arc(0.0, 0.0, rx, 0.0, std::f64::consts::TAU);
+                cr.restore().ok();
+                cr.stroke().ok();
+                cr.move_to(cx - rx, top);
+                cr.line_to(cx - rx, bot);
+                cr.move_to(cx + rx, top);
+                cr.line_to(cx + rx, bot);
+                cr.stroke().ok();
+                // 底弧（前半）
+                cr.save().ok();
+                cr.translate(cx, bot);
+                cr.scale(1.0, ry / rx);
+                cr.arc(0.0, 0.0, rx, 0.0, std::f64::consts::PI);
+                cr.restore().ok();
+                cr.stroke().ok();
+            }
+        }
+        cr.restore().ok();
+    });
+    da
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -398,5 +569,19 @@ mod tests {
             "空态清单太短：{}",
             all_empty_states().len()
         );
+    }
+
+    /// **P4 插画**：每个空态都要配一枚线描（空白处得有视觉锚点）。
+    ///
+    /// ⚠️ **反向验证**：把任意一个 `.with_ill(…)` 摘掉 ⇒ 这条当场红。
+    #[test]
+    fn 每个空态都有插画() {
+        for s in all_empty_states() {
+            assert!(
+                !matches!(s.ill, Ill::None),
+                "空态「{}」没配插画 ⇒ 那块空白没有视觉锚点",
+                s.title
+            );
+        }
     }
 }
