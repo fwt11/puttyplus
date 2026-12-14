@@ -1158,7 +1158,7 @@ impl Tabs {
 
         let hb = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         hb.set_margin_start(4);
-        hb.set_margin_end(2);
+        hb.set_margin_end(4);
         hb.append(&dot);
         hb.append(&label);
 
@@ -2918,7 +2918,7 @@ pub fn welcome_page() -> gtk::Widget {
     caps_row.set_halign(gtk::Align::Center);
     // ⚠️ **垂直节奏放宽**（2026-11-27 用户报「上面太挤」）：
     //   各块之间的间距都比原来大一档 ⇒ 内容不再"堆"在一起。
-    caps_row.set_margin_top(10);
+    caps_row.set_margin_top(12);
     for (icon_name, name, desc) in caps {
         let tile = gtk::Box::new(gtk::Orientation::Horizontal, 10);
         tile.add_css_class("pp-cap");
@@ -2952,7 +2952,9 @@ pub fn welcome_page() -> gtk::Widget {
         tr("选一个最近连接就能开工")
     }));
     sub.add_css_class("dim-label");
-    sub.set_margin_bottom(30);
+    // 间距特例: 欢迎页垂直节奏——标题/说明/卡片三段之间要「一大口气」，
+    // 刻度里最大的 XL(24) 不够，30 是看着挑的（改它等于重排欢迎页）。
+    sub.set_margin_bottom(30); // 间距特例: 欢迎页垂直节奏（24 不够，改它=重排）
     box_.append(&sub);
 
     // ---- 最近连接：做成**卡片**（阶段 91）----
@@ -2976,10 +2978,10 @@ pub fn welcome_page() -> gtk::Widget {
         box_.append(&head);
 
         let grid = gtk::Grid::new();
-        grid.set_column_spacing(10);
-        grid.set_row_spacing(10);
+        grid.set_column_spacing(12);
+        grid.set_row_spacing(12);
         grid.set_halign(gtk::Align::Center);
-        grid.set_margin_top(6);
+        grid.set_margin_top(8);
         let entries = crate::connmgr::load_all();
         // ⚠️ **条数跟着设置走**（用户 2026-11-27：「当用户选择的显示的最近
         //   连接数量不同，它应该要能自动调整」）：
@@ -3037,7 +3039,9 @@ pub fn welcome_page() -> gtk::Widget {
     };
     let keys_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     keys_row.set_halign(gtk::Align::Center);
-    keys_row.set_margin_top(38);
+    // 间距特例: 欢迎页底部键帽行——离上方卡片要有明显的分组感，
+    // 24 不够、48 太散，38 是看着挑的（同上，改它等于重排欢迎页）。
+    keys_row.set_margin_top(38); // 间距特例: 欢迎页键帽行（24 不够、48 太散）
     let mk_kbd = |k: &str| {
         let l = gtk::Label::new(Some(k));
         l.add_css_class("pp-kbd");

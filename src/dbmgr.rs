@@ -78,10 +78,10 @@ fn build(parent: Option<&gtk::Window>, tabs: Option<Rc<crate::tabs::Tabs>>) -> g
     let me_weak = dlg.downgrade();
 
     let vbox = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    vbox.set_margin_top(10);
-    vbox.set_margin_bottom(10);
-    vbox.set_margin_start(10);
-    vbox.set_margin_end(10);
+    vbox.set_margin_top(12);
+    vbox.set_margin_bottom(12);
+    vbox.set_margin_start(12);
+    vbox.set_margin_end(12);
 
     let hint = gtk::Label::new(Some(tr(
         "数据库清单。全局一份，不绑定某条 SSH 会话；连接时通过下面选的会话开通道。\n\
@@ -215,8 +215,8 @@ fn build(parent: Option<&gtk::Window>, tabs: Option<Rc<crate::tabs::Tabs>>) -> g
                 let row = gtk::ListBoxRow::new();
                 let l = gtk::Label::new(Some(tr("还没有数据库。点「新建…」加一个。")));
                 l.add_css_class("dim-label");
-                l.set_margin_top(10);
-                l.set_margin_bottom(10);
+                l.set_margin_top(12);
+                l.set_margin_bottom(12);
                 row.set_child(Some(&l));
                 list.append(&row);
             }

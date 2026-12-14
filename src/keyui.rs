@@ -27,10 +27,10 @@ pub fn open(parent: Option<&gtk::Window>) {
         dlg.set_default_size(kw, kh);
 
         let vbox = gtk::Box::new(gtk::Orientation::Vertical, 8);
-        vbox.set_margin_top(10);
-        vbox.set_margin_bottom(10);
-        vbox.set_margin_start(10);
-        vbox.set_margin_end(10);
+        vbox.set_margin_top(12);
+        vbox.set_margin_bottom(12);
+        vbox.set_margin_start(12);
+        vbox.set_margin_end(12);
 
         // ---- 技术说明（**折叠**）----
         //
@@ -442,8 +442,8 @@ fn show_generated(
     dlg.set_default_size(500, -1);
 
     let vbox = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    vbox.set_margin_top(14);
-    vbox.set_margin_bottom(14);
+    vbox.set_margin_top(16);
+    vbox.set_margin_bottom(16);
     vbox.set_margin_start(16);
     vbox.set_margin_end(16);
 
@@ -606,10 +606,10 @@ fn rebuild(list: gtk::ListBox, empty: &gtk::Box) {
     for i in items {
         paths.push(i.path.to_string_lossy().into_owned());
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        row.set_margin_start(6);
-        row.set_margin_end(6);
-        row.set_margin_top(3);
-        row.set_margin_bottom(3);
+        row.set_margin_start(8);
+        row.set_margin_end(8);
+        row.set_margin_top(4);
+        row.set_margin_bottom(4);
 
         let name = gtk::Label::new(Some(
             &i.path.file_name().unwrap_or_default().to_string_lossy(),

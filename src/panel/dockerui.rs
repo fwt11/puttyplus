@@ -912,8 +912,8 @@ pub struct ImagesOverview {
 ///   ⇒ 收在这里（改一次，四页一起变）。
 fn cards_row(cards: &[gtk::Box]) -> gtk::Box {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    row.set_margin_start(10);
-    row.set_margin_end(10);
+    row.set_margin_start(12);
+    row.set_margin_end(12);
     row.set_margin_top(8);
     for c in cards {
         row.append(c);
@@ -3766,8 +3766,8 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     //   （以前「选中容器 + 工具条按钮」是两步 ⇒ 现在一步。）
 
     let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    bar.set_margin_start(6);
-    bar.set_margin_end(6);
+    bar.set_margin_start(8);
+    bar.set_margin_end(8);
     bar.set_margin_top(4);
     bar.set_margin_bottom(4);
     // ⚠️ **工具条拆成两组**（UI 审查 D13）：以前一行塞了 11 个控件
@@ -3799,8 +3799,8 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     // ⚠️ **分组之间画一根竖线**（一眼看得出哪里是筛选、哪里是操作）。
     let sep = gtk::Separator::new(gtk::Orientation::Vertical);
     sep.set_valign(gtk::Align::Center);
-    sep.set_margin_start(2);
-    sep.set_margin_end(2);
+    sep.set_margin_start(4);
+    sep.set_margin_end(4);
     bar.append(&sep);
     bar.append(&action_group);
     // ⚠️ **不再放第二个刷新按钮**（UI 审查 D13）：分段栏右边那个 ↻ 刷的
@@ -4355,8 +4355,8 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     images_search.set_width_chars(16);
     images_search.set_max_width_chars(26);
     let images_bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    images_bar.set_margin_start(6);
-    images_bar.set_margin_end(6);
+    images_bar.set_margin_start(8);
+    images_bar.set_margin_end(8);
     images_bar.set_margin_top(4);
     images_bar.append(&images_search);
     // ⚠️ **阶段 201：镜像页的页内分类按钮撤了**（「全部 / 悬空」）⇒
@@ -4379,8 +4379,8 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     volumes_hint.set_xalign(0.0);
     volumes_hint.add_css_class("dim-label");
     let volumes_bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    volumes_bar.set_margin_start(6);
-    volumes_bar.set_margin_end(6);
+    volumes_bar.set_margin_start(8);
+    volumes_bar.set_margin_end(8);
     volumes_bar.set_margin_top(4);
     volumes_bar.append(&volumes_search);
     volumes_bar.append(&volumes_remove_btn);
@@ -4397,8 +4397,8 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     networks_hint.set_xalign(0.0);
     networks_hint.add_css_class("dim-label");
     let networks_bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    networks_bar.set_margin_start(6);
-    networks_bar.set_margin_end(6);
+    networks_bar.set_margin_start(8);
+    networks_bar.set_margin_end(8);
     networks_bar.set_margin_top(4);
     networks_bar.append(&networks_search);
     // ⚠️ **阶段 201：网络页的页内分类按钮撤了**（「全部 / 自定义 / 默认」）
@@ -4661,7 +4661,7 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
 
     let grid = gtk::Grid::new();
     grid.set_column_spacing(8);
-    grid.set_row_spacing(6);
+    grid.set_row_spacing(8);
     grid.set_hexpand(true);
     grid.set_vexpand(true);
     grid.attach(&c_config, 0, 0, 1, 1);
@@ -4723,8 +4723,8 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     log_save.add_css_class("flat");
 
     let log_bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    log_bar.set_margin_start(6);
-    log_bar.set_margin_end(6);
+    log_bar.set_margin_start(8);
+    log_bar.set_margin_end(8);
     log_bar.set_margin_top(4);
     log_bar.append(&log_search);
     log_bar.append(&log_pause);
@@ -4749,15 +4749,15 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
 
     let log_status = gtk::Label::new(Some(""));
     log_status.set_xalign(0.0);
-    log_status.set_margin_start(6);
-    log_status.set_margin_end(6);
-    log_status.set_margin_bottom(2);
+    log_status.set_margin_start(8);
+    log_status.set_margin_end(8);
+    log_status.set_margin_bottom(4);
     log_status.add_css_class("dim-label");
 
     let log_root = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    log_root.set_margin_start(6);
-    log_root.set_margin_end(6);
-    log_root.set_margin_bottom(6);
+    log_root.set_margin_start(8);
+    log_root.set_margin_end(8);
+    log_root.set_margin_bottom(8);
     log_root.append(&log_bar);
     log_root.append(&log_scroll);
     log_root.append(&log_status);
@@ -4804,10 +4804,10 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     let f_download = icon_btn("folder-download-symbolic", tr("把容器里的文件下载到本地"));
 
     let f_bar = gtk::Box::new(gtk::Orientation::Horizontal, 2);
-    f_bar.set_margin_start(6);
-    f_bar.set_margin_end(6);
-    f_bar.set_margin_top(2);
-    f_bar.set_margin_bottom(2);
+    f_bar.set_margin_start(8);
+    f_bar.set_margin_end(8);
+    f_bar.set_margin_top(4);
+    f_bar.set_margin_bottom(4);
     f_bar.append(&f_path);
     for b in [&f_refresh, &f_upload, &f_download] {
         f_bar.append(b);
@@ -4825,23 +4825,23 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
 
     let f_status = gtk::Label::new(Some(""));
     f_status.set_xalign(0.0);
-    f_status.set_margin_start(6);
-    f_status.set_margin_end(6);
-    f_status.set_margin_bottom(2);
+    f_status.set_margin_start(8);
+    f_status.set_margin_end(8);
+    f_status.set_margin_bottom(4);
     f_status.add_css_class("dim-label");
 
     // ⚠️ **传输状态另起一行**（别跟列表状态挤在一起 ⇒ 见 `FilesUi` 的说明）。
     let f_xfer_status = gtk::Label::new(Some(""));
     f_xfer_status.set_xalign(0.0);
-    f_xfer_status.set_margin_start(6);
-    f_xfer_status.set_margin_end(6);
-    f_xfer_status.set_margin_bottom(2);
+    f_xfer_status.set_margin_start(8);
+    f_xfer_status.set_margin_end(8);
+    f_xfer_status.set_margin_bottom(4);
     f_xfer_status.add_css_class("dim-label");
 
     let f_root = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    f_root.set_margin_start(6);
-    f_root.set_margin_end(6);
-    f_root.set_margin_bottom(6);
+    f_root.set_margin_start(8);
+    f_root.set_margin_end(8);
+    f_root.set_margin_bottom(8);
     f_root.append(&f_bar);
     f_root.append(&f_scroll);
     f_root.append(&f_xfer_status);
@@ -4862,9 +4862,9 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
 
     // ---- 概览：标题行 ＋ 四张键值卡（原来 `grid` 是 stack 里的那一页）----
     let d_root = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    d_root.set_margin_start(6);
-    d_root.set_margin_end(6);
-    d_root.set_margin_bottom(6);
+    d_root.set_margin_start(8);
+    d_root.set_margin_end(8);
+    d_root.set_margin_bottom(8);
     d_root.append(&d_row);
     d_root.append(&grid);
     // ⚠️ **没选容器时不显示**（`apply_detail` / `show_project` 会打开它）。
@@ -4946,7 +4946,7 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     file_view_scroll.set_hexpand(true);
     file_view_scroll.set_child(Some(&file_view_text));
     let file_view_page = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    file_view_page.set_margin_bottom(6);
+    file_view_page.set_margin_bottom(8);
     file_view_page.append(&file_view_head);
     file_view_page.append(&file_view_scroll);
 
@@ -4978,7 +4978,7 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     image_layers_scroll.set_hexpand(true);
     image_layers_scroll.set_child(Some(&image_layers_view));
     let image_layers_page = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    image_layers_page.set_margin_bottom(6);
+    image_layers_page.set_margin_bottom(8);
     image_layers_page.append(&image_layers_head);
     image_layers_page.append(&image_layers_scroll);
     image_layers_page.append(&image_layers_status);
@@ -5008,7 +5008,7 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     volume_files_scroll.set_hexpand(true);
     volume_files_scroll.set_child(Some(&volume_files_view));
     let volume_files_page = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    volume_files_page.set_margin_bottom(6);
+    volume_files_page.set_margin_bottom(8);
     volume_files_page.append(&volume_files_head);
     volume_files_page.append(&volume_files_scroll);
     volume_files_page.append(&volume_files_status);
@@ -5062,9 +5062,9 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     p_scroll.set_vexpand(true);
 
     let p_root = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    p_root.set_margin_start(6);
-    p_root.set_margin_end(6);
-    p_root.set_margin_bottom(6);
+    p_root.set_margin_start(8);
+    p_root.set_margin_end(8);
+    p_root.set_margin_bottom(8);
     p_root.append(&p_row);
     p_root.append(&p_scroll);
     p_root.set_visible(false);
@@ -5096,21 +5096,21 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     // - 再右边：**双击提示**（双击进 shell 以前是个**没有提示的隐藏交互**）。
     let status = gtk::Label::new(Some(tr("正在读取远程容器…")));
     status.set_xalign(0.0);
-    status.set_margin_start(6);
-    status.set_margin_end(6);
-    status.set_margin_top(2);
-    status.set_margin_bottom(2);
+    status.set_margin_start(8);
+    status.set_margin_end(8);
+    status.set_margin_top(4);
+    status.set_margin_bottom(4);
     status.set_hexpand(true);
     status.set_ellipsize(gtk::pango::EllipsizeMode::End);
 
-    last.set_margin_end(6);
+    last.set_margin_end(8);
     last.set_valign(gtk::Align::Center);
 
     let hint = gtk::Label::new(Some(tr("双击容器行可进入 shell")));
     hint.set_xalign(1.0);
-    hint.set_margin_end(6);
-    hint.set_margin_top(2);
-    hint.set_margin_bottom(2);
+    hint.set_margin_end(8);
+    hint.set_margin_top(4);
+    hint.set_margin_bottom(4);
     hint.add_css_class("dim-label");
     hint.set_valign(gtk::Align::Center);
 
@@ -8093,8 +8093,8 @@ fn ensure_term_page(st: &Rc<PanelState>, ui: &Rc<DockerUi>, name: &str) {
     let status = gtk::Label::new(Some(tr("正在打开容器终端…")));
     status.set_xalign(0.0);
     status.set_hexpand(true);
-    status.set_margin_start(6);
-    status.set_margin_end(6);
+    status.set_margin_start(8);
+    status.set_margin_end(8);
     status.set_margin_bottom(4);
     status.add_css_class("dim-label");
     status.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -8125,10 +8125,10 @@ fn ensure_term_page(st: &Rc<PanelState>, ui: &Rc<DockerUi>, name: &str) {
     close_btn.add_css_class("flat");
 
     let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    bar.set_margin_start(6);
-    bar.set_margin_end(6);
+    bar.set_margin_start(8);
+    bar.set_margin_end(8);
     bar.set_margin_top(4);
-    bar.set_margin_bottom(2);
+    bar.set_margin_bottom(4);
     bar.append(&shell_lbl);
     bar.append(&shell_combo);
     bar.append(&reconnect_btn);
@@ -12355,7 +12355,7 @@ fn flat_page_with_bar(
     overlay.set_child(Some(&scroll));
     overlay.add_overlay(&empty.root);
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    root.set_margin_bottom(6);
+    root.set_margin_bottom(8);
     if let Some(t) = top {
         root.append(t);
     }

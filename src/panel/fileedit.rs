@@ -1447,10 +1447,10 @@ fn build(
     notice.set_selectable(true);
     notice.add_css_class("pp-chip");
     notice.add_css_class("pp-chip-warn");
-    notice.set_margin_start(10);
-    notice.set_margin_end(10);
-    notice.set_margin_top(6);
-    notice.set_margin_bottom(2);
+    notice.set_margin_start(12);
+    notice.set_margin_end(12);
+    notice.set_margin_top(8);
+    notice.set_margin_bottom(4);
     notice.set_visible(false);
     root.append(&notice);
 
@@ -1614,8 +1614,8 @@ fn build(
     status.set_xalign(0.0);
     status.set_selectable(true);
     status.add_css_class("pp-hint");
-    status.set_margin_start(10);
-    status.set_margin_end(10);
+    status.set_margin_start(12);
+    status.set_margin_end(12);
     status.set_margin_top(4);
     status.set_margin_bottom(8);
     status.set_hexpand(true);
@@ -1626,7 +1626,7 @@ fn build(
     pos_lbl.set_selectable(true);
     pos_lbl.add_css_class("pp-hint");
     pos_lbl.set_margin_start(8);
-    pos_lbl.set_margin_end(10);
+    pos_lbl.set_margin_end(12);
     pos_lbl.set_margin_top(4);
     pos_lbl.set_margin_bottom(8);
 

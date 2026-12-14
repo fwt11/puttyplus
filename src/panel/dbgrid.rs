@@ -1217,8 +1217,8 @@ impl DbGrid {
             l.set_xalign(0.0);
             l.set_margin_top(4);
             l.set_margin_bottom(4);
-            l.set_margin_start(10);
-            l.set_margin_end(10);
+            l.set_margin_start(12);
+            l.set_margin_end(12);
             vb.append(&l);
         }
         Some(vb)

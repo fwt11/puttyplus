@@ -143,8 +143,8 @@ pub fn show_mapping(
     let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
     root.set_margin_start(12);
     root.set_margin_end(12);
-    root.set_margin_top(10);
-    root.set_margin_bottom(10);
+    root.set_margin_top(12);
+    root.set_margin_bottom(12);
 
     // ---- 顶部：文件信息 + 解析选项 ----
     let top = gtk::Box::new(gtk::Orientation::Horizontal, 8);

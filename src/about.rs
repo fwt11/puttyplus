@@ -32,10 +32,10 @@ pub fn open() {
     dlg.connect_response(|dlg, _| dlg.close());
 
     let root = gtk::Box::new(gtk::Orientation::Vertical, 10);
-    root.set_margin_top(18);
-    root.set_margin_bottom(18);
-    root.set_margin_start(18);
-    root.set_margin_end(18);
+    root.set_margin_top(16);
+    root.set_margin_bottom(16);
+    root.set_margin_start(16);
+    root.set_margin_end(16);
 
     // logo：直接用内嵌图标建纹理，不绕图标主题（about 是独立窗口）
     if let Some(tex) = appicon::texture() {

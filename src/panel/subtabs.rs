@@ -784,7 +784,7 @@ impl SubTabs {
     ) -> (gtk::Box, gtk::Label, gtk::Button) {
         let head = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         head.set_margin_start(4);
-        head.set_margin_end(2);
+        head.set_margin_end(4);
         // 图标：固定 16px，别让它跟着主题缩放把标题挤掉
         if let Some(name) = icon {
             let img = gtk::Image::from_icon_name(name);
@@ -1386,7 +1386,7 @@ impl SubTabs {
     ) -> (gtk::Box, gtk::Label) {
         let head = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         head.set_margin_start(4);
-        head.set_margin_end(2);
+        head.set_margin_end(4);
         // ⚠️ **位置图标在前**（远程 / 本地）——一眼知道「这个文件在哪台机器上」。
         append_icon(&head, loc_icon);
         append_icon(&head, icon);

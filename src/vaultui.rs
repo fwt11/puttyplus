@@ -561,10 +561,10 @@ fn open_vault_window(parent: Option<&gtk::Window>) {
     // ⚠️ **不设 modal**：工具窗不阻塞主窗口（以前模态 ⇒ 主窗口整个不能用）
 
     let root = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    root.set_margin_top(14);
-    root.set_margin_bottom(14);
-    root.set_margin_start(14);
-    root.set_margin_end(14);
+    root.set_margin_top(16);
+    root.set_margin_bottom(16);
+    root.set_margin_start(16);
+    root.set_margin_end(16);
     win.set_child(Some(&root));
 
     // 状态行
@@ -611,8 +611,8 @@ fn open_vault_window(parent: Option<&gtk::Window>) {
             for n in &names {
                 let (sess, cname) = crate::backend::dbstore::split_vault_name(n);
                 let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-                row.set_margin_top(6);
-                row.set_margin_bottom(6);
+                row.set_margin_top(8);
+                row.set_margin_bottom(8);
                 row.set_margin_start(8);
                 row.set_margin_end(8);
                 let disp = if cname.is_empty() {

@@ -403,10 +403,10 @@ pub fn open_center(parent: Option<&gtk::Window>) {
         win.set_default_size(dw, dh);
 
         let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
-        root.set_margin_top(10);
-        root.set_margin_bottom(10);
-        root.set_margin_start(10);
-        root.set_margin_end(10);
+        root.set_margin_top(12);
+        root.set_margin_bottom(12);
+        root.set_margin_start(12);
+        root.set_margin_end(12);
         win.set_child(Some(&root));
 
         let head = gtk::Label::new(None);
@@ -467,7 +467,7 @@ pub fn open_center(parent: Option<&gtk::Window>) {
                 for e in items {
                     let row = gtk::Box::new(gtk::Orientation::Vertical, 2);
                     row.set_margin_top(4);
-                    row.set_margin_bottom(6);
+                    row.set_margin_bottom(8);
                     let t = gtk::Label::new(Some(&format!("{}  {}", e.at, e.title)));
                     t.set_halign(gtk::Align::Start);
                     t.add_css_class("pp-menu-label");
@@ -697,7 +697,7 @@ pub fn show_summary(b: &Batch) {
 
     // 一行一个数字，比一串挤在一起好读
     let grid = gtk::Grid::new();
-    grid.set_column_spacing(14);
+    grid.set_column_spacing(16);
     grid.set_row_spacing(4);
     let rows: [(&str, usize); 4] = [
         (tr("成功"), b.done),

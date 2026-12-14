@@ -894,4 +894,75 @@ mod lint_tests {
             assert!(has_rule, "留白类 .{cls} 没有 CSS 规则（会静默失效）");
         }
     }
+
+    /// ⚠️ **回归钉（P1a，阶段 234）**：`set_margin_*` / `set_spacing` 的
+    /// **字面值**必须落在 `theme::space` 刻度上。
+    ///
+    /// 为什么：间距随手写（`margin_top(7)`、`padding(11)`）⇒ 同一个界面里
+    /// 4/7/8/11/12 混着来 ⇒ 看着像不同时期拼的（`theme::space` 的模块注释）。
+    /// 阶段 234 把 164 处离刻度的值归并过了；这条 lint 防止新的又溜进来。
+    ///
+    /// ⚠️ **只查整数字面量**：`theme::space::S` 这类常量引用本来就合规；
+    ///   `set_spacing(n)`（变量）也放过——它可能就是刻度算出来的。
+    /// ⚠️ **0 合法**（显式清零）；**38/30 这类大值也放过**吗？——不放。
+    ///   大值多半是「特调的定位」（`tabs.rs` 的欢迎页居中），那种应该写成
+    ///   注释说明的常量，而不是裸数字。真有特例就在调用处加 `// 间距特例:`
+    ///   注释（见下）。
+    #[test]
+    fn 间距字面值都落在刻度上() {
+        const SCALE: [i32; 5] = [
+            crate::theme::space::XS,
+            crate::theme::space::S,
+            crate::theme::space::M,
+            crate::theme::space::L,
+            crate::theme::space::XL,
+        ];
+        let mut files = Vec::new();
+        rust_files(&src_dir(), &mut files);
+        let mut bad = Vec::new();
+        for f in files {
+            let Ok(src) = std::fs::read_to_string(&f) else {
+                continue;
+            };
+            for (i, line) in src.lines().enumerate() {
+                let t = line.trim_start();
+                // 注释里写例子不算（含 `间距特例:` 标记的整行放过）
+                if t.starts_with("//") || t.starts_with("///") || t.starts_with('*') {
+                    continue;
+                }
+                if line.contains("间距特例:") {
+                    continue;
+                }
+                // 形如 set_margin_start(12) / set_spacing(6)
+                for pat in [
+                    "set_margin_start(",
+                    "set_margin_end(",
+                    "set_margin_top(",
+                    "set_margin_bottom(",
+                    "set_margin(",
+                    "set_spacing(",
+                    "set_row_spacing(",
+                    "set_column_spacing(",
+                ] {
+                    let Some(pos) = line.find(pat) else { continue };
+                    let rest = &line[pos + pat.len()..];
+                    let Some(close) = rest.find(')') else { continue };
+                    let arg = rest[..close].trim();
+                    // 只查纯整数字面量
+                    let Ok(n) = arg.parse::<i32>() else { continue };
+                    if n == 0 || SCALE.contains(&n) {
+                        continue;
+                    }
+                    bad.push(format!("{}:{}: {}（{n} 不在刻度上）", f.display(), i + 1, t));
+                }
+            }
+        }
+        assert!(
+            bad.is_empty(),
+            "间距字面值必须落在 theme::space 刻度（4/8/12/16/24）上——\
+             顺手写会把节奏写乱（见 theme::space 注释）；\
+             真是特例就在那行加 `// 间距特例: 原因`：\n{}",
+            bad.join("\n")
+        );
+    }
 }

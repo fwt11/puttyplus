@@ -646,8 +646,8 @@ pub fn build_header(
     // 分隔线：把「当前会话的动作」与「界面开关」分开（不然一排图标看不出
     // 哪颗是干什么的）。
     let sep = gtk::Separator::new(gtk::Orientation::Vertical);
-    sep.set_margin_start(6);
-    sep.set_margin_end(6);
+    sep.set_margin_start(8);
+    sep.set_margin_end(8);
     right.append(&sep);
     right.append(&b_side);
 

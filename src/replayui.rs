@@ -401,7 +401,7 @@ fn build(path: &Path, cast: Cast) {
 
     /* ---- 控制条 ---- */
     let bar_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    bar_box.set_margin_top(6);
+    bar_box.set_margin_top(8);
     bar_box.set_margin_bottom(4);
     bar_box.set_margin_start(8);
     bar_box.set_margin_end(8);
@@ -466,7 +466,7 @@ fn build(path: &Path, cast: Cast) {
     tip.set_xalign(0.0);
     tip.set_wrap(true);
     tip.set_margin_top(4);
-    tip.set_margin_bottom(6);
+    tip.set_margin_bottom(8);
     tip.set_margin_start(8);
     tip.set_margin_end(8);
     root.append(&tip);

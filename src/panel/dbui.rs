@@ -1204,8 +1204,8 @@ fn build(st: &Rc<PanelState>) -> DbUi {
     };
 
     let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    root.set_margin_start(10);
-    root.set_margin_end(10);
+    root.set_margin_start(12);
+    root.set_margin_end(12);
     root.set_margin_top(8);
     root.set_margin_bottom(8);
 
@@ -5611,8 +5611,8 @@ fn build_stats_window(st: &Rc<PanelState>, ui: &DbUi) -> gtk::Window {
     let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
     root.set_margin_start(12);
     root.set_margin_end(12);
-    root.set_margin_top(10);
-    root.set_margin_bottom(10);
+    root.set_margin_top(12);
+    root.set_margin_bottom(12);
 
     root.append(&build_stats_view(ui));
 
@@ -5830,8 +5830,8 @@ fn open_column_dialog(tab: &Rc<ResultTab>) {
     let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
     root.set_margin_start(12);
     root.set_margin_end(12);
-    root.set_margin_top(10);
-    root.set_margin_bottom(10);
+    root.set_margin_top(12);
+    root.set_margin_bottom(12);
 
     let list = gtk::ListBox::new();
     list.set_selection_mode(gtk::SelectionMode::Single);
@@ -6030,8 +6030,8 @@ fn build_search_window(st: &Rc<PanelState>, ui: &DbUi) -> gtk::Window {
     let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
     root.set_margin_start(12);
     root.set_margin_end(12);
-    root.set_margin_top(10);
-    root.set_margin_bottom(10);
+    root.set_margin_top(12);
+    root.set_margin_bottom(12);
 
     let hint = gtk::Label::new(Some(
         tr("双击一行直接打开：表/视图看数据，字段打开它所在的表，函数/过程/触发器/事件看定义。"),
@@ -6206,8 +6206,8 @@ fn build_history_window(st: &Rc<PanelState>, ui: &DbUi) -> gtk::Window {
     let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
     root.set_margin_start(12);
     root.set_margin_end(12);
-    root.set_margin_top(10);
-    root.set_margin_bottom(10);
+    root.set_margin_top(12);
+    root.set_margin_bottom(12);
 
     let hint = gtk::Label::new(Some(
         tr("双击一条（或点「填入编辑器」）把它放回 SQL 编辑器，不自动执行——改完再点「执行」。"),
@@ -7023,8 +7023,8 @@ pub fn on_import_result(
             let body = gtk::Box::new(gtk::Orientation::Vertical, 6);
             body.set_margin_start(12);
             body.set_margin_end(12);
-            body.set_margin_top(10);
-            body.set_margin_bottom(10);
+            body.set_margin_top(12);
+            body.set_margin_bottom(12);
             let lbl = gtk::Label::new(Some(&trf!("导入没有完成，已全部回滚（数据库里一行都没进）。\n\n{e}\n\n本次共处理 {rows} 行。", e = e, rows = rows)));
             lbl.set_wrap(true);
             lbl.set_selectable(true);
@@ -9486,8 +9486,8 @@ fn open_grid_detail_window(
     let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
     root.set_margin_start(12);
     root.set_margin_end(12);
-    root.set_margin_top(10);
-    root.set_margin_bottom(10);
+    root.set_margin_top(12);
+    root.set_margin_bottom(12);
     let grid = gtk::Grid::new();
     grid.set_row_spacing(4);
     grid.set_column_spacing(12);
@@ -9544,8 +9544,8 @@ fn open_transpose_window(st: &Rc<PanelState>, ui: &DbUi, tab: &Rc<ResultTab>) {
         .default_height(420)
         .build();
     let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    root.set_margin_start(10);
-    root.set_margin_end(10);
+    root.set_margin_start(12);
+    root.set_margin_end(12);
     root.set_margin_top(8);
     root.set_margin_bottom(8);
     let hint = gtk::Label::new(Some(tr("转置查看：原表的每一行变成一列，只读，不影响数据。")));
@@ -9593,8 +9593,8 @@ fn open_batch_edit_dialog(
     let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
     root.set_margin_start(12);
     root.set_margin_end(12);
-    root.set_margin_top(10);
-    root.set_margin_bottom(10);
+    root.set_margin_top(12);
+    root.set_margin_bottom(12);
     let hint = gtk::Label::new(Some(&trf!("把选中的 {v0} 行一起改掉（改完点「保存修改」才写库）。", v0 = rows.len())));
     hint.add_css_class("dim-label");
     hint.set_xalign(0.0);
@@ -9675,8 +9675,8 @@ fn open_gen_value_dialog(
     let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
     root.set_margin_start(12);
     root.set_margin_end(12);
-    root.set_margin_top(10);
-    root.set_margin_bottom(10);
+    root.set_margin_top(12);
+    root.set_margin_bottom(12);
     let hint = gtk::Label::new(Some(&trf!(
         "把「{v0}」这一格的值交给数据库算（改完点「保存修改」才写库）。",
         v0 = col_name
@@ -9893,8 +9893,8 @@ fn open_create_table_dialog(st: &Rc<PanelState>, ui: &DbUi, schema: &str) {
     let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
     root.set_margin_start(12);
     root.set_margin_end(12);
-    root.set_margin_top(10);
-    root.set_margin_bottom(10);
+    root.set_margin_top(12);
+    root.set_margin_bottom(12);
 
     let hint_text = trf!("在模式「{schema}」下新建表。", schema = schema);
     let hint = gtk::Label::new(Some(&hint_text));
@@ -9981,8 +9981,8 @@ fn open_rename_table_dialog(st: &Rc<PanelState>, ui: &DbUi, schema: &str, table:
     let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
     root.set_margin_start(12);
     root.set_margin_end(12);
-    root.set_margin_top(10);
-    root.set_margin_bottom(10);
+    root.set_margin_top(12);
+    root.set_margin_bottom(12);
 
     let hint_text = trf!("把表「{table}」改成新名字。", table = table);
     let hint = gtk::Label::new(Some(&hint_text));

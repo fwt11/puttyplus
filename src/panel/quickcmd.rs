@@ -167,7 +167,7 @@ fn run(st: &Rc<PanelState>, term: &crate::termview::TermView, c: &QuickCmd) {
     grid.set_margin_bottom(12);
     grid.set_margin_start(12);
     grid.set_margin_end(12);
-    grid.set_row_spacing(6);
+    grid.set_row_spacing(8);
     grid.set_column_spacing(8);
 
     let mut entries: Vec<gtk::Entry> = Vec::new();
@@ -306,10 +306,10 @@ pub fn open_manager(st: &Rc<PanelState>) {
     dlg.connect_response(|dlg, _| dlg.close());
 
     let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    root.set_margin_top(10);
-    root.set_margin_bottom(10);
-    root.set_margin_start(10);
-    root.set_margin_end(10);
+    root.set_margin_top(12);
+    root.set_margin_bottom(12);
+    root.set_margin_start(12);
+    root.set_margin_end(12);
 
     let hint = gtk::Label::new(None);
     hint.set_markup(

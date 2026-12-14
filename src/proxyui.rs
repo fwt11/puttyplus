@@ -67,10 +67,10 @@ pub fn open(parent: Option<&gtk::Window>) {
         let me_weak = dlg.downgrade();
 
         let vbox = gtk::Box::new(gtk::Orientation::Vertical, 8);
-        vbox.set_margin_top(10);
-        vbox.set_margin_bottom(10);
-        vbox.set_margin_start(10);
-        vbox.set_margin_end(10);
+        vbox.set_margin_top(12);
+        vbox.set_margin_bottom(12);
+        vbox.set_margin_start(12);
+        vbox.set_margin_end(12);
 
         let hint = gtk::Label::new(Some(
             tr("代理服务器清单。同一台代理可以给很多条连接用；\n\
@@ -112,8 +112,8 @@ pub fn open(parent: Option<&gtk::Window>) {
                     let row = gtk::ListBoxRow::new();
                     let l = gtk::Label::new(Some(tr("还没有代理。点「新建…」加一个。")));
                     l.add_css_class("dim-label");
-                    l.set_margin_top(10);
-                    l.set_margin_bottom(10);
+                    l.set_margin_top(12);
+                    l.set_margin_bottom(12);
                     row.set_child(Some(&l));
                     list.append(&row);
                     return;

@@ -211,8 +211,8 @@ fn grid2(
     d: &gtk::Entry,
 ) -> gtk::Grid {
     let g = gtk::Grid::new();
-    g.set_row_spacing(6);
-    g.set_column_spacing(6);
+    g.set_row_spacing(8);
+    g.set_column_spacing(8);
     g.attach(a, 0, 0, 1, 1);
     g.attach(b, 1, 0, 1, 1);
     g.attach(c, 0, 1, 1, 1);
@@ -227,8 +227,8 @@ fn build(st: &Rc<PanelState>) -> FwdUi {
     win.set_default_size(fw, fh);
 
     let vbox = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    vbox.set_margin_start(10);
-    vbox.set_margin_end(10);
+    vbox.set_margin_start(12);
+    vbox.set_margin_end(12);
     vbox.set_margin_top(8);
     vbox.set_margin_bottom(8);
 
@@ -327,8 +327,8 @@ fn build(st: &Rc<PanelState>) -> FwdUi {
     let e_shost = entry(tr("监听地址（默认 127.0.0.1）"));
     let e_sport = entry(tr("SOCKS 端口"));
     let g_socks = gtk::Grid::new();
-    g_socks.set_row_spacing(6);
-    g_socks.set_column_spacing(6);
+    g_socks.set_row_spacing(8);
+    g_socks.set_column_spacing(8);
     g_socks.attach(&e_shost, 0, 0, 1, 1);
     g_socks.attach(&e_sport, 1, 0, 1, 1);
     stack.add_named(&g_socks, Some("D"));

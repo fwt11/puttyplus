@@ -348,8 +348,8 @@ pub fn nav_section(title: &str) -> gtk::Label {
     //   是同一套观感 ⇒ 不用再发明一个类。
     l.add_css_class("pp-section");
     l.set_xalign(0.0);
-    l.set_margin_top(10);
-    l.set_margin_bottom(2);
+    l.set_margin_top(12);
+    l.set_margin_bottom(4);
     l.set_margin_start(8);
     l
 }

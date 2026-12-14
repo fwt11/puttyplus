@@ -1437,7 +1437,8 @@ pub fn build_pane(st: &Rc<PanelState>, remote: bool) -> Rc<Pane> {
     name_bar.add_css_class("pp-name-scroll");
     name_bar.set_tooltip_text(Some(tr("拖动查看完整文件名")));
     name_bar.set_visible(false);
-    name_bar.set_margin_bottom(1);
+    // 间距特例: 1px 发丝缝——滚动条紧贴列表底边，留一丝不贴死，不是间距档。
+    name_bar.set_margin_bottom(1); // 间距特例: 1px 发丝缝（不是间距档）
     box_.append(&name_bar);
 
     // 滚动条位置/宽度对齐名称列（图标列 24px + 名称列宽）

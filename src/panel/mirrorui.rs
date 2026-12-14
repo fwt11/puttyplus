@@ -93,10 +93,10 @@ fn build(st: &Rc<PanelState>) {
     });
 
     let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    root.set_margin_top(10);
-    root.set_margin_bottom(10);
-    root.set_margin_start(10);
-    root.set_margin_end(10);
+    root.set_margin_top(12);
+    root.set_margin_bottom(12);
+    root.set_margin_start(12);
+    root.set_margin_end(12);
 
     /* ---- 两端目录 ---- */
     let local_entry = gtk::Entry::new();

@@ -749,8 +749,8 @@ pub fn show_error(parent: Option<&gtk::Window>, title: &str, msg: &str) {
     lbl.set_selectable(true); // 错误原因要能复制走
     lbl.set_max_width_chars(56);
     let ca = dlg.content_area();
-    ca.set_margin_top(14);
-    ca.set_margin_bottom(14);
+    ca.set_margin_top(16);
+    ca.set_margin_bottom(16);
     ca.set_margin_start(16);
     ca.set_margin_end(16);
     ca.append(&lbl);
@@ -799,8 +799,8 @@ pub fn show_error_with_retry(
     lbl.set_selectable(true); // 错误原因要能复制走
     lbl.set_max_width_chars(56);
     let ca = dlg.content_area();
-    ca.set_margin_top(14);
-    ca.set_margin_bottom(14);
+    ca.set_margin_top(16);
+    ca.set_margin_bottom(16);
     ca.set_margin_start(16);
     ca.set_margin_end(16);
     ca.append(&lbl);
