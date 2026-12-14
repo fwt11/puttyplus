@@ -1133,14 +1133,25 @@ scrollbar slider:hover { background-color: @pp_dim; }
 /// 组件类：任何主题都该有的排版/小控件样式（只用 `@pp_*` 令牌，不写死颜色）。
 const COMPONENTS: &str = r#"
 .pp-section {
-  font-size: 10.5pt;
+  /* P1b 字号刻度：caption 档（小灰字分组标题）。⚠️ 用 em 不用 pt ——
+     pt 是绝对值，用户调系统字号时不跟着缩放。 */
+  font-size: 0.85em;
   font-weight: 600;
   color: @pp_fg;
   opacity: 0.62;
   letter-spacing: 0.3px;
   margin-bottom: 6px;
 }
-.pp-hint { font-size: 11pt; color: @pp_dim; }
+.pp-hint { font-size: 0.95em; color: @pp_dim; }
+/* ── P1b 字号刻度：语义档（跟 `theme::type_scale` 同源）──────────────
+   GTK 的 CSS 没有字号变量（`@define-color` 只管颜色）⇒ 想用刻度要么
+   写常量值、要么挂下面这几个类。⚠️ **只管语义档**：编辑器/ER 图的缩放
+   档（`.pp-editor-zoom-*` / `.er-zoom-*`）是用户可调的绝对步进，不归这。 */
+.pp-caption { font-size: 0.85em; }
+.pp-body { font-size: 0.95em; }
+.pp-subtitle { font-size: 1.15em; }
+.pp-title { font-size: 1.3em; font-weight: 700; }
+.pp-display { font-size: 1.5em; }
 /* 内置查看/编辑器的行号栏：跟正文一个底色，**不画分隔线**——Zed、gedit、
    VS Code 都没有这条线，有了这道边框加上两栏之间的缝隙，整个行号栏看着
    就像"另一个窗口"。行号栏自己也不画滚动条（整屏只该有正文那一根）：
@@ -1220,7 +1231,7 @@ const COMPONENTS: &str = r#"
 .pp-card {
   background-color: @pp_card;
   border: 1px solid @pp_border;
-  border-radius: 10px;
+  border-radius: 8px;
   padding: 10px 12px;
 }
 /* 表面样块（阶段 175 / UI-08）：把「窗底 / 面板面」画成**看得见**的块。
@@ -1236,7 +1247,7 @@ const COMPONENTS: &str = r#"
 .pp-cap { padding: 0; }
 .pp-cap-icon { color: @pp_accent; }
 .pp-cap-title { font-weight: 600; color: @pp_fg; }
-.pp-cap-sub { font-size: 10.5pt; color: @pp_dim; }
+.pp-cap-sub { font-size: 0.85em; color: @pp_dim; }
 /* 状态药丸：底色 = 状态色往**面板色**混 0.84（与 Rust 侧 pill_bg_hex 同一
    口径——药丸多落在面板底上；徽章那族用的是窗底，不混着用）。
    文字用 @pp_fg ⇒ 对比度由 fg 守住，WCAG 单测钉着。圆点由渲染器自画
@@ -1254,10 +1265,10 @@ const COMPONENTS: &str = r#"
 /* 键帽：快捷键提示用（欢迎页、空态）。等宽 + 淡底 + 细边框 ⇒ 一眼是"按这个键"。 */
 .pp-kbd {
   font-family: monospace;
-  font-size: 0.9em;
+  font-size: 0.95em;
   background-color: @pp_bg;
   border: 1px solid @pp_border;
-  border-radius: 5px;
+  border-radius: 6px;
   padding: 0px 6px;
   color: @pp_dim;
 }
@@ -1309,6 +1320,7 @@ const COMPONENTS: &str = r#"
   min-height: 2.4em;
 }
 .pp-nav-item:hover { background-color: @pp_hover; }
+.pp-nav-item:active { background-color: mix(@pp_fg, @pp_bg, 0.14); }
 /* ⚠️ **必须带 `button.` 前缀**：Adwaita 给 `GtkToggleButton` 的默认样式类里
      就带 `flat` ⇒ BASE 里那条 `button.flat:checked { background-color:
      @pp_accent_soft; }`（特异度 0,2,1）**比** `.pp-nav-item:checked`
@@ -1359,7 +1371,7 @@ button.pp-nav-item:checked label { color: @pp_fg; }
 }
 .pp-xfer-num {
   color: @pp_on_accent;
-  font-size: 0.8em;
+  font-size: 0.85em;
   font-weight: 700;
 }
 /* 传输队列按钮的**忙态**（阶段 102）：有东西在传。
@@ -1430,7 +1442,7 @@ button.pp-xfer-busy {
    ⇒ 淡底的选中态都要在这里把 label 拉回正常色。 */
 .pp-segmented button:checked label { color: @pp_fg; }
 .pp-segmented button:focus-visible { outline: 2px solid alpha(@pp_accent, 0.55); }
-.pp-swatch { border-radius: 4px; }
+.pp-swatch { border-radius: 6px; }
 /* 空态（阶段 51 结构化；**阶段 96 重新设计**）：工作台还没有任何页签时
    那一屏。
    阶段 51：原来是**一句居中的提示文字** + 一大片空白 ⇒ 改成一张"开始页"
@@ -1466,8 +1478,8 @@ button.pp-xfer-busy {
 .pp-empty-inner { padding: 18px 16px 16px; }
 /* 标题 / 副标题：跟下面那一列行同靠左 */
 .pp-empty-title { font-size: 1.15em; font-weight: 700; }
-.pp-empty-sub { color: @pp_dim; font-size: 0.9em; margin-top: 2px; }
-.pp-empty-hint { color: @pp_dim; font-size: 0.8em; margin-top: 14px; }
+.pp-empty-sub { color: @pp_dim; font-size: 0.95em; margin-top: 2px; }
+.pp-empty-hint { color: @pp_dim; font-size: 0.85em; margin-top: 14px; }
 /* 一行 = 图标 + 文字，整列等宽（卡片是竖排 Box，子控件默认 FILL ⇒
    同一列的行拿到同样的宽度） */
 .pp-empty-btn {
@@ -1526,8 +1538,8 @@ button.pp-empty-primary { margin-top: 6px; }
   padding: 3px 8px;
 }
 .er-col { padding: 0px 8px; }
-.er-mark { font-size: 0.8em; color: @pp_dim; }
-.er-type { font-size: 0.9em; color: @pp_dim; }
+.er-mark { font-size: 0.85em; color: @pp_dim; }
+.er-type { font-size: 0.95em; color: @pp_dim; }
 /* 缩放档：几何尺寸在 Rust 里算，字号在这里定（两者一起变才不失调） */
 .er-zoom-0 { font-size: 8pt; }
 .er-zoom-1 { font-size: 10.5pt; }
@@ -1647,7 +1659,7 @@ button.pp-primary:disabled label, button.pp-primary:disabled image { color: @pp_
   background: transparent; border: none; margin: 0; min-width: 4px; min-height: 4px;
 }
 .pp-thin-scrollbar scrollbar slider {
-  min-width: 3px; min-height: 3px; border-radius: 2px; border: none;
+  min-width: 3px; min-height: 3px; border-radius: 3px; border: none;
   background-color: alpha(@pp_fg, 0.30);
 }
 .pp-thin-scrollbar scrollbar.vertical { min-width: 4px; }
@@ -1680,7 +1692,7 @@ scrollbar.pp-hscroll > slider:hover { background-color: alpha(@pp_fg, 0.60); }
 /* 文件名列专用：只滚名称文字（比横向滚动条细一点，但也要抓得住） */
 scrollbar.pp-name-scroll { min-height: 10px; background: transparent; border: none; margin: 0; }
 scrollbar.pp-name-scroll > trough {
-  background-color: alpha(@pp_fg, 0.08); border: none; border-radius: 5px;
+  background-color: alpha(@pp_fg, 0.08); border: none; border-radius: 6px;
   min-height: 4px; margin: 3px 0;
 }
 scrollbar.pp-name-scroll slider {
@@ -1712,7 +1724,7 @@ popover.pp-menu, popover.pp-menu.background {
 popover.pp-menu > contents {
   background-color: @pp_panel;
   border: 1px solid @pp_border;
-  border-radius: 10px;
+  border-radius: 8px;
   padding: 6px;
   box-shadow: none;
 }
@@ -1730,7 +1742,7 @@ popover.pp-cell-overlay, popover.pp-cell-overlay.background {
 popover.pp-cell-overlay > contents {
   background-color: @pp_panel;
   border: 1px solid @pp_border;
-  border-radius: 4px;
+  border-radius: 6px;
   padding: 4px;
   box-shadow: none;
 }
@@ -1760,7 +1772,7 @@ button.pp-menu-item {
      层级必须是 **标题 ≥ 正文 > 菜单项**，不然界面看着"标题比内容还小"。
      阶段 41 把菜单栏标题压到 0.88em、菜单项却留着默认 1em，正好反了，
      这次把两边一起摆正。 */
-  font-size: 0.92em;
+  font-size: 0.95em;
   color: @pp_fg;
   box-shadow: none;
 }
@@ -1776,7 +1788,7 @@ button.pp-menu-item:focus-visible {
   outline: none;
 }
 button.pp-menu-item .pp-menu-label { color: @pp_fg; }
-button.pp-menu-item .pp-menu-accel { color: @pp_dim; font-size: 9pt; margin-left: 18px; }
+button.pp-menu-item .pp-menu-accel { color: @pp_dim; font-size: 0.85em; margin-left: 18px; }
 button.pp-menu-item image.pp-menu-icon { color: @pp_dim; }
 button.pp-menu-item:hover image.pp-menu-icon { color: @pp_fg; }
 button.pp-menu-item.pp-menu-hover image.pp-menu-icon { color: @pp_fg; }
@@ -1839,7 +1851,7 @@ separator.pp-menu-sep {
 }
 /* 分组标题 / 空状态：菜单里的小字，不抢行内容 */
 .pp-menu-section {
-  font-size: 9pt;
+  font-size: 0.85em;
   font-weight: 600;
   color: @pp_dim;
   margin: 6px 10px 2px 10px;
@@ -1855,7 +1867,7 @@ popover.pp-menu modelbutton {
   border-radius: 6px;
   /* 跟自绘菜单项同号（见 button.pp-menu-item）：原生菜单项不该比
      自绘的大一号，否则同一个菜单里两种字号。 */
-  font-size: 0.92em;
+  font-size: 0.95em;
 }
 popover.pp-menu modelbutton:hover { background-color: @pp_hover; }
 popover.pp-menu separator { margin: 5px 4px; background-color: @pp_border; }
@@ -1993,6 +2005,46 @@ button, .circular, .flat {
      的底块跟周围的圆角元素不搭。 */
 button:not(.circular) { border-radius: 6px; }
 button:hover { background-color: @pp_hover; }
+/* P1d 按下态：比 hover 再深一档（同一套 mix 口径，跟对话框按钮一致）。
+   ⚠️ 实心按钮（`.pp-primary` / `button:checked`）的按下态另有
+     `@pp_accent_active`，写在后面 ⇒ 那边赢，不会被这条盖掉。 */
+button:active { background-color: mix(@pp_fg, @pp_bg, 0.14); }
+button.flat:active { background-color: mix(@pp_fg, @pp_bg, 0.12); }
+/* ── P1c 焦点环全覆盖 ──────────────────────────────────────────────
+   以前只有分段控件 / 对话框 / 菜单 / 菜单栏 / 最近卡片 5 个家族有
+   `:focus-visible` ⇒ 键盘 Tab 到普通按钮、输入框、树行上**完全看不出
+   焦点在哪**（专业软件的基本功，也是可访问性）。
+   ⚠️ **只画 `:focus-visible`**（键盘焦点），不画 `:focus`（鼠标点进去也算）
+      —— 鼠标用户不需要一圈框。
+   ⚠️ **`outline` 不吃布局**（不会把按钮挤动），比 border 安全。
+   ⚠️ 与已有 5 个家族**同一套样式**（`alpha(@pp_accent, 0.55)` + 2px 偏移）
+      ⇒ 键盘焦点全项目一个观感。 */
+button:focus-visible,
+entry:focus-visible,
+spinbutton:focus-visible,
+checkbutton:focus-visible,
+radiobutton:focus-visible,
+button.pp-nav-item:focus-visible,
+button.pp-icon-btn:focus-visible,
+button.flat:focus-visible {
+  outline: 2px solid alpha(@pp_accent, 0.55);
+  outline-offset: 2px;
+}
+/* 树/列表：焦点在**行**上（GTK 用 `:selected:focus` 表达）⇒ 焦点环画在
+   行的底色外沿；`:focus-visible` 只在键盘导航时触发。 */
+treeview.view:selected:focus-visible,
+list > row:focus-visible,
+listbox > row:focus-visible {
+  outline: 2px solid alpha(@pp_accent, 0.55);
+  outline-offset: -2px;
+}
+/* 输入框的焦点要更显眼一点（表单里最需要看清焦点）：加一道亮环 +
+   边框跟着 accent 走。 */
+entry:focus-visible, spinbutton:focus-visible {
+  outline: 2px solid alpha(@pp_accent, 0.45);
+  outline-offset: -1px;
+  border-color: @pp_accent;
+}
 button:checked {
   background-color: @pp_accent;
   background-image: none;
@@ -2195,7 +2247,7 @@ treeview.view:selected:focus {
    ⚠️ 高度用 em：字形余量跟着字号走（阶段 60 的坑——高度写死 px，用户调大
    字号时最后一行会被削掉半截）。 */
 .pp-plus {
-  font-size: 18pt;
+  font-size: 1.5em;
   font-weight: 700;
   color: @pp_fg;
   min-height: 1.25em;
@@ -2210,7 +2262,7 @@ button.pp-plus-btn:hover label.pp-plus { color: @pp_accent; }
 button.pp-recent-card {
   background-color: @pp_card;
   border: 1px solid @pp_border;
-  border-radius: 10px;
+  border-radius: 8px;
   padding: 8px 12px;
   /* 高度用 em：两行文字 + 内边距，字号变了余量也跟着变（阶段 60 的坑：
      高度写死 px 的话，用户调大字号时最后一行会被削掉半截）。 */
@@ -2227,7 +2279,7 @@ button.pp-recent-card:focus-visible {
   outline-offset: 1px;
 }
 button.pp-recent-card label.pp-card-title { font-weight: 600; color: @pp_fg; }
-button.pp-recent-card label.pp-card-sub { font-size: 10.5pt; color: @pp_dim; }
+button.pp-recent-card label.pp-card-sub { font-size: 0.85em; color: @pp_dim; }
 button.pp-recent-card image.pp-card-arrow { color: @pp_dim; }
 button.pp-recent-card:hover image.pp-card-arrow { color: @pp_accent; }
 
@@ -2238,7 +2290,7 @@ scrollbar slider {
   background-color: @pp_scroll;
   min-height: 14px;
   min-width: 14px;
-  border-radius: 7px;
+  border-radius: 999px;
 }
 scrollbar slider:hover { background-color: @pp_dim; }
 scrollbar slider:active { background-color: @pp_accent; }
@@ -2255,7 +2307,7 @@ tooltip { background-color: @pp_bg; color: @pp_fg; border-color: @pp_border; }
 .pp-crumb {
   background-color: @pp_hover;
   color: @pp_fg;
-  border-radius: 9px;
+  border-radius: 999px;
   padding: 1px 8px;
   font-size: 0.85em;
 }
@@ -2600,6 +2652,45 @@ pub mod space {
     pub const L: i32 = 16;
     /// 24px —— 页面级留白。
     pub const XL: i32 = 24;
+}
+
+/// **字号刻度**（P1b，治「字号散布成十几种」）。
+///
+/// ⚠️ **只管语义档**：编辑器缩放（`.pp-editor-zoom-*`）与 ER 图缩放
+///   （`.er-zoom-*`）是**用户可调的绝对步进**，不归这里管。
+/// ⚠️ **一律用 `em`**（相对字号），不写 `pt` —— `pt` 是绝对值，用户
+///   调系统字号时不会跟着缩放。
+/// ⚠️ **CSS 侧没有变量**（GTK 的 `@define-color` 只管颜色）⇒ 想在 CSS 里
+///   用刻度，走 `.pp-caption` / `.pp-body` 这些类，或直接写这里的常量值。
+pub mod type_scale {
+    /// 0.85em —— 辅助文字（列头类型小字、说明、快捷键提示）。
+    pub const CAPTION: f64 = 0.85;
+    /// 0.95em —— 正文（默认；比默认略收一点，清爽）。
+    pub const BODY: f64 = 0.95;
+    /// 1.0em —— 标签（控件默认；一般不用显式写）。
+    pub const LABEL: f64 = 1.0;
+    /// 1.15em —— 小标题（空态标题、强调句）。
+    pub const SUBTITLE: f64 = 1.15;
+    /// 1.3em —— 页面标题。
+    pub const TITLE: f64 = 1.3;
+    /// 1.5em —— 展示大字（统计数字、空态大标题）。
+    pub const DISPLAY: f64 = 1.5;
+}
+
+/// **圆角刻度**（P3-A3，治「圆角 2→12px 散落」）。
+///
+/// ⚠️ **`pill` 不是几何值**：药丸/徽章用 `999px`（够大就自动成半圆）。
+pub mod radius {
+    /// 3px —— 小控件（键帽、小徽章、细条）。
+    pub const S: i32 = 3;
+    /// 6px —— 常规控件（按钮、输入框、卡片）。
+    pub const M: i32 = 6;
+    /// 8px —— 大块（对话框按钮、弹层、大卡片）。
+    pub const L: i32 = 8;
+    /// 12px —— 特大块（欢迎页卡片、空态容器）。
+    pub const XL: i32 = 12;
+    /// 999px —— 药丸/徽章（半圆端）。
+    pub const PILL: i32 = 999;
 }
 
 #[cfg(test)]
@@ -3440,14 +3531,95 @@ mod tests {
 
     /// 说明文字的字号：10pt → 11pt（审计 P1-10："表单标签 10pt 提到 11pt
     /// 或至少提高对比"）。两条都做了 ⇒ 字号也钉死。
+    /// P1b 改成字号刻度的 **body 档**（`0.95em`）⇒ 不再写 pt（pt 不随
+    /// 用户的系统字号缩放）。
     #[test]
-    fn 说明文字字号是_11pt() {
+    fn 说明文字字号是_body_档() {
         for t in [Theme::Dark, Theme::Light, Theme::HighContrast] {
             let css = css_text(t).expect("非 System 主题都该有 CSS");
             assert!(
-                css.contains(".pp-hint { font-size: 11pt"),
-                "{t:?}：说明文字的字号还是 10pt（10pt 在小屏上偏小）"
+                css.contains(".pp-hint { font-size: 0.95em"),
+                "{t:?}：说明文字的字号偏离 body 档（{}）",
+                type_scale::BODY
             );
+        }
+    }
+
+    /// **P3-A3 圆角刻度**：CSS 里的圆角必须落在 `theme::radius` 上。
+    ///
+    /// ⚠️ **`999px` 是药丸/圆形**（滚动条滑块、徽章），不是几何值。
+    #[test]
+    fn 圆角都落在刻度上() {
+        let allowed = [
+            radius::S as f64,
+            radius::M as f64,
+            radius::L as f64,
+            radius::XL as f64,
+            radius::PILL as f64,
+        ];
+        for t in [Theme::Dark, Theme::Light, Theme::HighContrast] {
+            let css = css_text(t).expect("固定主题有 CSS");
+            for line in css.lines() {
+                let Some(pos) = line.find("border-radius: ") else { continue };
+                let rest = &line[pos + "border-radius: ".len()..];
+                let num: f64 = rest
+                    .trim_end_matches(';')
+                    .trim()
+                    .trim_end_matches("px")
+                    .parse()
+                    .unwrap_or(f64::NAN);
+                if num.is_nan() {
+                    continue;
+                }
+                assert!(
+                    allowed.iter().any(|a| (a - num).abs() < 0.001),
+                    "{t:?}：圆角 {num}px 不在刻度上（{}）",
+                    line.trim()
+                );
+            }
+        }
+    }
+
+    /// **P1b 字号刻度**：CSS 里的语义字号必须落在刻度上。
+    ///
+    /// ⚠️ **缩放档不查**（`.pp-editor-zoom-*` / `.er-zoom-*`）：那是**用户可调
+    ///   的绝对步进**，故意不随刻度走。
+    /// ⚠️ **只查 `em`**：`pt` 是绝对值，语义档不该用它（还在用 pt 的只剩
+    ///   缩放档 ＋ 一处死样式 `.pp-welcome-title`）。
+    #[test]
+    fn 语义字号都落在刻度上() {
+        let allowed = [
+            type_scale::CAPTION,
+            type_scale::BODY,
+            type_scale::LABEL,
+            type_scale::SUBTITLE,
+            type_scale::TITLE,
+            type_scale::DISPLAY,
+        ];
+        for t in [Theme::Dark, Theme::Light, Theme::HighContrast] {
+            let css = css_text(t).expect("固定主题有 CSS");
+            for line in css.lines() {
+                if line.contains(".pp-editor-zoom-") || line.contains(".er-zoom-") {
+                    continue;
+                }
+                if let Some(pos) = line.find("font-size: ") {
+                    let rest = &line[pos + "font-size: ".len()..];
+                    let num: f64 = rest
+                        .trim_end_matches(';')
+                        .trim_end()
+                        .trim_end_matches("em")
+                        .parse()
+                        .unwrap_or(f64::NAN);
+                    if num.is_nan() {
+                        continue;
+                    }
+                    assert!(
+                        allowed.iter().any(|a| (a - num).abs() < 0.001),
+                        "{t:?}：字号 {num}em 不在刻度上（{}）",
+                        line.trim()
+                    );
+                }
+            }
         }
     }
 
