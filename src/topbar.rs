@@ -571,6 +571,20 @@ pub fn build_header(
 ) -> gtk::HeaderBar {
     let header = gtk::HeaderBar::new();
 
+    // ⚠️ **顶栏最左侧那个「程序图标」不是我们画的控件**（阶段 235）：
+    //   它是 GTK HeaderBar 的**装饰位**（`decoration-layout` 里的 `icon`，
+    //   画的就是**窗口图标** = `appicon` 那张内嵌 PNG）。
+    //   ⚠️ **它默认不出现**：GTK 的 `gtk-decoration-layout` 默认值是
+    //   `menu:minimize,maximize,close`（**没有 icon**）；GNOME / Deepin 这类
+    //   桌面会把它改成 `icon:minimize,maximize,close` ⇒ **家里那台（Deepin）
+    //   有图标、单位那台（Windows）没有**，就是这个差别 —— 不是程序没带图标
+    //   （exe 里嵌了 `assets/puttyplus.ico`，运行时也 `set_icon_name` 了）。
+    //   ⇒ **显式定死**：图标在左、窗口按钮在右 ⇒ 两边平台观感一致。
+    // ⚠️ 想验「窗口图标有没有真取到」跑 `cargo run --example icon_smoke`
+    //   （它断言图标主题里能找到这个名字；取不到时 GTK 会把这个装饰位**藏掉**
+    //   —— 见 `gtkwindowcontrols.c::update_window_icon`）。
+    header.set_decoration_layout(Some("icon:minimize,maximize,close"));
+
     header.set_title_widget(Some(header_title));
 
     // ⚠️ **顶栏里刻意不放的三样东西**（都是历史结论，别又加回来）：

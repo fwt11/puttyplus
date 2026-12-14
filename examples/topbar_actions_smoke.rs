@@ -260,6 +260,22 @@ fn main() {
             format!("缺：{missing:?}")
         );
 
+        // ---- ④b 阶段 235：**顶栏最左的「程序图标」必须画出来** ----
+        //
+        // ⚠️ **用户 2026-12-11**：单位电脑（Windows）顶栏最左侧没有程序图标，
+        //   家里（Deepin）有 —— 不是程序没带图标，是那个位置是 GTK 的**装饰位**
+        //   （`decoration-layout` 里的 `icon`），**默认不含它**（GTK 默认
+        //   `menu:minimize,maximize,close`），GNOME/Deepin 才把它改成含 `icon`。
+        //   ⇒ 断言钉住「我们自己定死」⇒ 换任何平台都不会再丢。
+        check!(
+            "④b 顶栏装饰位含 icon（最左侧的程序图标，不随平台/桌面丢）",
+            header
+                .decoration_layout()
+                .map(|l| l.split(':').next().unwrap_or("").split(',').any(|t| t == "icon"))
+                .unwrap_or(false),
+            format!("decoration-layout={:?}", header.decoration_layout())
+        );
+
         // ---- ⑤ 点侧栏开关 ⇒ 回调真的被调用 ----
         if let Some(side) = b_side.as_ref() {
             side.emit_clicked();
