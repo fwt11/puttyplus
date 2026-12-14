@@ -1961,6 +1961,56 @@ docker_ui_smoke` ⇒ `/tmp/x-expanded.png`），不满意就再改。
 ＋ panic=abort ⇒ 得用最小 crate 做实验）。
 ⇒ 待办见 `session-trail/TASKS.md`。
 
+## 阶段 235 记：两件「看着像缺东西 / 看着像坏了」的（2026-12-14）
+
+### ① 顶栏最左的「程序图标」是 GTK 的**装饰位**，随桌面设置
+
+- ⚠ **用户 2026-12-11**：单位电脑（Windows）顶栏最左侧**没有程序图标**，
+  家里（Deepin）**有** ⇒ 「是程序没带图标吗？」
+- **不是没带图标**：exe 里嵌了 `assets/puttyplus.ico`（`build.rs` + `winresource`），
+  运行时也 `appicon::install()` + `win.set_icon_name()` 了。
+- ⚠⚠ **那个位置不是我们画的控件**：它是 GTK HeaderBar 的**装饰位**
+  （`decoration-layout` 里的 `icon`，画的就是**窗口图标**，见
+  `gtkwindowcontrols.c::update_window_icon`）。
+- ⚠⚠ **它默认不出现**：GTK 的 `gtk-decoration-layout` 默认值是
+  `menu:minimize,maximize,close`（**没有 icon**）⇒ GNOME / Deepin 这类桌面
+  会把它改成含 `icon` ⇒ **两台机器差的就是这一行桌面设置**。
+- ✅ **修法**：`topbar::build_header` 里**显式定死**
+  `header.set_decoration_layout(Some("icon:minimize,maximize,close"))`
+  ⇒ 图标在左、窗口按钮在右，不再吃桌面设置。
+- ⚠ **取不到图标时 GTK 会把这个装饰位藏掉**（`update_window_icon` 返回
+  false 就 `set_visible(false)`）⇒ 图标主题那条路另由
+  `examples/icon_smoke` 守（断言 `theme.has_icon("puttyplus")`）。
+- ⚠ **时序没问题**：图标名是**建完顶栏之后**才设的，但
+  `window_notify_cb` 监听 `icon-name` ⇒ 设完会重画（GTK 源码实证）。
+- ⚠ **历史背景**：阶段 193 之前，顶栏最左放的是**侧栏开关**，它的图形
+  （`sidebar-show-symbolic`）**看着就像软件图标**（用户 2026-11-28 提过）
+  ⇒ 挪走后最左就只剩菜单 ⇒ 用户才觉得「图标没了」。
+- 护栏：`topbar_actions_smoke` 新增断言 ④b（装饰位必须含 `icon`）。
+
+### ② 长行的横向滚动条：折行模式 `Word` **折不动长串**
+
+- ⚠ **用户 2026-12-14**：「行太长的话会有横向的滚动条，去掉这个横向滚动条
+  就行了，然后要自动换行」＋「现在的好像不修改也行」⇒ **版式不动**，只治这一件事。
+- ⚠⚠ **病根不在滚动条，在折行模式**：`WrapMode::Word` 只在**词/空格**处折
+  ⇒ 一行里**没有空格的长串**（JSON 的长字符串、URL、base64…）**折不动**
+  ⇒ 内容比框宽 ⇒ 只能横向滚。
+- ✅ **修法**：`WrapMode::Word` → **`WordChar`**（平时按词折、词本身太长就
+  按字符折）＋ 横向滚动条策略 `Automatic` → **`Never`**。
+  两处都改：双击浮层（`dbui::open_cell_expand`）与底部「值编辑器」
+  （`panel/dbvalue.rs`）。
+- ⚠⚠ **量高度用的 Pango 布局要跟 TextView 用同一套折行**（也设
+  `layout.set_wrap(WordChar)`）：布局默认按「词」折 ⇒ 长串量出来的行数**偏少**
+  ⇒ 弹层高度不够 ⇒ 反倒更容易冒出滚动条。
+- ⚠⚠ **断言别「数看得见的滚动条控件」**（实测）：GTK 关掉横向滚动条时
+  **不一定改它的 `visible` 属性**（只是不给它分配空间）⇒ 数控件会**假红**
+  （我先写成这样，当场假红了一轮）。
+  ⇒ 要量**「横向到底有没有可滚的内容」**（调整量 `upper - lower > page_size`）
+  —— 那才是用户看得到的事实。
+- 护栏：`db_value_smoke` 新增 ⑥-3b（**400 字符无空格长串**）＋ 底部值编辑器
+  各一条断言；⚠ **反向验证**：折行改回 `Word` ⇒ 当场红在「长串折不动」。
+
+
 ## 核心规则（改代码前必读）
 
 1. **Rust 主线开发，C 版不再维护**（用户 2026-11-01：「我们现在不需要 c 版本

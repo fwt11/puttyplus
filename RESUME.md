@@ -7102,3 +7102,32 @@ job 会**先删同名资产再上传** ⇒ Release 页面上的 6 个资产被�
 - **没做**「代理管理器常驻到主窗口上、不随编辑对话框关掉而恢复」这类进一步改造；
 - 阶段 217 的**真机 Windows 复验**仍未做（需用户自己在 Windows 上确认）。
 
+
+---
+
+## 阶段 235（2026-12-14）：两件「看着像缺东西 / 看着像坏了」的
+
+**① 顶栏最左的「程序图标」不再随平台丢**（用户 2026-12-11）
+
+单位（Windows）没有、家里（Deepin）有 ⇒ **不是没带图标**（exe 里嵌了
+`assets/puttyplus.ico`，运行时也 `set_icon_name` 了），而是那个位置是
+GTK HeaderBar 的**装饰位**（`decoration-layout` 里的 `icon`，画的就是
+窗口图标），**默认不含它**（GTK 默认 `menu:minimize,maximize,close`），
+GNOME/Deepin 才开 ⇒ 两台机器差的就是这一行桌面设置。
+⇒ `topbar::build_header` 显式定死 `icon:minimize,maximize,close`。
+护栏：`topbar_actions_smoke` ④b ＋ `examples/icon_smoke`（图标主题真找得到）。
+
+**② 长行自动换行、不再冒横向滚动条**（用户 2026-12-14）
+
+用户：「行太长的话会有横向的滚动条，去掉这个横向滚动条就行了，然后要自动
+换行」，并明确「现在的好像不修改也行」⇒ **版式不动**。
+病根＝折行模式 `WrapMode::Word` 折不动无空格的长串（JSON 长字符串、URL…）
+⇒ 改 `WordChar` ＋ 横向策略 `Never`（双击浮层 ＋ 底部值编辑器两处）＋
+量高度的 Pango 布局用同一套折行。
+⚠️ 断言**别数「看得见的滚动条控件」**（GTK 不一定改它的 `visible`）⇒
+要量「横向有没有可滚的内容」（调整量）。反向验证已做（改回 `Word` ⇒ 红）。
+
+**验证**：`cargo test --lib` 1200 绿（1 条既有失败，干净树上也红）＋
+`cargo check --examples` 0 错 ＋ `db_value_smoke` / `topbar_actions_smoke` /
+`icon_smoke` 全绿；release 产物已出 ＋ `clean_build.sh` 已跑。
+**已提交**：`33864e6`（图标）/ `dc271f9`（折行）。⚠️ **未 push**。
