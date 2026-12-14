@@ -154,6 +154,20 @@ fn find_text_view(root: &gtk::Widget) -> Option<gtk::TextView> {
     None
 }
 
+/// 横向**有没有可滚的内容**（阶段 235）。
+///
+/// 有 ⇒ 就会冒出横向滚动条；没有 ⇒ 折行把内容全装进宽度里了。
+/// ⚠️ 判据是调整量 `upper - lower > page_size`（= 用户「拖到底还有一段」），
+///   **不是**「滚动条控件在不在 / 可不可见」：GTK 关掉横向滚动条时不一定改
+///   它的 `visible` 属性（只是不给它分配空间）⇒ 数控件会假红。
+fn h_overflows(tv: &gtk::TextView) -> bool {
+    use gtk::prelude::ScrollableExt as _;
+    match tv.hadjustment() {
+        Some(adj) => (adj.upper() - adj.lower()) > adj.page_size() + 1.0,
+        None => false,
+    }
+}
+
 fn main() {
     let app = gtk::Application::builder()
         .application_id("x.y.PpDbValue")
@@ -489,6 +503,58 @@ fn main() {
         assert_eq!(cells, 1, "浮层里改完按回车没回写进待保存改动：{cells}");
         println!("浮层里就地改 + 回车提交 + 回写待保存 ✓");
 
+        // ---- ⑥-3b 阶段 235：**长串要折行，不许出横向滚动条** ----
+        //
+        // ⚠️ **用户 2026-12-14**：「行太长的话会有横向的滚动条，去掉这个横向
+        //   滚动条就行了，然后要自动换行」。
+        // ⚠️ **病根**：折行模式是 `Word` ⇒ 只在词/空格处折 ⇒ 一行里**没有空格
+        //   的长串**（JSON 的长字符串、URL、base64…）折不动 ⇒ 只能横向滚。
+        //   ⇒ 用**一个不带空格的长串**当内容，正好咬住这个 bug。
+        let long_token = "0123456789".repeat(40); // 400 个字符、一个空格都没有
+        tgrid.set_data(GridData {
+            columns: vec!["id".into(), "doc".into()],
+            types: vec![ColType::Int, ColType::Text],
+            rows: vec![vec![Some("1".into()), Some(long_token.clone())]],
+            pk: vec![0],
+        });
+        tgrid.set_user_width(1, 200);
+        pump(700);
+        let tcol3 = tgrid.view.columns()[2].clone();
+        let tarea3 = tgrid.view.background_area(Some(&tpath), Some(&tcol3));
+        let (twx3, twy3) = tgrid
+            .view
+            .convert_bin_window_to_widget_coords(tarea3.x(), tarea3.y());
+        let (tbx3, tby3) = tgrid
+            .view
+            .translate_coordinates(
+                &win,
+                twx3 as f64 + 20.0,
+                twy3 as f64 + tarea3.height() as f64 / 2.0,
+            )
+            .expect("换算坐标失败");
+        double_click_at(&winid, tbx3, tby3);
+        assert!(
+            dbui::result_expand_visible_now(&panel.st, tidx),
+            "长串那一格双击没弹出编辑区"
+        );
+        let tv3 = find_text_view(&tgrid.view.upcast_ref::<gtk::Widget>())
+            .expect("浮层里该有一个编辑框");
+        assert!(
+            !h_overflows(&tv3),
+            "长串折不动 ⇒ 横向还有可滚的内容 ⇒ 必定冒出横向滚动条 —— 用户：「去掉这个横向滚动条」"
+        );
+        // **折行真发生了**：400 个字符折进 300px 宽的框里，行数远不止 1 行
+        //   ⇒ 弹层高度必须明显超过「一行」（否则就是没折、被裁掉了）。
+        let (_, oh3) = dbui::result_expand_size_now(&panel.st, tidx)
+            .expect("应当能问出编辑区的尺寸");
+        assert!(
+            oh3 >= 60,
+            "长串没被折成多行（编辑区只有 {oh3}px 高 ≈ 一行）—— 用户：「要自动换行」"
+        );
+        println!("长串自动换行、没有横向滚动条 ✓（编辑区高 {oh3}px）");
+        xdo(&["key", "Escape"]);
+        pump(300);
+
         // ---- ⑥-4 阶段 231：**底部值编辑器也是回车提交**（同一套手感）----
         //
         // ⚠️ **用户 2026-12-13**：「只需要简单的编辑……否则他们的行为与其他列的
@@ -525,6 +591,11 @@ fn main() {
         // 点进底部面板的编辑区 ⇒ 打字 ⇒ 回车提交
         let ptv = find_text_view(tpanel.root.upcast_ref::<gtk::Widget>())
             .expect("底部面板里该有一个编辑框");
+        // ⚠️ **阶段 235**：底部值编辑器跟双击浮层是同一类毛病 —— 长串不许横向滚。
+        assert!(
+            !h_overflows(&ptv),
+            "底部值编辑器横向还有可滚的内容 ⇒ 长串没折住（阶段 235）"
+        );
         let (ptx, pty) = ptv
             .translate_coordinates(&win, 20.0, 10.0)
             .expect("换算编辑框坐标失败");

@@ -137,13 +137,19 @@ impl ValuePanel {
         let editor = gtk::TextView::new();
         editor.set_monospace(true);
         // ⚠️ **自动换行**：长文本不分行 ⇒ 一行拉到几千像素 ⇒ 横向拖很久。
-        editor.set_wrap_mode(gtk::WrapMode::Word);
+        // ⚠️ **阶段 235：要能折「长串」**（用户 2026-12-14：「行太长的话会有
+        //   横向的滚动条…要自动换行」）：`Word` 只在词/空格处折 ⇒ 一行里没有
+        //   空格的长串（JSON 的长字符串、URL、base64…）折不动 ⇒ 只能横向滚。
+        //   `WordChar` = 平时按词折、词太长就按字符折 ⇒ 横向不再有东西可滚。
+        editor.set_wrap_mode(gtk::WrapMode::WordChar);
         editor.set_top_margin(6);
         editor.set_bottom_margin(6);
         editor.set_left_margin(6);
         editor.set_right_margin(6);
         let editor_sw = gtk::ScrolledWindow::new();
-        editor_sw.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
+        // ⚠️ **横向滚动条不要**（阶段 235）：内容已自动换行 ⇒ 横向不该可滚；
+        //   纵向留着（内容超出高度才滚）。
+        editor_sw.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         editor_sw.set_vexpand(true);
         // ⚠️ **滚动容器的底色跟着正文**（阶段 230）：正文改白 ⇒ 四周别露灰。
         editor_sw.add_css_class("pp-value-scroll");

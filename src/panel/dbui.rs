@@ -9191,7 +9191,12 @@ fn open_cell_expand(tab: &Rc<ResultTab>, row: usize, col: usize, rect: gdk::Rect
 
     let tv = gtk::TextView::new();
     tv.set_monospace(true);
-    tv.set_wrap_mode(gtk::WrapMode::Word);
+    // ⚠️ **阶段 235：折行要能折「长串」**（用户 2026-12-14：「行太长的话会有
+    //   横向的滚动条，去掉这个横向滚动条就行了，然后要自动换行」）。
+    //   `Word` 只在**词/空格**处折 ⇒ 一行里没有空格的长串（JSON 的长字符串、
+    //   URL、base64…）**折不动** ⇒ 只能横向滚。改成 `WordChar`：
+    //   平时仍在词边界折，词本身太长就**按字符折** ⇒ 不会再冒出横向滚动条。
+    tv.set_wrap_mode(gtk::WrapMode::WordChar);
     // ⚠️ **阶段 226：可编辑**——「打开表就能改」⇒ 双击弹出来的编辑区也要能就地
     //   改（用户 2026-12-12 拍板：「弹可编辑浮层：看全文 + 就地改，回写待保存」）。
     //   只读页签（查询结果 / 视图）还是只读。
@@ -9213,15 +9218,21 @@ fn open_cell_expand(tab: &Rc<ResultTab>, row: usize, col: usize, rect: gdk::Rect
 
     // ⚠️ **量一下这段文字要占几行**（按编辑区可用宽度换行）⇒ 高度按行数给。
     //   以前是**写死 240px** ⇒ 一句短话也撑出一个大盒子（用户说「太重」）。
+    // ⚠️ **量的时候要用和 TextView 一样的折行方式**（阶段 235）：Pango 布局
+    //   默认按「词」折 ⇒ 长串折不动 ⇒ 量出来的行数偏少 ⇒ 弹层高度不够 ⇒
+    //   反倒更容易冒出滚动条。
     let avail_w = (w - 20).max(80);
     let layout = tv.create_pango_layout(Some(&value));
+    layout.set_wrap(gtk::pango::WrapMode::WordChar);
     layout.set_width(avail_w * gtk::pango::SCALE);
     layout.set_height(-1);
     let lines = layout.line_count().max(1);
     let h = lines.min(OVERLAY_MAX_LINES) * OVERLAY_LINE_H + 8;
 
     let sw = gtk::ScrolledWindow::new();
-    sw.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
+    // ⚠️ **横向滚动条不要**（阶段 235，用户 2026-12-14）：内容会自动换行
+    //   ⇒ 横向不该有可滚的东西 ⇒ 纵向的留着（内容超过高度才滚）。
+    sw.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
     // ⚠️ **滚动容器的底色跟着正文**（阶段 230）：正文改白 ⇒ 四周别露灰。
     sw.add_css_class("pp-value-scroll");
     sw.set_size_request(w, h);
