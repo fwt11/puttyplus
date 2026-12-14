@@ -26,7 +26,7 @@ pub fn open() {
     dlg.set_default_size(540, 640);
     dlg.connect_response(|dlg, _| dlg.close());
 
-    let root = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 12);
     root.set_margin_top(12);
     root.set_margin_bottom(12);
     root.set_margin_start(12);

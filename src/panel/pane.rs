@@ -1006,7 +1006,7 @@ pub fn build_pane(st: &Rc<PanelState>, remote: bool) -> Rc<Pane> {
     entry.set_hexpand(true);
     entry.add_css_class("pp-path");
 
-    let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+    let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     // ⚠️ **阶段 142：内边距改由 CSS 类 `pp-pane-toolbar` 控制**
     //（原来是 `set_margin_*` 写死的 ⇒ 切密度时工具条不变）。
     toolbar.add_css_class("pp-pane-toolbar");

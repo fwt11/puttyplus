@@ -219,7 +219,7 @@ pub fn open_export(
     let path_entry = gtk::Entry::new();
     path_entry.set_placeholder_text(Some(tr("要写到哪个文件（也可以点「选择…」）")));
     path_entry.set_hexpand(true);
-    let path_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let path_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     path_row.append(&path_entry);
     // ⚠️ 父窗口给**向导自己**（不是主窗口）：向导是模态的，选择器挂在它
     // 下面才会一起模态（否则可能被向导的 grab 挡住）。
@@ -378,7 +378,7 @@ pub fn open_import(
     let path_entry = gtk::Entry::new();
     path_entry.set_placeholder_text(Some(tr("要导入哪个 CSV 文件（也可以点「选择…」）")));
     path_entry.set_hexpand(true);
-    let path_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let path_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     path_row.append(&path_entry);
     {
         // 导入用**带过滤器**的选择器（只放行 CSV / 文本）——跟老向导一样。

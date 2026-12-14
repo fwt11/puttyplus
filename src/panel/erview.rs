@@ -143,7 +143,7 @@ impl ErView {
         status.set_xalign(0.0);
         status.set_hexpand(true);
         status.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         bar.append(&btn_relayout);
         bar.append(&btn_zoom_out);
         bar.append(&btn_zoom_in);

@@ -226,7 +226,7 @@ fn build(st: &Rc<PanelState>) -> FwdUi {
     let (fw, fh) = crate::settings::window_size("fwd").unwrap_or((640, 520));
     win.set_default_size(fw, fh);
 
-    let vbox = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let vbox = gtk::Box::new(gtk::Orientation::Vertical, 8);
     vbox.set_margin_start(12);
     vbox.set_margin_end(12);
     vbox.set_margin_top(8);
@@ -261,7 +261,7 @@ fn build(st: &Rc<PanelState>) -> FwdUi {
     // 表单时，用户理所当然地以为「保存 = 存我刚填的那条」，点完才发现存的是
     // 另一份东西（列表）——位置本身就是误导。挪到列表标题行，「保存什么」
     // 跟按钮贴在了一起。
-    let list_head = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let list_head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     // CSS 类给冒烟用：从按钮往上找这个类，断言它确实在列表区里
     list_head.add_css_class("pp-fwd-list-head");
     let list_title = gtk::Label::new(Some(tr("当前会话的转发规则")));
@@ -528,7 +528,7 @@ fn build(st: &Rc<PanelState>) -> FwdUi {
     // 底部按钮行：只有「添加转发」。
     // ⚠ 「保存列表到连接配置」**不在这里**——它保存的是上面那份列表，
     // 跟这个表单填的内容无关（放一起会让人以为存的是刚填的那条）。
-    let btns = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let btns = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     btns.append(&add);
     vbox.append(&btns);
 

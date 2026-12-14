@@ -955,6 +955,25 @@ mod lint_tests {
                     }
                     bad.push(format!("{}:{}: {}（{n} 不在刻度上）", f.display(), i + 1, t));
                 }
+                // ⚠️ **构造器形式也要查**（阶段 234 补）：`gtk::Box::new(orient, 6)`
+                //   的第二个参数就是 spacing ⇒ 漏了它 ⇒ 80 处 `6` 一直没被管。
+                if let Some(pos) = line.find("gtk::Box::new(") {
+                    let rest = &line[pos + "gtk::Box::new(".len()..];
+                    // 第二个参数：跳过第一个逗号之前的部分
+                    let Some(comma) = rest.find(',') else { continue };
+                    let after = rest[comma + 1..].trim_start();
+                    let Some(close) = after.find(')') else { continue };
+                    let arg = after[..close].trim();
+                    let Ok(n) = arg.parse::<i32>() else { continue };
+                    if n != 0 && !SCALE.contains(&n) {
+                        bad.push(format!(
+                            "{}:{}: {}（Box 间距 {n} 不在刻度上）",
+                            f.display(),
+                            i + 1,
+                            t
+                        ));
+                    }
+                }
             }
         }
         assert!(

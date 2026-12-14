@@ -207,7 +207,7 @@ pub fn build_picker(
     root.append(&hint);
 
     // ---- 本地目录行 ----
-    let dir_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let dir_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let dir_label = gtk::Label::new(None);
     dir_label.set_xalign(0.0);
     dir_label.set_hexpand(true);

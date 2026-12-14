@@ -65,7 +65,7 @@ fn row(
     accel: Option<&str>,
     reserve_check: bool,
 ) -> (gtk::Box, Option<gtk::Image>) {
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     let img = gtk::Image::from_icon_name(icon);
     img.set_pixel_size(16);
     img.add_css_class("pp-menu-icon");

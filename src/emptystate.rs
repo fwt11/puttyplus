@@ -350,7 +350,7 @@ pub fn build_dynamic(s: &EmptyState) -> DynamicEmptyState {
 /// CTA 按钮（图标 + 文字）。
 fn cta_button(c: &Cta, primary: bool) -> gtk::Button {
     let b = gtk::Button::new();
-    let h = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let h = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     if !c.icon.is_empty() {
         h.append(&gtk::Image::from_icon_name(c.icon));
     }

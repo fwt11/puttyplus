@@ -400,7 +400,7 @@ fn build(path: &Path, cast: Cast) {
     });
 
     /* ---- 控制条 ---- */
-    let bar_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let bar_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     bar_box.set_margin_top(8);
     bar_box.set_margin_bottom(4);
     bar_box.set_margin_start(8);

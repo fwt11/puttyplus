@@ -305,7 +305,7 @@ pub fn open_manager(st: &Rc<PanelState>) {
     dlg.set_default_size(560, 420);
     dlg.connect_response(|dlg, _| dlg.close());
 
-    let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
     root.set_margin_top(12);
     root.set_margin_bottom(12);
     root.set_margin_start(12);

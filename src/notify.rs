@@ -452,7 +452,7 @@ pub fn open_center(parent: Option<&gtk::Window>) {
             }
             for (lvl, items) in groups {
                 // ---- 分组标题（级别文字 ＋ 图标 ＋ 条数）----
-                let head = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+                let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
                 let hi = gtk::Image::from_icon_name(lvl.icon());
                 hi.set_pixel_size(14);
                 head.append(&hi);
@@ -465,7 +465,7 @@ pub fn open_center(parent: Option<&gtk::Window>) {
                 list.append(&head);
 
                 for e in items {
-                    let row = gtk::Box::new(gtk::Orientation::Vertical, 2);
+                    let row = gtk::Box::new(gtk::Orientation::Vertical, 4);
                     row.set_margin_top(4);
                     row.set_margin_bottom(8);
                     let t = gtk::Label::new(Some(&format!("{}  {}", e.at, e.title)));

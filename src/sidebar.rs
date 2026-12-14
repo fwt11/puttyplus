@@ -252,14 +252,14 @@ pub fn row_menu_items(ctx: &RowMenuCtx) -> Vec<RowMenuItem> {
 
 impl Sidebar {
     pub fn new(tabs: Rc<Tabs>) -> Rc<Sidebar> {
-        let box_ = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        let box_ = gtk::Box::new(gtk::Orientation::Vertical, 8);
         box_.add_css_class("pp-sidebar");
         // ⚠️ **阶段 142：内边距改由 CSS 的 `.pp-sidebar` 控制**
         //（原来这四行 `set_margin_*` 是写死的 ⇒ 切密度时侧栏不变）。
         // ⇒ 删掉之后 CSS 说了算 ⇒ **立即生效**。
 
         // ---- 标题 + 刷新 ----
-        let head = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         // ⚠️ **阶段 142：内边距改由 CSS 类 `pp-sidebar-head` 控制**
         head.add_css_class("pp-sidebar-head");
         let title = gtk::Label::new(None);

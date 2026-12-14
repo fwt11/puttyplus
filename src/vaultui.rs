@@ -610,7 +610,7 @@ fn open_vault_window(parent: Option<&gtk::Window>) {
         } else {
             for n in &names {
                 let (sess, cname) = crate::backend::dbstore::split_vault_name(n);
-                let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+                let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
                 row.set_margin_top(8);
                 row.set_margin_bottom(8);
                 row.set_margin_start(8);

@@ -1156,7 +1156,7 @@ impl Tabs {
         close.set_focusable(false);
         close.set_tooltip_text(Some(tr("关闭标签（Ctrl+Shift+W）")));
 
-        let hb = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let hb = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         hb.set_margin_start(4);
         hb.set_margin_end(4);
         hb.append(&dot);
@@ -2919,7 +2919,7 @@ pub fn welcome_page() -> gtk::Widget {
     //   各块之间的间距都比原来大一档 ⇒ 内容不再"堆"在一起。
     caps_row.set_margin_top(12);
     for (icon_name, name, desc) in caps {
-        let tile = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        let tile = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         tile.add_css_class("pp-cap");
         // ⚠️ **三块等宽**（AGENTS.md 阶段 96 的教训：一排块宽窄不一
         //    = 参差的锯齿 = "看着丑"的主因）⇒ 统一给最小宽。
@@ -2929,7 +2929,7 @@ pub fn welcome_page() -> gtk::Widget {
         icon.set_valign(gtk::Align::Center);
         icon.add_css_class("pp-cap-icon");
         tile.append(&icon);
-        let texts = gtk::Box::new(gtk::Orientation::Vertical, 1);
+        let texts = gtk::Box::new(gtk::Orientation::Vertical, 4);
         let nl = gtk::Label::new(Some(name));
         nl.set_xalign(0.0);
         nl.add_css_class("pp-cap-title");
@@ -3036,7 +3036,7 @@ pub fn welcome_page() -> gtk::Widget {
             .map(|b| b.display.to_string())
             .unwrap_or_else(|| k.to_string())
     };
-    let keys_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let keys_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     keys_row.set_halign(gtk::Align::Center);
     // 间距特例: 欢迎页底部键帽行——离上方卡片要有明显的分组感，
     // 24 不够、48 太散，38 是看着挑的（同上，改它等于重排欢迎页）。
@@ -3091,13 +3091,13 @@ fn recent_card(r: &crate::recent::RecentConn, entries: &[crate::connmgr::ConnEnt
     b.add_css_class("pp-recent-card");
     b.set_tooltip_text(Some(&trf!("连到 {meta} —— 点一下就开", meta = meta)));
 
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     let icon = gtk::Image::from_icon_name("network-server-symbolic");
     icon.set_pixel_size(20);
     icon.set_valign(gtk::Align::Center);
     row.append(&icon);
 
-    let texts = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    let texts = gtk::Box::new(gtk::Orientation::Vertical, 4);
     let name = gtk::Label::new(Some(&r.label));
     name.set_xalign(0.0);
     name.add_css_class("pp-card-title");

@@ -390,7 +390,7 @@ fn find_notebook_cls(w: &gtk::Widget) -> Option<gtk::Notebook> {
 
 /// 建某一页的内容。
 pub fn build_page(page: Page) -> gtk::Box {
-    let root = gtk::Box::new(gtk::Orientation::Vertical, 14);
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 16);
     // ⚠️ **阶段 142：内边距改由 CSS 类 `pp-settings-root` 控制**
     //（原来这四行 `set_margin_*` 写死 ⇒ 切密度时首选项不变）。
     root.add_css_class("pp-settings-root");
@@ -409,7 +409,7 @@ pub fn build_page(page: Page) -> gtk::Box {
 fn appearance_page(root: &gtk::Box) {
     /* ---- 界面语言 ---- */
     {
-        let sec = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        let sec = gtk::Box::new(gtk::Orientation::Vertical, 8);
         sec.append(&section(tr("界面语言")));
 
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
@@ -454,7 +454,7 @@ fn appearance_page(root: &gtk::Box) {
 
     /* ---- 界面主题 ---- */
     {
-        let sec = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        let sec = gtk::Box::new(gtk::Orientation::Vertical, 8);
         sec.append(&section(tr("界面主题")));
 
         let list = gtk::ListBox::new();
@@ -498,7 +498,7 @@ fn appearance_page(root: &gtk::Box) {
 
     /* ---- 界面密度 ---- */
     {
-        let sec = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        let sec = gtk::Box::new(gtk::Orientation::Vertical, 8);
         sec.append(&section(tr("界面密度")));
 
         let cur = density::density();
@@ -533,7 +533,7 @@ fn appearance_page(root: &gtk::Box) {
 
     /* ---- 界面字号 ---- */
     {
-        let sec = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        let sec = gtk::Box::new(gtk::Orientation::Vertical, 8);
         sec.append(&section(tr("界面字号")));
 
         let fonts = UiFont::ALL;
@@ -582,7 +582,7 @@ fn terminal_page(root: &gtk::Box) {
     if crate::settings::backend_usable(crate::settings::BACKEND_VTE)
         && crate::settings::backend_usable(crate::settings::BACKEND_GHOSTTY)
     {
-        let sec = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        let sec = gtk::Box::new(gtk::Orientation::Vertical, 8);
         sec.append(&section(tr("终端引擎")));
 
         let combo = gtk::ComboBoxText::new();
@@ -615,7 +615,7 @@ fn terminal_page(root: &gtk::Box) {
     //    ⚠️ **代价**：并入之后终端**不走用户自己的 ssh** ⇒
     //    `~/.ssh/config`（ProxyJump 等）不生效 ⇒ 需要的话切回 spawn。
     {
-        let sec = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        let sec = gtk::Box::new(gtk::Orientation::Vertical, 8);
         sec.append(&section(tr("终端连接方式")));
 
         let combo = gtk::ComboBoxText::new();
@@ -652,7 +652,7 @@ fn terminal_page(root: &gtk::Box) {
 
     /* ---- 终端配色 ---- */
     {
-        let sec = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        let sec = gtk::Box::new(gtk::Orientation::Vertical, 8);
         sec.append(&section(tr("终端配色")));
 
         let list = gtk::ListBox::new();
@@ -691,7 +691,7 @@ fn terminal_page(root: &gtk::Box) {
 
     /* ---- 终端字体 ---- */
     {
-        let sec = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        let sec = gtk::Box::new(gtk::Orientation::Vertical, 8);
         sec.append(&section(tr("终端字体")));
 
         // ---- 字体名：本机装了的**等宽字体**（终端用等宽，比例字体没法对齐）----
@@ -892,7 +892,7 @@ fn transfer_page(root: &gtk::Box) {
     });
     root.append(&b_sum);
 
-    let bbox = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    let bbox = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     bbox.append(&gtk::Label::new(Some(tr("并发传输数"))));
     let parallel = gtk::SpinButton::with_range(1.0, 16.0, 1.0);
     parallel.set_value(crate::settings::xfer_parallel() as f64);
@@ -913,7 +913,7 @@ fn transfer_page(root: &gtk::Box) {
 fn security_page(root: &gtk::Box) {
     /* ---- 凭据库 ---- */
     {
-        let sec = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        let sec = gtk::Box::new(gtk::Orientation::Vertical, 8);
         sec.append(&section(tr("凭据库")));
 
         let st = crate::vault::state();
@@ -945,7 +945,7 @@ fn security_page(root: &gtk::Box) {
 
     /* ---- 私钥 ---- */
     {
-        let sec = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        let sec = gtk::Box::new(gtk::Orientation::Vertical, 8);
         sec.append(&section(tr("私钥")));
 
         let n = crate::keymgr::ssh_dir()
@@ -970,7 +970,7 @@ fn security_page(root: &gtk::Box) {
 
 /// 快捷键页：一览。
 fn shortcuts_page(root: &gtk::Box) {
-    let sec = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let sec = gtk::Box::new(gtk::Orientation::Vertical, 8);
     // ⚠️ 标题写「快捷键一览」——注册表里登记的就是这个名字（冒烟按它核对）
     sec.append(&section(tr("快捷键一览")));
 
@@ -1067,7 +1067,7 @@ fn advanced_page(root: &gtk::Box) {
 
     /* ---- 最近连接 ---- */
     {
-        let sec = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        let sec = gtk::Box::new(gtk::Orientation::Vertical, 8);
         sec.append(&section(tr("最近连接")));
 
         // ---- 条数上限 ----
@@ -1178,7 +1178,7 @@ fn columns_dialog() {
         } else {
             tr("本地文件")
         };
-        let sec = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        let sec = gtk::Box::new(gtk::Orientation::Vertical, 8);
         let t = gtk::Label::new(Some(title));
         t.set_xalign(0.0);
         t.add_css_class("pp-section");

@@ -127,7 +127,7 @@ impl ValuePanel {
         let btn_close = crate::a11y::icon_button("window-close-symbolic");
         btn_close.set_tooltip_text(Some(tr("关闭")));
         btn_close.add_css_class("pp-icon-btn");
-        let head = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         head.append(&title);
         head.append(&hint);
         head.append(&btn_close);

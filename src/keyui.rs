@@ -132,13 +132,13 @@ pub fn open(parent: Option<&gtk::Window>) {
         let b_gen = gtk::Button::with_label(tr("生成"));
         b_gen.add_css_class("suggested-action");
 
-        let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         bar.append(&algo);
         bar.append(&stem);
         bar.append(&b_gen);
         vbox.append(&bar);
 
-        let bar2 = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let bar2 = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         bar2.append(&comment);
         bar2.append(&pw);
         vbox.append(&bar2);
@@ -149,7 +149,7 @@ pub fn open(parent: Option<&gtk::Window>) {
         // 用户得先想清楚"我这份文件是哪一种"，再按对应那个按钮——
         // 认错格式就点错按钮，点错就报一句看不懂的错。
         // ⇒ 一个按钮：挑文件，**按文件头自己认**，认出来再问必要的口令。
-        let row2 = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let row2 = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         let conv = gtk::Button::with_label(tr("导入/转换…"));
         conv.set_tooltip_text(Some(
             tr("挑一个私钥文件：PuTTY 的 .ppk 会另存一份 OpenSSH 私钥（同名）；\
@@ -170,7 +170,7 @@ pub fn open(parent: Option<&gtk::Window>) {
                     w.close();
                 }
             });
-            let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             bar.set_halign(gtk::Align::End);
             bar.append(&btn_close);
             vbox.append(&bar);

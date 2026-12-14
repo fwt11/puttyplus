@@ -846,7 +846,7 @@ pub fn order_dir_text(asc: bool) -> &'static str {
 
 /// 建条件条（控件都在这儿造，回调等页签建好再连）。
 fn build_cond_bar() -> Rc<CondBar> {
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     row.add_css_class("pp-condbar");
     // ⚠️ **这一条要能吃掉剩余宽度**：WHERE 输入框在它里面，外层不给扩展
     // 空间的话输入框永远是自然宽（十几 px），根本没法用。
@@ -922,12 +922,12 @@ fn build_cond_bar() -> Rc<CondBar> {
 
     {
         // 「填入」单独一行（按钮文字长，跟三个控件挤一行会挤扁）
-        let body = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
         body.set_margin_start(8);
         body.set_margin_end(8);
         body.set_margin_top(8);
         body.set_margin_bottom(8);
-        let row2 = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let row2 = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         row2.append(&pop_col);
         row2.append(&pop_op);
         row2.append(&pop_val);
@@ -1203,7 +1203,7 @@ fn build(st: &Rc<PanelState>) -> DbUi {
         gtk::Window::new()
     };
 
-    let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
     root.set_margin_start(12);
     root.set_margin_end(12);
     root.set_margin_top(8);
@@ -1303,7 +1303,7 @@ fn build(st: &Rc<PanelState>) -> DbUi {
     btn_tree.set_icon_name("view-list-symbolic");
     btn_tree.set_tooltip_text(Some(tr("对象树：显示 / 隐藏")));
     btn_tree.set_active(true);
-    let status_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let status_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     status_row.append(&status);
     status_row.append(&btn_tree);
     status_row.append(&btn_transfer);
@@ -1371,7 +1371,7 @@ fn build(st: &Rc<PanelState>) -> DbUi {
     detail_check.set_tooltip_text(Some(
         tr("表节点上显示行数 / 占用大小 / 修改时间（行数是数据库的估算值，不是精确行数）"),
     ));
-    let tree_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let tree_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     tree_row.append(&filter_label);
     tree_row.append(&filter_combo);
     tree_row.append(&detail_check);
@@ -1482,7 +1482,7 @@ fn build(st: &Rc<PanelState>) -> DbUi {
         "document-open-recent-symbolic",
         tr("历史：看跑过的 SQL（双击一条把它填回编辑器）"),
     );
-    let sql_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let sql_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     sql_row.append(&btn_run);
     sql_row.append(&btn_run_sel);
     sql_row.append(&btn_cancel);
@@ -2114,7 +2114,7 @@ fn empty_heading(title: &str, desc: &str) -> gtk::Box {
 /// 字符串的话，省略号会把**名字**也一起吃掉（"postgres（pg 127.0.0.1:…"）
 /// ⇒ 最该看清的那截反而没了。
 fn empty_chip(icon: &str, name: &str, summary: &str) -> gtk::Box {
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     row.add_css_class("pp-empty-chip");
     let img = gtk::Image::from_icon_name(icon);
     img.set_pixel_size(14);
@@ -4266,7 +4266,7 @@ fn build_struct_tab(
     type_combo.set_size_request(150, -1);
     let btn_type_apply = gtk::Button::with_label(tr("应用"));
     btn_type_apply.set_tooltip_text(Some(tr("把选中的那个字段的类型设成下拉里挑的类型")));
-    let field_bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let field_bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     field_bar.append(&btn_add_field);
     field_bar.append(&btn_del_field);
     field_bar.append(&btn_save_struct);
@@ -4299,12 +4299,12 @@ fn build_struct_tab(
     preview_sw.set_size_request(-1, 80);
     preview_sw.set_child(Some(&preview));
     preview_sw.add_css_class("frame");
-    let preview_bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let preview_bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let preview_title = gtk::Label::new(Some(tr("字段改动预览")));
     preview_title.add_css_class("dim-label");
     preview_bar.append(&preview_title);
     preview_bar.append(&preview_mark);
-    let preview_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    let preview_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
     preview_box.append(&preview_bar);
     preview_box.append(&preview_sw);
 
@@ -4316,7 +4316,7 @@ fn build_struct_tab(
     index_tip.add_css_class("dim-label");
     index_tip.set_xalign(0.0);
     index_tip.set_hexpand(true);
-    let index_bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let index_bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     index_bar.append(&btn_add_index);
     index_bar.append(&btn_del_index);
     index_bar.append(&index_tip);
@@ -4328,7 +4328,7 @@ fn build_struct_tab(
     fk_tip.add_css_class("dim-label");
     fk_tip.set_xalign(0.0);
     fk_tip.set_hexpand(true);
-    let fk_bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let fk_bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     fk_bar.append(&btn_add_fk);
     fk_bar.append(&btn_del_fk);
     fk_bar.append(&fk_tip);
@@ -4375,7 +4375,7 @@ fn build_struct_tab(
     // BEGIN … END`），要"可编辑"得另起一套语句生成器（阶段 49 的计划里
     // 写的是"可编辑"，本阶段先做到**看得见**：知道这张表上有哪些触发器、
     // 什么时机、什么事件）。
-    let trig_bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let trig_bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let trig_tip = gtk::Label::new(Some(tr("这张表上的触发器（只读；要改触发器请到对象树里双击它看定义）")));
     trig_tip.add_css_class("dim-label");
     trig_tip.set_xalign(0.0);
@@ -4460,7 +4460,7 @@ fn build_struct_tab(
     status.set_xalign(0.0);
     status.set_ellipsize(gtk::pango::EllipsizeMode::End);
     status.set_hexpand(true);
-    let foot = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let foot = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     foot.append(&btn_exec);
     foot.append(&status);
     // ⚠️ **「应用变更」主按钮**（阶段 44，对标 dbx 右下角那颗黑色实心按钮）：
@@ -5617,7 +5617,7 @@ fn build_stats_window(st: &Rc<PanelState>, ui: &DbUi) -> gtk::Window {
 
     let btn_close = gtk::Button::with_label(tr("关闭"));
     wire_tool_close(&win, &btn_close);
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     row.set_halign(gtk::Align::End);
     row.append(&btn_close);
     root.append(&row);
@@ -5677,7 +5677,7 @@ fn fill_object_stats_into(g: &gtk::Grid, stats: &dbmeta::ObjectStats) {
 /// - **可编辑**（表浏览）：有真动作（插入一行）⇒ 给一颗**真按钮**，而不是
 ///   写一句"点工具栏的插入行"（审计 §4.1 说的「说明书式提示」）。
 fn build_grid_empty_state() -> (gtk::Box, gtk::Label, gtk::Label, gtk::Button) {
-    let box_ = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let box_ = gtk::Box::new(gtk::Orientation::Vertical, 8);
     box_.set_halign(gtk::Align::Center);
     box_.set_valign(gtk::Align::Center);
 
@@ -5694,7 +5694,7 @@ fn build_grid_empty_state() -> (gtk::Box, gtk::Label, gtk::Label, gtk::Button) {
     box_.append(&desc);
 
     let cta = gtk::Button::new();
-    let h = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let h = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     h.append(&gtk::Image::from_icon_name("list-add-symbolic"));
     h.append(&gtk::Label::new(Some(tr("插入一行"))));
     cta.set_child(Some(&h));
@@ -5853,7 +5853,7 @@ fn open_column_dialog(tab: &Rc<ResultTab>) {
     let btn_all = gtk::Button::with_label(tr("全显示"));
     let btn_none = gtk::Button::with_label(tr("全隐藏"));
 
-    let side = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let side = gtk::Box::new(gtk::Orientation::Vertical, 8);
     side.append(&chk);
     side.append(&btn_up);
     side.append(&btn_down);
@@ -6053,7 +6053,7 @@ fn build_search_window(st: &Rc<PanelState>, ui: &DbUi) -> gtk::Window {
 
     let btn_close = gtk::Button::with_label(tr("关闭"));
     wire_tool_close(&win, &btn_close);
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     row.append(&status);
     row.append(&btn_close);
     root.append(&row);
@@ -6247,7 +6247,7 @@ fn build_history_window(st: &Rc<PanelState>, ui: &DbUi) -> gtk::Window {
         });
     }
     wire_tool_close(&win, &btn_close);
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     row.append(&status);
     row.append(&btn_fill);
     row.append(&btn_clear);
@@ -6406,7 +6406,7 @@ fn new_def_tab(
     status.set_xalign(0.0);
     status.set_ellipsize(gtk::pango::EllipsizeMode::End);
     status.set_hexpand(true);
-    let foot = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let foot = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     foot.append(&btn_copy);
     foot.append(&btn_exec);
     foot.append(&status);
@@ -7019,7 +7019,7 @@ pub fn on_import_result(
                 gtk::DialogFlags::MODAL,
                 &[(tr("关闭"), gtk::ResponseType::Close)],
             );
-            let body = gtk::Box::new(gtk::Orientation::Vertical, 6);
+            let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
             body.set_margin_start(12);
             body.set_margin_end(12);
             body.set_margin_top(12);
@@ -9599,7 +9599,7 @@ fn open_batch_edit_dialog(
     hint.set_xalign(0.0);
     root.append(&hint);
 
-    let col_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let col_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let l1 = gtk::Label::new(Some(tr("列")));
     col_box.append(&l1);
     let col_sel = gtk::ComboBoxText::new();
@@ -9611,7 +9611,7 @@ fn open_batch_edit_dialog(
     col_box.append(&col_sel);
     root.append(&col_box);
 
-    let val_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let val_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let l2 = gtk::Label::new(Some(tr("新值")));
     val_box.append(&l2);
     let val = gtk::Entry::new();
@@ -9923,7 +9923,7 @@ fn open_create_table_dialog(st: &Rc<PanelState>, ui: &DbUi, schema: &str) {
     err.set_ellipsize(gtk::pango::EllipsizeMode::End);
     root.append(&err);
 
-    let actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     actions.set_halign(gtk::Align::End);
     let btn_ok = gtk::Button::with_label(tr("创建"));
     btn_ok.add_css_class("suggested-action");
@@ -9998,7 +9998,7 @@ fn open_rename_table_dialog(st: &Rc<PanelState>, ui: &DbUi, schema: &str, table:
     err.set_xalign(0.0);
     root.append(&err);
 
-    let actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     actions.set_halign(gtk::Align::End);
     let btn_ok = gtk::Button::with_label(tr("改名"));
     btn_ok.add_css_class("suggested-action");
