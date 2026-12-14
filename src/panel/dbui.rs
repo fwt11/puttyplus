@@ -3157,7 +3157,6 @@ fn build_result_tab(st: &Rc<PanelState>, ui: &DbUi, title: &str) -> Rc<ResultTab
     // 面包屑（阶段 43）：dbx 在标签页下面放一排芯片（`库 / 表@模式 / N 字段`），
     // 我们原先只有页签标题，打开一张表后**看不出自己在哪个库哪张表**。
     let crumbs = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    crumbs.add_css_class("pp-crumbs");
 
     // ---- 底栏（阶段 45，对标 dbx 的状态栏）----
     //

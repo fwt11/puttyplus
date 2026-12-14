@@ -570,7 +570,6 @@ pub fn build_header(
     header_title: &gtk::Label,
 ) -> gtk::HeaderBar {
     let header = gtk::HeaderBar::new();
-    header.add_css_class("pp-header");
 
     header.set_title_widget(Some(header_title));
 

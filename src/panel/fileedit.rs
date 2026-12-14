@@ -1311,7 +1311,6 @@ fn build(
     };
 
     let header = gtk::HeaderBar::new();
-    header.add_css_class("pp-header");
     // **子标签页里不要显示窗口控件**：HeaderBar 默认会画「最小化 / 最大化 /
     // 关闭」三个按钮，而它们操作的是**宿主窗口**——编辑器变成子标签后，宿主
     // 是主窗口，用户点一下 × 会把整个程序关掉（而不是关掉这个页签）。

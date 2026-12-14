@@ -2164,7 +2164,6 @@ impl Tabs {
         });
         paned.set_hexpand(true);
         paned.set_vexpand(true);
-        paned.add_css_class("pp-split");
 
         // 新容器塞进目标面板原来的位置（父容器可能是页面 Paned，
         // 也可能是上一层的分屏 Paned）

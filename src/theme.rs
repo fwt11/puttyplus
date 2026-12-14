@@ -1220,7 +1220,6 @@ const COMPONENTS: &str = r#"
    不用 @pp_accent：高对比主题的 accent 是纯蓝，黑底上读不清。 */
 .pp-key { color: @pp_fg; font-weight: 600; }
 .pp-app-title { font-weight: 700; }
-.pp-strong { font-weight: 600; }
 .pp-chip {
   border-radius: 6px;
   padding: 2px 8px;
@@ -1286,6 +1285,11 @@ const COMPONENTS: &str = r#"
 }
 /* 等宽文字：ID、端口、路径这类"技术值"——比例字体让人数错位。 */
 .pp-mono { font-family: monospace; }
+/* 路径输入框（本地/远端路径栏、容器文件页地址栏）：路径是「技术值」⇒ 等宽
+   （跟 `.pp-mono` 同一族；单开一类是因为路径框另有输入框样式要叠加）。
+   ⚠️ `font-family: monospace;` 这一种写法会被 `components_with_mono()` 按
+     主题替换成随包等宽字族（System 主题留系统的）⇒ 别改写法。 */
+.pp-path { font-family: monospace; }
 
 /* ---- 左侧分组导航（阶段 201，对标 Davish 的侧栏） ----
    ⚠️ **选中底色用中性灰（`@pp_hover`）而不是强调蓝**：Davish 侧栏里选中项是
@@ -1454,7 +1458,6 @@ button.pp-xfer-busy {
    ⇒ 淡底的选中态都要在这里把 label 拉回正常色。 */
 .pp-segmented button:checked label { color: @pp_fg; }
 .pp-segmented button:focus-visible { outline: 2px solid alpha(@pp_accent, 0.55); }
-.pp-swatch { border-radius: 6px; }
 /* 空态（阶段 51 结构化；**阶段 96 重新设计**）：工作台还没有任何页签时
    那一屏。
    阶段 51：原来是**一句居中的提示文字** + 一大片空白 ⇒ 改成一张"开始页"
@@ -1509,23 +1512,9 @@ button.pp-empty-primary { margin-top: 6px; }
    用户 2026-11-02：「不知道这里应该显示啥，或者显示个漂亮的 logo？图片？艺术字？」
    ⇒ 上面加一座"招牌"：**应用自己的图标 + 产品名 + 这一屏是什么**。
    招牌**居中**，下面才接左对齐的活 ⇒ 一眼能看出"这是谁的界面、我在干嘛"。 */
-.pp-empty-name {
-  font-size: 1.5em;
-  font-weight: 800;
-  margin-top: 8px;
-}
-.pp-empty-what {
-  color: @pp_dim;
-  font-size: 0.95em;
-  margin-top: 1px;
-}
 /* 分隔线：招牌与"手上的活"之间（没有它就成一坨）。
    ⚠️ 用 `gtk::Separator` 画的——自己拿空 Box 画的话，GTK4 **不画空 Box
    的背景**（实测：background-color 完全没生效 ⇒ 那条线根本看不见）。 */
-.pp-empty-sep {
-  margin-top: 14px;
-  margin-bottom: 2px;
-}
 /* chip：当前开着哪个库（**只表示状态、不可点**）。
    ⚠️ 别用 `flat` 那套按钮样式——那是一排"能点的行"。 */
 .pp-empty-chip {
@@ -2279,7 +2268,6 @@ button.pp-plus-btn:hover label.pp-plus { color: @pp_accent; }
    ⚠️ **卡片别加 `flat`**：Adwaita 的 `button.flat` 是
    `background-color: transparent`，优先级比自定义类高 ⇒ 加了卡片的底色和
    边框就没了（看着像没卡片，只剩一行字）。 */
-.pp-welcome-title { font-size: 15pt; font-weight: 700; color: @pp_fg; }
 button.pp-recent-card {
   background-color: @pp_card;
   border: 1px solid @pp_border;
