@@ -160,6 +160,20 @@ fn main() {
     );
     ok(&format!("图标主题 = {cur}"));
 
+    // ⚠️ **阶段 236（用户 2026-12-15「截图上好几个图标都没有」）**：
+    //   主题档位选「跟随系统」时**不许把图标主题交回系统** —— 系统那套里
+    //   没收全的名字就是缺图占位符（顶栏那三颗就是这么没的）。
+    //   ⇒ 断言：`Theme::System` 之后图标主题**仍是随包那套**。
+    puttyplus::theme::apply(puttyplus::theme::Theme::System);
+    let cur2 = puttyplus::visual_assets::current_icon_theme()
+        .expect("拿不到当前图标主题名");
+    assert_eq!(
+        cur2,
+        puttyplus::visual_assets::ICON_THEME_NAME,
+        "「跟随系统」把图标主题换成了 {cur2:?} ⇒ 系统没有的图标会变缺图占位符"
+    );
+    ok("「跟随系统」也仍然用随包图标（不会缺图）");
+
     let display = gtk::gdk::Display::default().expect("display");
     let theme = gtk::IconTheme::for_display(&display);
     let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

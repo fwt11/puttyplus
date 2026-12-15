@@ -272,13 +272,6 @@ thread_local! {
     static ICON_PATH_ADDED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// **切回系统的图标主题**（「跟随系统」主题用）。
-pub fn use_system_icon_theme() {
-    use gtk::prelude::*;
-    let Some(settings) = gtk::Settings::default() else { return };
-    settings.set_gtk_icon_theme_name(None);
-}
-
 /// **当前图标主题名**（`None` = 系统默认）。
 pub fn current_icon_theme() -> Option<String> {
     use gtk::prelude::*;

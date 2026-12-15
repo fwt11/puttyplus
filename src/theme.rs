@@ -924,15 +924,14 @@ pub fn apply(t: Theme) -> bool {
     crate::tabs::refresh_theme_colors();
     // 侧边栏行内地址用的是 markup 灰字，同理
     refresh_sidebar();
-    // ⚠️ **阶段 233：图标主题跟着主题走** ——
-    //   固定主题 ⇒ 用**随包**的那套图标（两端画的是同一批 SVG）；
-    //   跟随系统 ⇒ 交回系统图标主题（它承诺完全跟随系统）。
-    match t {
-        Theme::System => crate::visual_assets::use_system_icon_theme(),
-        _ => {
-            crate::visual_assets::install_icon_theme();
-        }
-    }
+    // ⚠️ **阶段 236：图标主题永远用随包那套**（用户 2026-12-15：「截图上好几个
+    //   图标都没有」—— 顶栏那三颗是缺图占位符）。
+    //   老做法是「跟随系统 ⇒ 连图标主题也交回系统」⇒ 系统那套里没有的名字
+    //   就是**缺图占位符**（Papirus / bloom 这类主题不一定收全了 93 个）。
+    //   ⇒ 图标是**我们用的那 93 个**，必须永远画得出来；主题档位只管配色/字体。
+    //   ⚠️ 随包主题 `Inherits=Adwaita,hicolor` ⇒ 我们没有的名字照样回退到
+    //     系统 ⇒ 「跟随系统」在**图标**上并没有损失（反而不再缺图）。
+    crate::visual_assets::install_icon_theme();
     ok
 }
 
