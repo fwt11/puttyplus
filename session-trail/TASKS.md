@@ -413,8 +413,11 @@
       `docker_ui_smoke` ㉝ 组新增 2 条（`want_back_keys` 补 `WORK_FILEVIEW`）
 - [x] 阶段 239：**反向验证**（撤掉那行登记 ⇒ 冒烟当场红 ⇒ 恢复 ⇒ 全绿）
 - [x] 阶段 239：台账同步（`session-trail/{PROJECT,DECISIONS,TASKS}.md`）
-- [x] 阶段 239：**出 release 可执行文件**（`release/puttyplus`）给用户看效果；
-      ⚠️ **不发版、不打包、不安装**（等用户点头再发）
+- [x] 阶段 239：**出 release 可执行文件**（`release/puttyplus`）给用户看效果
+- [x] 阶段 239：**发版 v0.9.22**（用户 2026-12-17 07:17 指示「发版」）⇒ 补丁号
+      ⇒ 版本三处一致 ＋ 发布说明 `docs/发布说明/v0.9.22.md` ＋ tag 已推
+      ⇒ **GitHub Release 已产出**（两个 deb ＋ 四个 tar.gz ＋ Windows 安装包
+      ＋ `SHA256SUMS` 齐全）；⚠️ **未安装到本机**（`dpkg -i` 要用户点头）
 - [ ] 阶段 239 遗留：`docker_ui_smoke` 有一条**既有失败**（⑰ 之二：没有日志的容器
       ⇒ 状态行该说「没有日志输出」，实得「日志流已结束（退出码 143）」）⇒ 干净树上
       同样红 ⇒ 与本次无关 ⇒ 另开阶段定位（多半是 `docker logs -f` 被 SIGTERM）

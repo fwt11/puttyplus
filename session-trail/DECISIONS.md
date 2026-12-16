@@ -592,3 +592,7 @@
   ③ **回归守门放进 CI 名单内的冒烟** —— 断言挂在 `docker_actioncol_smoke`
   （**只建界面、不连远端** ⇒ CI 跑得动）而不是只挂在要真 docker 的
   `docker_ui_smoke`（那个**不在 CI 名单**里 ⇒ 守不住）。
+- 2026-12-17 07:17 **阶段 239 发版走补丁号 v0.9.22**（用户指示「发版」）⇒ 跟上一版
+  （v0.9.21）同一口径，**不走** AGENTS.md 里「新功能走 v0.10.0」的惯例 ⇒
+  版本三处一致（`Cargo.toml` / `debian/changelog` 顶条 / tag）＋ 发布说明
+  `docs/发布说明/v0.9.22.md` ⇒ 推 tag 触发 GitHub Release。
