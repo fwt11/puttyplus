@@ -1,3 +1,11 @@
+puttyplus (0.9.22-1) unstable; urgency=medium
+
+  * **修：容器里打开文本文件后回不去文件列表** —— 预览页那颗「← 返回文件
+    列表」按钮**点了没反应**（那颗按钮没接线）⇒ 现在点了就回**文件列表**
+    （不是最外层的容器列表）；Esc 也一样。「返回」的目标只有一处口径。
+
+ -- PuTTYPlus <fwt11@users.noreply.github.com>  Thu, 17 Dec 2026 07:17:02 +0800
+
 puttyplus (0.9.21-1) unstable; urgency=medium
 
   * **端口映射清单看得出「启用了没有」，也能停用**：列表多一格「状态」
