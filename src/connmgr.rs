@@ -211,7 +211,14 @@ fn ini_load() -> glib::KeyFile {
     kf
 }
 
-fn ini_load_from(path: &std::path::Path) -> glib::KeyFile {
+/// 读 ini（**唯一一份读法**）。
+///
+/// ⚠️ **为什么放开给 crate 内部**（阶段 237）：`connections.ini` 现在住着
+///    **三样东西**（连接条目、代理清单、端口映射清单）⇒ 三处各写一份
+///    「读全文件 → 改一段 → 写全文件」的代码，就会有**一处忘了读别的段**
+///    ⇒ 保存代理清单时把别的东西写没了（整文件覆盖，互相抹）。
+///    ⇒ 读、写都走这里（`ini_save_to` 同理）。
+pub(crate) fn ini_load_from(path: &std::path::Path) -> glib::KeyFile {
     let kf = glib::KeyFile::new();
     let _ = kf.load_from_file(path, glib::KeyFileFlags::NONE);
     kf
@@ -221,7 +228,12 @@ fn ini_save(kf: &glib::KeyFile) -> bool {
     ini_save_to(kf, &ini_path())
 }
 
-fn ini_save_to(kf: &glib::KeyFile, path: &std::path::Path) -> bool {
+/// 写 ini（**唯一一份写法**：目录 700 ＋ 文件 600）。
+///
+/// ⚠️ **为什么放开给 crate 内部**（阶段 237）：见 ini_load_from 的说明——
+///    connections.ini 里的三样东西必须走**同一个**写盘函数，否则两处
+///    各写一份会互相抹掉对方刚写的段。
+pub(crate) fn ini_save_to(kf: &glib::KeyFile, path: &std::path::Path) -> bool {
     if let Some(dir) = path.parent() {
         if !dir.as_os_str().is_empty() {
             if std::fs::create_dir_all(dir).is_err() {
@@ -633,6 +645,69 @@ pub fn save_inproc_forwards_to_target(target: &FwdSaveTarget, forwards: &str) ->
     match target {
         FwdSaveTarget::Custom(name) => save_inproc_forwards(name, forwards),
         FwdSaveTarget::Alias(alias) => save_alias_forwards(alias, forwards),
+    }
+}
+
+/// 追加一条规则的结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppendFwd {
+    /// 加进去了
+    Added,
+    /// 已经在里面了（同一条 ⇒ 不重复加）
+    AlreadyThere,
+    /// 没成（写盘失败 / 规则不合法 / 找不到那个落点）
+    Failed,
+}
+
+/// 把**一条**规则**追加**到某个落点现有的规则集末尾（阶段 237）。
+///
+/// ⚠️ **为什么不是覆盖**：[save_inproc_forwards_to_target] 是**整段覆盖**
+///   ⇒ 直接拿它写一条规则，会把那条连接**已有的**转发规则全清空
+///   （用户只想加一条，结果把之前配的全丢了）。
+///   ⇒ 转发管理窗口那个「保存列表到连接配置」是「保存整份列表」，
+///   语义不同，不能照抄（它覆盖是对的）。
+///
+/// ⚠️ **去重口径**：kind + spec 完全相同 ⇒ 不重复加。
+pub fn append_inproc_forward_to_target(target: &FwdSaveTarget, spec: &str) -> AppendFwd {
+    append_inproc_forward_to_target_at(&ini_path(), target, spec)
+}
+
+fn append_inproc_forward_to_target_at(
+    path: &std::path::Path,
+    target: &FwdSaveTarget,
+    spec: &str,
+) -> AppendFwd {
+    // 只认**启用**的规则（带 ! 前缀的停用规则不算「新规则」）
+    let Some(new) = forward::parse_rules(spec).into_iter().find(|r| r.enabled) else {
+        return AppendFwd::Failed;
+    };
+    let mut kf = ini_load_from(path);
+    // 找到这个落点现在存规则的那一段
+    let (group, key) = match target {
+        FwdSaveTarget::Custom(name) => {
+            let mut g = None;
+            for grp in kf.groups() {
+                if kf.string(&grp, "name").ok().as_deref() == Some(name.as_str()) {
+                    g = Some(grp.to_string());
+                    break;
+                }
+            }
+            let Some(g) = g else { return AppendFwd::Failed };
+            (g, "inprocess_forwardings".to_string())
+        }
+        FwdSaveTarget::Alias(alias) => (ALIAS_FWD_GROUP.to_string(), alias.clone()),
+    };
+    let cur = kf.string(&group, &key).unwrap_or_default();
+    let mut rules = forward::parse_rules(&cur);
+    if rules.iter().any(|r| r.kind == new.kind && r.spec == new.spec) {
+        return AppendFwd::AlreadyThere;
+    }
+    rules.push(new);
+    kf.set_string(&group, &key, &forward::to_storage_value(&rules));
+    if ini_save_to(&kf, path) {
+        AppendFwd::Added
+    } else {
+        AppendFwd::Failed
     }
 }
 
@@ -2856,6 +2931,75 @@ mod tests {
         // 清空即删键
         assert!(save_inproc_forwards_to(&path, "jump", ""));
         assert!(load_custom_from(&path)[0].inproc_forwards.is_empty());
+    }
+
+    /// **追加**一条规则：**不许**把这条连接**已有的**规则清空（阶段 237）。
+    ///
+    /// ⚠️ **为什么钉这条**：端口映射清单的「保存到连接配置」是**追加**一条
+    ///   ⇒ 如果写成覆盖，用户只想加一条映射，结果把之前配的转发全丢了
+    ///   （而且界面上看不出丢了）。
+    #[test]
+    fn 追加规则不清空已有的() {
+        let path = tmp_ini("append");
+        // 先建一个连接条目（没有条目 ⇒ 没有地方写回）
+        assert!(save_entry_to(
+            &path,
+            "jump",
+            "10.1.1.1",
+            2222,
+            Some("ops"),
+            None,
+            None,
+            None,
+            None,
+        ));
+        // 再给这条连接存一条已有规则
+        assert!(save_inproc_forwards_to(&path, "jump", "L:9100:host:81"));
+        // 再追加一条
+        let target = FwdSaveTarget::Custom("jump".into());
+        assert_eq!(
+            append_inproc_forward_to_target_at(&path, &target, "L:8080:db:80"),
+            AppendFwd::Added
+        );
+        let e = &load_custom_from(&path)[0];
+        assert_eq!(
+            e.inproc_forwards.len(),
+            2,
+            "追加一条之后应当有两条（原有一条不能没）：{:?}",
+            e.inproc_forwards
+        );
+        // 同一条再加一次 ⇒ 不重复加
+        assert_eq!(
+            append_inproc_forward_to_target_at(&path, &target, "L:8080:db:80"),
+            AppendFwd::AlreadyThere
+        );
+        assert_eq!(load_custom_from(&path)[0].inproc_forwards.len(), 2);
+        // 停用的规则也算「已有一条」吗？—— 停用的是另一条，不影响
+        assert_eq!(
+            append_inproc_forward_to_target_at(&path, &target, "D:1080"),
+            AppendFwd::Added
+        );
+        assert_eq!(load_custom_from(&path)[0].inproc_forwards.len(), 3);
+    }
+
+    /// **追加**到 ssh config 别名那一段（键 = 别名），也不许清空别的别名。
+    #[test]
+    fn 追加到别名那一段() {
+        let path = tmp_ini("append_alias");
+        assert!(save_alias_forwards_to(&path, "srv-01", "L:9100:host:81"));
+        assert!(save_alias_forwards_to(&path, "srv-02", "L:9200:host:82"));
+        let target = FwdSaveTarget::Alias("srv-01".into());
+        assert_eq!(
+            append_inproc_forward_to_target_at(&path, &target, "L:8080:db:80"),
+            AppendFwd::Added
+        );
+        let kf = ini_load_from(&path);
+        let v1 = kf.string(ALIAS_FWD_GROUP, "srv-01").unwrap_or_default();
+        assert!(v1.contains("9100:host:81"), "原有规则不能没：{v1}");
+        assert!(v1.contains("8080:db:80"), "新规则要加上：{v1}");
+        // 别的别名不受影响
+        let v2 = kf.string(ALIAS_FWD_GROUP, "srv-02").unwrap_or_default();
+        assert_eq!(v2, "L:9200:host:82");
     }
 
     /// ssh config 别名的进程内转发规则：存在 ini 的单独一段里（键 = 别名），

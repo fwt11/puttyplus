@@ -1,0 +1,375 @@
+//! **端口映射清单的 GUI 冒烟**（阶段 237）。
+//!
+//! 钉住用户 2026-12-16 的三条要求：
+//! ① 端口映射像数据库 / 代理那样**存下来**（全局清单、落 connections.ini）；
+//! ② **点按钮后能选映射哪个端口**（顶栏那颗「端口映射…」按钮 ＋ 选一条
+//!    就能落地）；
+//! ③ 顶栏**有那颗按钮**。
+//!
+//! 断言清单：
+//! ⓪ 顶栏有「端口映射…」按钮（按 tooltip 找）＋ 点它开得出清单窗口；
+//! ① 没有 SSH 会话 ⇒ 两个落地按钮**置灰** ＋ 有提示行；
+//! ② 新建：填好 ⇒ 清单多一条 ＋ **connections.ini 的 [portmaps] 里真落盘**
+//!    （落盘的值是**内部形规则串**——连接配置与进程内 worker 都能用）；
+//! ③ 新建：**重名** ⇒ 被拒、清单不变；
+//! ④ 选一条 ⇒ 「现在启用」没有会话 ⇒ **提示行写明原因**（不许静默没反应）；
+//! ⑤ 「保存到连接配置」没有会话 ⇒ **给出明确原因**（不许静默失败）；
+//! ⑥ 删除：确认框 ⇒ 清单少一条、ini 里那条也没了。
+//!
+//! ⚠️ **不碰用户真实配置**：isolate_configs 把所有 ini 指到临时目录
+//!    （AGENTS.md 规则 7）。
+//!
+//! 运行（无桌面时用 xvfb-run）：
+//!   xvfb-run -a cargo run --example portmap_smoke
+
+use gtk::prelude::*;
+use std::rc::Rc;
+
+use puttyplus::portmaps::{self, PortMapEntry};
+use puttyplus::sidebar::Sidebar;
+use puttyplus::tabs::Tabs;
+use puttyplus::topbar;
+
+fn pump(ms: u64) {
+    let ctx = gtk::glib::MainContext::default();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+    while std::time::Instant::now() < deadline {
+        while ctx.pending() {
+            ctx.iteration(false);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+fn widgets(w: &gtk::Widget, out: &mut Vec<gtk::Widget>) {
+    out.push(w.clone());
+    let mut c = w.first_child();
+    while let Some(cur) = c {
+        widgets(&cur, out);
+        c = cur.next_sibling();
+    }
+}
+
+fn all<T: Clone + IsA<gtk::Widget>>(root: &gtk::Widget) -> Vec<T> {
+    let mut ws = Vec::new();
+    widgets(root, &mut ws);
+    ws.into_iter()
+        .filter_map(|w| w.downcast::<T>().ok())
+        .collect()
+}
+
+/// 按标题找窗口（**进程内**找 ⇒ 不受 locale 影响）。
+fn win(title: &str) -> Option<gtk::Window> {
+    for w in gtk::Window::list_toplevels() {
+        let Some(w) = w.downcast::<gtk::Window>().ok() else {
+            continue;
+        };
+        if w.title().as_deref() == Some(title) {
+            return Some(w);
+        }
+    }
+    None
+}
+
+fn fail(msg: &str) -> ! {
+    eprintln!("[端口映射清单冒烟] 失败：{msg}");
+    std::process::exit(1);
+}
+
+/// 点**真按钮**（按标签）。
+fn click_button(root: &gtk::Widget, label: &str) -> bool {
+    for b in all::<gtk::Button>(root) {
+        if b.label().as_deref() == Some(label) {
+            b.emit_clicked();
+            return true;
+        }
+    }
+    false
+}
+
+/// 按 **placeholder** 找输入框（比按下标稳：栈里三页的字段都在树里）。
+fn entry_by_placeholder(root: &gtk::Widget, ph: &str) -> Option<gtk::Entry> {
+    all::<gtk::Entry>(root)
+        .into_iter()
+        .find(|e| e.placeholder_text().as_deref() == Some(ph))
+}
+
+fn labels_of(root: &gtk::Widget) -> Vec<String> {
+    all::<gtk::Label>(root)
+        .into_iter()
+        .map(|l| l.text().to_string())
+        .collect()
+}
+
+/// 按**名字**选中清单里的一行（清单按名字排序 ⇒ 靠行号会选错）。
+fn select_named(mgr: &gtk::Window, name: &str) -> bool {
+    let Some(lb) = all::<gtk::ListBox>(mgr.upcast_ref::<gtk::Widget>())
+        .into_iter()
+        .next()
+    else {
+        return false;
+    };
+    let mut i = 0;
+    while let Some(row) = lb.row_at_index(i) {
+        let texts = labels_of(row.upcast_ref::<gtk::Widget>());
+        if texts.iter().any(|t| t == name) {
+            lb.select_row(Some(&row));
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn ini_text() -> String {
+    let p = std::env::var("PUTTYPLUS_CONN_INI").unwrap();
+    std::fs::read_to_string(p).unwrap_or_default()
+}
+
+/// 截一张图（**可选**：`PP_PORTMAP_SHOT=/path` 时才截）。
+///
+/// ⚠️ 用 ImageMagick 的 `import` 截整屏（Xvfb 下只有本程序）⇒ 不用自己
+///   折腾 GTK 离屏渲染。截不到**不算测试失败**（只是没图）。
+fn shot(path: &str) {
+    match std::process::Command::new("import")
+        .args(["-window", "root", path])
+        .status()
+    {
+        Ok(s) if s.success() => println!("[信息] 截图已存：{path}"),
+        Ok(s) => println!("[信息] 截图命令退出码 {s}（没截到，不影响测试结果）"),
+        Err(e) => println!("[信息] 截图失败（{e}）——不影响测试结果"),
+    }
+}
+
+fn main() {
+    // ⚠️ **配置隔离**（AGENTS.md 规则 7）：不许碰用户真实的 connections.ini
+    let home = puttyplus::uitest::isolate_configs("portmap");
+    gtk::init().expect("gtk init");
+    puttyplus::theme::apply(puttyplus::theme::Theme::Light);
+
+    let app = gtk::Application::new(Some("pp.portmap.smoke"), Default::default());
+    let app2 = app.clone();
+    app.connect_activate(move |_| {
+        let app = app2.clone();
+        let tabs = Rc::new(Tabs::new());
+        let sb = Rc::new(Sidebar::new(Rc::clone(&tabs)));
+        let toggle: Rc<dyn Fn()> = Rc::new(|| {});
+        let title = gtk::Label::new(Some("prod-01"));
+        let main_win = gtk::ApplicationWindow::new(&app);
+        main_win.set_default_size(1200, 260);
+        let header = topbar::build_header(&main_win, &tabs, &toggle, &sb, &title);
+        main_win.set_titlebar(Some(&header));
+        main_win.present();
+        pump(300);
+
+        /* ---- ⓪ 顶栏那颗「端口映射…」按钮 ---- */
+        let mut btns = Vec::new();
+        widgets(header.upcast_ref::<gtk::Widget>(), &mut btns);
+        let fwd_btn = btns
+            .iter()
+            .filter_map(|w| w.downcast_ref::<gtk::Button>())
+            .find(|b| {
+                b.tooltip_text()
+                    .map(|t| t.contains("端口映射"))
+                    .unwrap_or(false)
+            })
+            .cloned();
+        let Some(fwd_btn) = fwd_btn else {
+            fail("顶栏右端没有那颗「端口映射…」按钮");
+        };
+        println!("[0/7] 顶栏有「端口映射…」按钮 ✔");
+
+        // 点它 ⇒ 清单窗口开出来
+        fwd_btn.emit_clicked();
+        pump(600);
+        let mgr_title = puttyplus::windows::ToolKind::PortMaps.title();
+        let mgr = win(&mgr_title).unwrap_or_else(|| fail("点顶栏那颗按钮，端口映射窗口没出现"));
+        let mroot = mgr.upcast_ref::<gtk::Widget>().clone();
+        if !portmapui_open() {
+            fail("端口映射窗口没有登记成工具窗");
+        }
+        println!("[0/7] 点它 ⇒ 端口映射窗口开出来了 ✔");
+
+        /* ---- ① 没有 SSH 会话 ⇒ 两个落地按钮置灰 ＋ 有提示 ---- */
+        let b_enable = all::<gtk::Button>(&mroot)
+            .into_iter()
+            .find(|b| b.label().as_deref() == Some("现在启用"))
+            .unwrap_or_else(|| fail("清单窗口里找不到「现在启用」按钮"));
+        let b_save = all::<gtk::Button>(&mroot)
+            .into_iter()
+            .find(|b| b.label().as_deref() == Some("保存到连接配置"))
+            .unwrap_or_else(|| fail("清单窗口里找不到「保存到连接配置」按钮"));
+        if b_enable.is_sensitive() || b_save.is_sensitive() {
+            fail("没有 SSH 会话时两个落地按钮应当置灰");
+        }
+        if !labels_of(&mroot)
+            .iter()
+            .any(|t| t.contains("还没有打开的 SSH 会话"))
+        {
+            fail("没有 SSH 会话时应当有一行提示");
+        }
+        println!("[1/7] 无 SSH 会话 ⇒ 两个落地按钮置灰 ＋ 提示行 ✔");
+
+        /* ---- ② 新建：填好 ⇒ 清单多一条 ＋ ini 里真落盘 ---- */
+        if !click_button(&mroot, "新建…") {
+            fail("清单窗口里找不到「新建…」按钮");
+        }
+        pump(500);
+        let dlg = win("新建端口映射").unwrap_or_else(|| fail("「新建端口映射」对话框没出现"));
+        let droot = dlg.upcast_ref::<gtk::Widget>().clone();
+        let name_entry = entry_by_placeholder(&droot, "留空 = 用「监听端口→目标」当名字")
+            .unwrap_or_else(|| fail("对话框里找不到「名字」输入框"));
+        name_entry.set_text("web");
+        entry_by_placeholder(&droot, "监听地址（默认 127.0.0.1）")
+            .unwrap_or_else(|| fail("对话框里找不到「监听地址」输入框"))
+            .set_text("127.0.0.1");
+        entry_by_placeholder(&droot, "监听端口")
+            .unwrap_or_else(|| fail("对话框里找不到「监听端口」输入框"))
+            .set_text("8080");
+        entry_by_placeholder(&droot, "目标主机（服务器侧解析）")
+            .unwrap_or_else(|| fail("对话框里找不到「目标主机」输入框"))
+            .set_text("db.internal");
+        entry_by_placeholder(&droot, "目标端口")
+            .unwrap_or_else(|| fail("对话框里找不到「目标端口」输入框"))
+            .set_text("80");
+        if !click_button(&droot, "保存") {
+            fail("对话框里找不到「保存」按钮");
+        }
+        pump(700);
+        let list = portmaps::load();
+        if list.len() != 1 {
+            fail(&format!("保存后清单应当有 1 条，实际 {list:?}"));
+        }
+        let e = &list[0];
+        if e.name != "web" || e.rule.kind != 'L' || e.rule.spec != "127.0.0.1:8080:db.internal:80" {
+            fail(&format!("存进去的内容不对：{e:?}"));
+        }
+        let text = ini_text();
+        if !text.contains("[portmaps]") {
+            fail(&format!("清单应当落在 connections.ini 的 [portmaps] 段：{text}"));
+        }
+        if !text.contains("web=L:127.0.0.1:8080:db.internal:80") {
+            fail(&format!("落盘的值应当是内部形规则串：{text}"));
+        }
+        println!("[2/7] 新建 ⇒ 清单多一条 ＋ ini 里真落盘 ✔");
+
+        // 可选：截一张**清单里有一条**的图（人工看版式）
+        if let Ok(p) = std::env::var("PP_PORTMAP_SHOT") {
+            shot(&p);
+        }
+
+        /* ---- ③ 新建：重名 ⇒ 被拒、清单不变 ---- */
+        if !click_button(&mroot, "新建…") {
+            fail("清单窗口里找不到「新建…」按钮");
+        }
+        pump(500);
+        let dlg2 = win("新建端口映射").unwrap_or_else(|| fail("第二个「新建端口映射」对话框没出现"));
+        let droot2 = dlg2.upcast_ref::<gtk::Widget>().clone();
+        entry_by_placeholder(&droot2, "留空 = 用「监听端口→目标」当名字")
+            .unwrap_or_else(|| fail("第二个对话框里找不到「名字」输入框"))
+            .set_text("web");
+        entry_by_placeholder(&droot2, "监听端口")
+            .unwrap_or_else(|| fail("第二个对话框里找不到「监听端口」输入框"))
+            .set_text("9090");
+        entry_by_placeholder(&droot2, "目标主机（服务器侧解析）")
+            .unwrap_or_else(|| fail("第二个对话框里找不到「目标主机」输入框"))
+            .set_text("db.internal");
+        entry_by_placeholder(&droot2, "目标端口")
+            .unwrap_or_else(|| fail("第二个对话框里找不到「目标端口」输入框"))
+            .set_text("90");
+        if !click_button(&droot2, "保存") {
+            fail("第二个对话框里找不到「保存」按钮");
+        }
+        pump(700);
+        let list = portmaps::load();
+        if list.len() != 1 {
+            fail(&format!("重名不该多出一条，实际 {list:?}"));
+        }
+        if list[0].rule.spec != "127.0.0.1:8080:db.internal:80" {
+            fail("重名不该把原来那条改了");
+        }
+        println!("[3/7] 新建·重名 ⇒ 被拒、清单不变 ✔");
+
+        /* ---- ④ 选一条 ⇒ 「现在启用」没会话 ⇒ 提示行写明原因 ---- */
+        if !select_named(&mgr, "web") {
+            fail("清单列表里找不到「web」这一行");
+        }
+        b_enable.emit_clicked();
+        pump(300);
+        let msg = portmapui_err_text();
+        if msg.trim().is_empty() {
+            fail("「现在启用」没有会话时应当写明原因（不许点了没反应）");
+        }
+        if !msg.contains("会话") {
+            fail(&format!("「现在启用」的提示应当说清是会话的事：{msg}"));
+        }
+        if !msg.contains("没有打开的 SSH 会话") {
+            fail(&format!(
+                "一条会话都没开时，提示应当说清「先连一台服务器」：{msg}"
+            ));
+        }
+        println!("[4/7] 现在启用·无会话 ⇒ 提示行写明原因 ✔");
+
+        /* ---- ⑤ 「保存到连接配置」没会话 ⇒ 给出明确原因 ---- */
+        b_save.emit_clicked();
+        pump(300);
+        let msg = portmapui_err_text();
+        if msg.trim().is_empty() {
+            fail("「保存到连接配置」没有会话时应当给出明确原因（不许静默失败）");
+        }
+        println!("[5/7] 保存到连接配置·无会话 ⇒ 给出明确原因 ✔");
+
+        /* ---- ⑥ 删除：确认框 ⇒ 清单少一条、ini 里那条也没了 ---- */
+        if !click_button(&mroot, "删除") {
+            fail("清单窗口里找不到「删除」按钮");
+        }
+        pump(500);
+        let cdlg = win("删除端口映射").unwrap_or_else(|| fail("删除确认框没出现"));
+        let croot = cdlg.upcast_ref::<gtk::Widget>().clone();
+        if !click_button(&croot, "删除") {
+            fail("确认框里找不到「删除」按钮");
+        }
+        pump(700);
+        if !portmaps::load().is_empty() {
+            fail("确认删除后清单应当少一条");
+        }
+        if ini_text().contains("web=L:") {
+            fail("确认删除后 ini 里那条也该没了");
+        }
+        println!("[6/7] 删除 ⇒ 清单少一条、ini 里也没了 ✔");
+
+        /* ---- ⑦ 清单里的项是**模板**：改名 / 改内容都走同一套 API ---- */
+        let mut e2 = PortMapEntry::new(
+            "socks",
+            puttyplus::backend::forward::FwdRule::new('D', "1080", true),
+        );
+        assert!(portmaps::save(&e2));
+        e2.name = "socks2".into();
+        assert!(portmaps::rename("socks", "socks2"));
+        let list = portmaps::load();
+        if list.len() != 1 || list[0].name != "socks2" || list[0].rule.kind != 'D' {
+            fail(&format!("改名后清单不对：{list:?}"));
+        }
+        let _ = std::fs::remove_dir_all(&home);
+        println!("[7/7] 改名 / 改内容走同一套存储 API ✔");
+
+        // 可选：再截一张**空清单**的图（人工看空态版式）
+        if let Ok(p) = std::env::var("PP_PORTMAP_SHOT") {
+            shot(&format!("{p}.empty"));
+        }
+
+        println!("[端口映射清单冒烟] 全部通过 ✔");
+        std::process::exit(0);
+    });
+    app.run();
+}
+
+/// 清单窗口开着吗（工具窗登记）。
+fn portmapui_open() -> bool {
+    puttyplus::portmapui::is_open()
+}
+
+/// 清单窗口的提示行现在写着什么。
+fn portmapui_err_text() -> String {
+    puttyplus::portmapui::err_text()
+}

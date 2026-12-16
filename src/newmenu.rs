@@ -56,8 +56,9 @@ impl NewCtx {
             //
             // ⚠️ 阶段 222：「连接数据库…」**恒可用** —— 清单是全局一份，
             //    没会话也能先管清单（新建 / 修改 / 删除）。
+            // ⚠️ 阶段 237：「端口映射…」同理（清单也是全局一份）。
             "new_term" | "docker" => self.has_session,
-            "new_db" => true,
+            "new_db" | "new_fwd" => true,
             _ => true,
         }
     }
@@ -100,6 +101,9 @@ fn run_in_ctx(tabs: &std::rc::Rc<Tabs>, st: Option<&std::rc::Rc<PanelState>>, ac
         "new" => new_connection(tabs, st),
         "new_term" => new_terminal(tabs, st),
         "new_db" => open_db_manager(tabs, st),
+        // ⚠️ 阶段 237：**端口映射清单**（全局一份，不绑会话）⇒ 与
+        //   「连接数据库…」同款：没有会话也要能管清单。
+        "new_fwd" => open_portmap_manager(st),
         // ⚠️ **容器页**（阶段 141）：挂在**当前这条连接**上（复用它的 SSH
         //   连接开 exec 通道）⇒ 跟「新建数据库连接」一样要 `st`。
         //   ⇒ 没有会话时菜单项是**置灰**的（见 `NewCtx::allows`）⇒ 这里
@@ -164,6 +168,16 @@ fn open_db_manager(tabs: &std::rc::Rc<Tabs>, st: Option<&std::rc::Rc<PanelState>
     let parent = st.and_then(|s| s.topwin());
     let prefer = st.map(|s| crate::backend::dbstore::session_key(&s.opts));
     crate::dbmgr::open(parent.as_ref(), Some(tabs.clone()), prefer.as_deref());
+}
+
+/// 打开**端口映射清单**窗口（阶段 237：清单是全局一份，不绑会话）。
+///
+/// 有当前会话 ⇒ 预选它（启用 / 保存都作用在它身上）；没有 ⇒ 窗口照开，
+/// 先管清单。
+fn open_portmap_manager(st: Option<&std::rc::Rc<PanelState>>) {
+    let parent = st.and_then(|s| s.topwin());
+    let prefer = st.map(|s| crate::backend::dbstore::session_key(&s.opts));
+    crate::portmapui::open(parent.as_ref(), prefer);
 }
 
 /// 导入 PuTTY 会话（选目录）。
@@ -235,7 +249,8 @@ mod tests {
         }
         // ⚠️ 阶段 222：「连接数据库…」也是全局动作（清单不绑会话）⇒
         //    没会话时也**不许置灰**，否则用户没法先管清单。
-        for act in ["new_db"] {
+        // ⚠️ 阶段 237：「端口映射…」同理（清单也是全局一份）。
+        for act in ["new_db", "new_fwd"] {
             assert!(empty.allows(act), "没有会话时「{act}」也该可用");
             assert!(with.allows(act), "有会话时「{act}」该可用");
         }

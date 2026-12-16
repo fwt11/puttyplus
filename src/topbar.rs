@@ -229,6 +229,10 @@ pub fn app_menubar(
     }
     {
         let t = Rc::clone(tabs);
+        act!("new_fwd", move || crate::newmenu::run_in(&t, "new_fwd"));
+    }
+    {
+        let t = Rc::clone(tabs);
         act!("close", move || {
             t.close_current();
         });
@@ -542,6 +546,16 @@ pub const SESSION_ACTIONS: &[(&str, &str, &str)] = &[
         "打开容器工作台（当前会话）",
         "docker",
     ),
+    (
+        // ⚠️ 阶段 237：**全局清单**（跟代理 / 数据库清单同款）⇒
+        //   点开是「端口映射」窗口：选一条已保存的映射，可现在启用、
+        //   也可存进某条连接的配置。
+        //   图标用 network-wired-symbolic（随包 93 个里 ✔，src/ 里没人用
+        //   ⇒ 不会跟「代理」的 network-transmit-receive 撞语义）。
+        "network-wired-symbolic",
+        "端口映射…（全局清单：选一条映射到会话）",
+        "new_fwd",
+    ),
 ];
 
 /// 侧栏开关的图标（顶栏**最右**，紧挨窗口按钮）。
@@ -783,18 +797,19 @@ pub fn toggle_search_for(term: &crate::termview::TermView) {
 mod tests {
     use super::*;
 
-    /// **顶栏右端那三颗按钮的规格不能缺项**（阶段 193）。
+    /// **顶栏右端那几颗按钮的规格不能缺项**（阶段 193 / 阶段 237）。
     ///
     /// ⚠️ **为什么要钉**：用户 2026-11-28 要求把「新建终端 / 新建数据库 /
-    ///   容器」从「+」菜单里**放出来** ⇒ 这三颗是**直出入口** ⇒ 少一颗
+    ///   容器」从「+」菜单里**放出来** ⇒ 这几颗是**直出入口** ⇒ 少一颗
     ///   就等于那个功能又得点两次。
+    ///   （阶段 237 又加了「端口映射…」——端口映射清单是全局一份的。）
     #[test]
-    fn 当前会话的三颗直出按钮都在() {
+    fn 当前会话的直出按钮都在() {
         let actions: Vec<&str> = SESSION_ACTIONS.iter().map(|(_, _, a)| *a).collect();
         assert_eq!(
             actions,
-            vec!["new_term", "new_db", "docker"],
-            "顶栏直出的三颗按钮少了或多了一颗"
+            vec!["new_term", "new_db", "docker", "new_fwd"],
+            "顶栏直出的按钮少了或多了一颗"
         );
     }
 

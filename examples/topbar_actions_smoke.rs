@@ -143,19 +143,25 @@ fn main() {
         let mut btns = Vec::new();
         all_buttons(header.upcast_ref::<gtk::Widget>(), &mut btns);
 
-        // ---- ① 三颗直出按钮都在 ----
+        // ---- ① 几颗直出按钮都在 ----
         let tips: Vec<&str> = topbar::SESSION_ACTIONS.iter().map(|(_, t, _)| *t).collect();
         let mut found = Vec::new();
         for t in &tips {
             found.push(find_by_tip(&btns, t));
         }
         check!(
-            "① 顶栏右端直出了「新建终端 / 新建数据库 / 容器」三颗",
+            "① 顶栏右端直出了「新建终端 / 新建数据库 / 容器 / 端口映射」几颗",
             found.iter().all(|f| f.is_some()),
             format!("按 tooltip 找：{:?}", found.iter().map(|f| f.is_some()).collect::<Vec<_>>())
         );
+        // ⚠️ 阶段 237：**端口映射**那颗必须在（用户 2026-12-16 要求顶栏放一颗）
+        check!(
+            "①b 顶栏有一颗「端口映射…」按钮",
+            find_by_tip(&btns, "端口映射").is_some(),
+            "按 tooltip 找不到"
+        );
 
-        // ---- ② 没会话时那三颗是**灰的**（P1-2：亮了点了没反应 ⇒ 用户以为卡了）----
+        // ---- ② 没会话时那几颗是**灰的**（P1-2：亮了点了没反应 ⇒ 用户以为卡了）----
         let grayed = found
             .iter()
             .all(|f| f.as_ref().map(|b| !b.is_sensitive()).unwrap_or(false));

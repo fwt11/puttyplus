@@ -344,3 +344,36 @@
 - [x] 阶段 235：**台账同步**（`AGENTS.md` 新增「阶段 235 记」两节 ＋ 本清单）；
       ⚠️ **`docs/功能说明-内部.md` / `tools/DBX_PLAN.md` 刻意不动**（两个 bug
       修复，不新增功能 ⇒ 功能清单与 DBX 计划没有变化）
+- [x] 阶段 237：**端口映射全局清单**（用户 2026-12-16：「端口映射也要参考数据库
+      和代理设置，让用户可以将映射的端口存下来，点击按钮后可以选映射哪个端口。
+      另外，端口映射也在顶栏放一个按钮」）⇒ **用户拍板三条**：① 两个落地动作
+      （现在启用 ＋ 保存到连接配置）② 顶栏按钮点开就是清单窗口 ③ 清单存
+      `connections.ini` 的 `[portmaps]` 段
+- [x] 阶段 237：新模块 `src/portmaps.rs`（存储层：键 = 名字、值 = 内部形规则串
+      ⇒ 一份格式三处复用）＋ 新模块 `src/portmapui.rs`（清单窗口 ＋
+      新建/修改对话框 ＋ 错误提示行）
+- [x] 阶段 237：`connmgr::append_inproc_forward_to_target`（**追加** ＋ 去重）
+      ⇒ 「保存到连接配置」不再覆盖那条连接已有的规则
+- [x] 阶段 237：`connections.ini` 的读写**收敛成一份**（`ini_load_from` /
+      `ini_save_to` 放开 `pub(crate)`，`proxies.rs` 也改走它）
+- [x] 阶段 237：顶栏 `SESSION_ACTIONS` 加第 4 颗 ＋「工具 → 端口映射…」＋
+      「＋」新建菜单里的一项 ＋ `ToolKind::PortMaps`
+- [x] 阶段 237：单测 16 条（portmaps 10 ＋ portmapui 1 ＋ connmgr 2 ＋
+      topmenus 1 ＋ topbar/newmenu 各 1）
+- [x] 阶段 237：新 GUI 冒烟 `examples/portmap_smoke.rs`（7 组）＋ 登记进 CI
+      ＋ 改 `topbar_actions_smoke` / `newmenu_smoke` 的期望（多了那颗按钮与
+      那一项）
+- [x] 阶段 237：**反向验证三条**（改掉「没有会话」的提示 ⇒ 红；把「追加」写成
+      「覆盖」⇒ 红在「原有一条不能没」；段名写错 ⇒ 红在「段名不对」）
+- [x] 阶段 237：i18n 新增 38 条（走 `tools/i18n_add.py` ＋ `tools/i18n.py gen`
+      生成）⇒ i18n 守门测试全绿
+- [x] 阶段 237：`cargo test --lib` **1214 绿 ＋ 1 条既有失败** ＋
+      `cargo check --examples` 0 错 ＋ 受影响冒烟全绿 ＋ release 产物
+- [x] 阶段 237：台账同步（`AGENTS.md` / `RESUME.md` /
+      `tools/FEATURE_PARITY.md` / `docs/功能说明-内部.md` /
+      `session-trail/{PROJECT,DECISIONS,TASKS}.md`）
+- [x] 阶段 237：**发版 v0.9.20**（用户 2026-12-16 21:30：「发 v0.9.20，不要
+      v0.10.0」⇒ 走**补丁号**，覆盖「新功能走 v0.10.0」的惯例）⇒ 版本三处
+      一致（`Cargo.toml` / `debian/changelog` 顶条 / tag `v0.9.20`）＋ 发布说明
+      `docs/发布说明/v0.9.20.md` ＋ release 产物重编（版本串进二进制）
+

@@ -126,7 +126,7 @@ fn mech_from_display(s: &str) -> bool {
 ///
 /// L/R 的规格是 `[addr:]port:host:port` ⇒ 从右往左拆：最后一个字段是
 /// 目标端口，倒数第二个是目标主机，剩下的是监听。
-fn split_spec(kind: char, spec: &str) -> (String, String) {
+pub fn split_spec(kind: char, spec: &str) -> (String, String) {
     let spec = spec.trim();
     if kind == 'D' {
         return (spec.to_string(), String::new());

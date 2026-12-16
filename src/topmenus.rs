@@ -401,6 +401,17 @@ pub const TOP_MENUS: &[(&str, &[MenuEntry])] = &[
                 shortcut: None,
                 enabled: None,
             },
+            // ⚠️ 阶段 237：端口映射清单（名字 + 类型/监听/目标）同样是
+            // **全局一份** ⇒ 入口跟「代理…」「数据库…」一样放「工具」里
+            //（顶栏那颗按钮没会话时是灰的 ⇒ 这里是无会话时的入口）。
+            MenuEntry::Item {
+                icon: "network-wired-symbolic",
+                label: "端口映射…",
+                action: "new_fwd",
+                danger: false,
+                shortcut: None,
+                enabled: None,
+            },
             // 「快捷键一览」「关于」原属独立的「帮助」顶级菜单（阶段 41 并入这里）。
             // ⚠️ 阶段 69：首选项中心（六页）——「外观…」那个入口只是它的
             // 外观页，所以另给一个总入口，用户找得到"设置"在哪儿。
@@ -583,6 +594,15 @@ pub const NEW_ITEMS: &[NewItem] = &[
         icon: "package-x-generic-symbolic",
         label: "容器…",
         action: "docker",
+        scope: NewScope::Session,
+    },
+    NewItem {
+        // ⚠️ 阶段 237：端口映射清单是**全局一份**（跟代理 / 数据库清单同款）
+        //   ⇒ 作用域照「连接数据库…」那一条：会话内入口也给，但**恒可用**
+        //   （没有会话时也能先管清单）。
+        icon: "network-wired-symbolic",
+        label: "端口映射…",
+        action: "new_fwd",
         scope: NewScope::Session,
     },
     NewItem {
@@ -807,6 +827,26 @@ mod tests {
             NewEntry::SubTab.tooltip().contains("容器"),
             "tooltip 没提容器：{}",
             NewEntry::SubTab.tooltip()
+        );
+    }
+
+    /// **「端口映射…」在动作表里**（阶段 237）。
+    ///
+    /// ⚠️ **为什么要钉**：顶栏那颗「端口映射…」按钮点的就是这个 action
+    ///   ⇒ 不在表里就等于**点了没反应**（界面不报错）。
+    #[test]
+    fn 端口映射在新建动作表里() {
+        let it = NEW_ITEMS
+            .iter()
+            .find(|i| i.action == "new_fwd")
+            .expect("动作表里该有「端口映射…」");
+        assert_eq!(it.label, "端口映射…");
+        // ⚠️ 图标必须在**随包**图标主题里（93 个）⇒ 不能用系统才有的图标
+        assert_eq!(it.icon, "network-wired-symbolic");
+        // 清单是全局一份 ⇒ 没有会话时也该能点（跟「连接数据库…」同款）
+        assert!(
+            crate::newmenu::NewCtx::empty().allows("new_fwd"),
+            "没有会话时「端口映射…」不该被置灰"
         );
     }
 

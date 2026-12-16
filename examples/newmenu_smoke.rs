@@ -114,8 +114,10 @@ fn main() {
         let items = NewEntry::SubTab.items();
         let actions: Vec<&str> = items.iter().map(|i| i.action).collect();
         check!(
-            "子标签只给「新建终端 / 新建数据库连接 / 容器」",
-            actions == vec!["new_term", "new_db", "docker"],
+            "子标签只给「新建终端 / 新建数据库连接 / 容器 / 端口映射」",
+            // ⚠️ 阶段 237：多了「端口映射…」（端口映射清单也是全局一份，
+            //   入口跟「连接数据库…」同款 ⇒ 作用域仍是 Session）。
+            actions == vec!["new_term", "new_db", "docker", "new_fwd"],
             format!("{actions:?}")
         );
         // ⚠️ **不许**出现全局动作（建连接 / 导入 PuTTY 会话）——那不属于这个会话
@@ -151,7 +153,8 @@ fn main() {
             //   「连接数据库…」打开的是**全局清单**（没会话也能管清单）
             //   ⇒ 它虽然 scope 仍写着 Session，**没有会话时也必须可用**。
             //   （之前这里按 scope 推 ⇒ 阶段 222 之后这条一直是红的。）
-            let want = matches!(it.action, "new" | "import" | "new_db");
+            // ⚠️ 阶段 237：「端口映射…」同理（清单也是全局一份）。
+            let want = matches!(it.action, "new" | "import" | "new_db" | "new_fwd");
             check!(
                 &format!(
                     "没有会话时「{}」{}",
@@ -359,13 +362,15 @@ fn main() {
             .filter_map(|b| puttyplus::menu::item_label(b))
             .collect();
         check!(
-            "子标签菜单 = 会话内的三项",
+            "子标签菜单 = 会话内的几项",
             // ⚠️ **阶段 222**：「新建数据库连接…」改叫「连接数据库…」（它开的是
             //   **全局清单**，不再是「给当前会话建一条」）⇒ 文案跟着改。
-            labels == vec!["新建终端", "连接数据库…", "容器…"],
+            // ⚠️ **阶段 237**：多了「端口映射…」（端口映射清单也是全局一份，
+            //   入口跟「连接数据库…」同款）。
+            labels == vec!["新建终端", "连接数据库…", "容器…", "端口映射…"],
             format!("{labels:?}")
         );
-        // 有会话 ⇒ 三项都该能点
+        // 有会话 ⇒ 这几项都该能点
         for b in btns.iter() {
             check!(
                 &format!(

@@ -73,29 +73,20 @@ pub fn ini_path() -> PathBuf {
     glib::user_config_dir().join("puttyplus").join("connections.ini")
 }
 
+/// 读 ini（**走 connmgr 的那一份**，阶段 237）。
+///
+/// ⚠️ **为什么不自己读**：connections.ini 里住着**三样**东西（连接条目、
+///    代理清单、端口映射清单）⇒ 各写一份「读全 → 改一段 → 写全」，
+///    就会有**一处忘了读别的段** ⇒ 保存代理清单时把别的东西抹了。
 fn kf_load(path: &Path) -> glib::KeyFile {
-    let kf = glib::KeyFile::new();
-    let _ = kf.load_from_file(path, glib::KeyFileFlags::NONE);
-    kf
+    crate::connmgr::ini_load_from(path)
 }
 
 /// 存盘（**600 权限**：里面有代理密码）。
+///
+/// ⚠️ **走 connmgr 的那一份**（阶段 237）：同上的理由 ⇒ 写盘只有一条路径。
 fn kf_save(kf: &glib::KeyFile, path: &Path) -> bool {
-    if let Some(dir) = path.parent() {
-        if !dir.as_os_str().is_empty() {
-            if std::fs::create_dir_all(dir).is_err() {
-                return false;
-            }
-            let _ = crate::platform::perm::set_private_dir(dir);
-        }
-    }
-    let data = kf.to_data();
-    let ok = std::fs::write(path, data.as_bytes()).is_ok();
-    if ok {
-        // 可能存有明文密码
-        let _ = crate::platform::perm::set_private_file(path);
-    }
-    ok
+    crate::connmgr::ini_save_to(kf, path)
 }
 
 /* ---------------- 清单的读写 ---------------- */

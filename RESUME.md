@@ -7131,3 +7131,43 @@ GNOME/Deepin 才开 ⇒ 两台机器差的就是这一行桌面设置。
 `cargo check --examples` 0 错 ＋ `db_value_smoke` / `topbar_actions_smoke` /
 `icon_smoke` 全绿；release 产物已出 ＋ `clean_build.sh` 已跑。
 **已提交**：`33864e6`（图标）/ `dc271f9`（折行）。⚠️ **未 push**。
+**③ 端口映射：全局清单 ＋ 顶栏一颗按钮**（用户 2026-12-16）
+
+用户：「端口映射也要参考数据库和代理设置，让用户可以将映射的端口存下来，
+点击按钮后可以选映射哪个端口。另外，端口映射也在顶栏放一个按钮。」
+⇒ 三个决定（用户拍板）：① 选一条已保存的映射 ⇒ **两个**落地动作
+（`现在启用` ＋ `保存到连接配置`）② 顶栏按钮点开**就是清单窗口**
+③ 清单存 `connections.ini` 的 `[portmaps]` 段（跟代理清单同文件）。
+
+**改了什么**：新模块 `src/portmaps.rs`（存储层：键 = 名字、值 = 内部形规则串
+`L:[addr:]port:host:port` …——这份串同时是进程内 worker、连接配置键、清单
+显示三处要用的同一形状 ⇒ 不新造格式）＋ `src/portmapui.rs`（清单窗口：
+说明行 ＋「通过会话」下拉 ＋ 列表 ＋ 错误提示行 ＋ 按钮条）；
+顶栏 `SESSION_ACTIONS` 加第 4 颗（`network-wired-symbolic`）＋「工具 →
+端口映射…」＋「＋」新建菜单里的一项。
+
+**三个坑**：
+① **「保存到连接配置」必须追加不能覆盖**（`save_inproc_forwards_to_target`
+是整段覆盖 ⇒ 会把那条连接已有的转发全清空）⇒ 新函数
+`append_inproc_forward_to_target`（追加 ＋ 去重）。
+② **connections.ini 现在住着三样东西** ⇒ 读写统一走
+`connmgr::ini_load_from` / `ini_save_to`（本阶段放开 `pub(crate)`，
+`proxies.rs` 也改走它）⇒ 否则两处各写一份会互相抹掉对方刚写的段。
+③ **`[portmaps]` 段不会被当成连接条目**（`load_custom_from` 要求同时有
+`name` 与 `host` 两个键）。
+
+**验证**：`cargo test --lib` **1214 绿 ＋ 1 条既有失败**
+（`term::tests::spawn_路径…`，干净树上也红）＋ `cargo check --examples` 0 错
+＋ 新 GUI 冒烟 `examples/portmap_smoke.rs`（7 组，已进 CI：顶栏有那颗按钮 /
+点它开得出窗口 / 无会话时两个落地按钮置灰 / 新建真落盘 / 重名被拒 /
+两个落地动作都写明原因 / 删除连 ini 一起清）＋ `topbar_actions_smoke`
+＋ `newmenu_smoke` ＋ `proxy_ui_smoke` ＋ `dbmgr_ui_smoke` 全绿
+＋ **反向验证三条**（改掉「没有会话」的提示 ⇒ 红；把「追加」写成「覆盖」⇒
+红在「原有一条不能没」；段名写错 ⇒ 红在「段名不对」）。
+⚠️ **未 push**；**本阶段不发版、不打包、不安装**。
+
+**发版（2026-12-16 21:30）**：随 **v0.9.20** 发出（用户拍板走**补丁号**
+v0.9.20，**不走**「新功能走 v0.10.0」的惯例）⇒ 版本**三处一致**
+（`Cargo.toml` / `debian/changelog` 顶条 / tag `v0.9.20`）＋ 发布说明
+`docs/发布说明/v0.9.20.md` ⇒ 推 tag 触发 GitHub Release。
+

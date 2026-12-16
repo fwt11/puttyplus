@@ -47,6 +47,8 @@ pub enum ToolKind {
     Proxy,
     /// 数据库清单管理器（阶段 222）
     Db,
+    /// 端口映射清单管理器（阶段 237）
+    PortMaps,
 }
 
 impl ToolKind {
@@ -61,6 +63,7 @@ impl ToolKind {
             ToolKind::Notify => "notify",
             ToolKind::Proxy => "proxy",
             ToolKind::Db => "db",
+            ToolKind::PortMaps => "portmaps",
         }
     }
 
@@ -75,6 +78,7 @@ impl ToolKind {
             ToolKind::Notify => tr("通知中心 — PuTTYPlus"),
             ToolKind::Proxy => tr("代理 — PuTTYPlus"),
             ToolKind::Db => tr("数据库 — PuTTYPlus"),
+            ToolKind::PortMaps => tr("端口映射 — PuTTYPlus"),
         }
     }
 }

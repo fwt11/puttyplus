@@ -26,6 +26,8 @@ pub mod newmenu;
 pub mod notify;
 pub mod panel;
 pub mod platform;
+pub mod portmaps;
+pub mod portmapui;
 pub mod proxies;
 pub mod proxyui;
 pub mod pwcache;
