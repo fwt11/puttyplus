@@ -1208,6 +1208,9 @@ fn main() {
             dockerui::WORK_PROJECT,
             dockerui::WORK_IMAGE_LAYERS,
             dockerui::WORK_VOLUME_FILES,
+            // ⚠️ **阶段 239**：查看文件页那颗「← 返回文件列表」**以前漏了**
+            //   ⇒ 按钮点了没反应 ⇒ 用户回不去文件列表。
+            dockerui::WORK_FILEVIEW,
         ];
         check!(
             "㉝ 每一页都有「← 返回列表」按钮",
@@ -1222,6 +1225,22 @@ fn main() {
             "㉝ 点「← 返回列表」⇒ 回到列表页",
             dockerui::click_back_for_test(&panel.st, dockerui::WORK_DETAIL)
                 && dockerui::work_page_for_test(&panel.st) == dockerui::WORK_LIST,
+            format!("工作区在 {:?}", dockerui::work_page_for_test(&panel.st))
+        );
+        // ⚠️ **阶段 239**：**查看文件**页那颗「← 返回文件列表」**以前没接线**
+        //   ⇒ 点了没反应 ⇒ 用户「打开文本文件后回不去文件列表」
+        //   （用户 2026-12-17 报的）。
+        // ⚠️ **它回的是「文件列表」**（下级），不是最外层的容器列表。
+        dockerui::file_view_show_for_test(&panel.st, "/etc/hosts", "127.0.0.1 localhost");
+        check!(
+            "㉝ 打开「查看文件」页 ⇒ 工作区切到那一页",
+            dockerui::work_page_for_test(&panel.st) == dockerui::WORK_FILEVIEW,
+            format!("工作区在 {:?}", dockerui::work_page_for_test(&panel.st))
+        );
+        check!(
+            "㉝ 点「← 返回文件列表」⇒ **回到文件页**（不是容器列表）",
+            dockerui::click_back_for_test(&panel.st, dockerui::WORK_FILEVIEW)
+                && dockerui::work_page_for_test(&panel.st) == dockerui::WORK_FILES,
             format!("工作区在 {:?}", dockerui::work_page_for_test(&panel.st))
         );
         check!(

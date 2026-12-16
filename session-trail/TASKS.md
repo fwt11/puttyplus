@@ -403,4 +403,18 @@
       `session-trail/{PROJECT,DECISIONS,TASKS}.md`）
 - [x] 阶段 238：**发版 v0.9.21**（用户 2026-12-16 23:06 拍板走补丁号）⇒
       版本三处一致 ＋ 发布说明 `docs/发布说明/v0.9.21.md` ＋ release 产物重编
-
+- [x] 阶段 239：**容器工作台「查看文件」页回不去文件列表**（用户 2026-12-17 报的）
+      ⇒ 根因：那颗「← 返回文件列表」**没接点击、也没登记进 `back_btns`**
+      ⇒ 修法：登记 `WORK_FILEVIEW` ＋ 抽纯函数 `back_target_for_page()`
+      （按钮与 Esc 共用口径 ⇒ Esc 在预览页也回文件列表）
+- [x] 阶段 239：单测新增 1 条（返回目标页跟页面层级对上）＋ `cargo test --lib`
+      **1220 绿 0 红** ＋ `cargo check --examples` 0 错
+- [x] 阶段 239：冒烟 `docker_actioncol_smoke`（**CI 名单内**）新增 3 条断言 ＋
+      `docker_ui_smoke` ㉝ 组新增 2 条（`want_back_keys` 补 `WORK_FILEVIEW`）
+- [x] 阶段 239：**反向验证**（撤掉那行登记 ⇒ 冒烟当场红 ⇒ 恢复 ⇒ 全绿）
+- [x] 阶段 239：台账同步（`session-trail/{PROJECT,DECISIONS,TASKS}.md`）
+- [x] 阶段 239：**出 release 可执行文件**（`release/puttyplus`）给用户看效果；
+      ⚠️ **不发版、不打包、不安装**（等用户点头再发）
+- [ ] 阶段 239 遗留：`docker_ui_smoke` 有一条**既有失败**（⑰ 之二：没有日志的容器
+      ⇒ 状态行该说「没有日志输出」，实得「日志流已结束（退出码 143）」）⇒ 干净树上
+      同样红 ⇒ 与本次无关 ⇒ 另开阶段定位（多半是 `docker logs -f` 被 SIGTERM）

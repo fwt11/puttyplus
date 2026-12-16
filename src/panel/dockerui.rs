@@ -5491,6 +5491,15 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
         //
         // ⚠️ **为什么在这里接**：`build()` 里造按钮的时候 `ui` **还不存在**
         //   （正在造它）⇒ 闭包拿不到 `ui` ⇒ 等 `ui` 建好再接。
+        //
+        // ⚠️ **阶段 239：补上「查看文件」页那颗「← 返回文件列表」** ——
+        //   **以前它既没接点击、也没登记进 `back_btns`** ⇒ 按钮**摆在那儿
+        //   却是个死按钮**（点了没反应）⇒ 用户在预览页**回不去文件列表**
+        //   （用户 2026-12-17：「查看容器文件，点击文本文件打开后，没法返回
+        //   文件列表」）。
+        // ⇒ 目标页**不问这行代码**，问 `back_target_for_page()`（纯函数）⇒
+        //   **按钮**和 **Esc** 共用同一口径（不会一个回文件列表、另一个跳回
+        //   容器列表）。
         for (key, b) in [
             (WORK_DETAIL, &d_back),
             (WORK_LOGS, &log_back),
@@ -5499,11 +5508,13 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
             // ⚠️ **阶段 210**：镜像层页 ＋ 卷内容页也有「← 返回列表」。
             (WORK_IMAGE_LAYERS, &image_layers_back),
             (WORK_VOLUME_FILES, &volume_files_back),
+            // ⚠️ **阶段 239**：查看文件页的那颗 ⇒ 回**文件列表**（下级）。
+            (WORK_FILEVIEW, &file_view_back),
         ] {
             let weak = Rc::downgrade(&ui);
             b.connect_clicked(move |_| {
                 let Some(ui) = weak.upgrade() else { return };
-                goto_work_page(&ui, WORK_LIST);
+                goto_work_page(&ui, back_target_for_page(key));
             });
             ui.back_btns.borrow_mut().insert(key.to_string(), b.clone());
         }
@@ -5529,10 +5540,13 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
                 return glib::Propagation::Proceed;
             }
             // ⚠️ **终端页不抢 Esc**：那儿是**真的 shell** ⇒ Esc 可能有意义。
-            if ui.work_stack.visible_child_name().as_deref() == Some(WORK_TERM) {
+            let cur = ui.work_stack.visible_child_name();
+            if cur.as_deref() == Some(WORK_TERM) {
                 return glib::Propagation::Proceed;
             }
-            goto_work_page(&ui, WORK_LIST);
+            // ⚠️ **阶段 239**：Esc 回哪一页＝**那颗按钮回哪一页**
+            //   （查看文件页 ⇒ 回**文件列表**，不是跳回最外层的容器列表）。
+            goto_work_page(&ui, back_target_for_page(cur.as_deref().unwrap_or(WORK_LIST)));
             glib::Propagation::Stop
         });
         ui.work_stack.add_controller(esc);
@@ -7588,6 +7602,25 @@ fn dispatch_row_action(st: &Rc<PanelState>, ui: &Rc<DockerUi>, hit: &ActionHit) 
 /// 「关闭」。
 /// ⚠️ **阶段 208 之后**：这四块**不再是窗**（是工作区 Stack 的四页）
 ///   ⇒ 关闭 = **回到列表页** ⇒ 每页标题行那颗**「← 返回列表」**就是出口。
+
+/// **「返回」该回哪一页**（**纯函数** ⇒ 好测；阶段 239）。
+///
+/// ⚠️ **为什么**：容器工作台是**单页应用**（阶段 208）⇒ 每页标题行都摆一颗
+///   「← 返回列表」⇒ 但**「查看文件」页是「文件列表」的下级**（它就是从
+///   文件列表里双击文件打开的）⇒ 它该回**文件列表**，不是最外层的容器列表
+///   （否则一下跳两级 ⇒ 用户以为文件列表没了）。
+/// ⇒ **一处口径**：那颗**按钮**与 **Esc** 都问它 ⇒ 不会出现「按钮回文件
+///   列表、Esc 却跳回容器列表」这种不一致。
+///
+/// ⚠️ **为什么单测它**：这条口径**藏在两个闭包里**（按钮 / Esc）⇒ 光看
+///   界面测不出来；纯函数化之后一行单测就能钉住。
+pub fn back_target_for_page(page: &str) -> &'static str {
+    if page == WORK_FILEVIEW {
+        WORK_FILES
+    } else {
+        WORK_LIST
+    }
+}
 
 /// ⚠️ **阶段 208：换页**（**不弹窗**了）。
 ///
@@ -11975,6 +12008,26 @@ mod tests {
         assert_eq!(image_full_name_of("postgres", "<none>"), "postgres");
         assert_eq!(image_full_name_of("postgres", ""), "postgres");
         assert_eq!(image_full_name_of("<none>", "<none>"), "<none>");
+    }
+
+    /// **「返回」的目标页**：查看文件页 ⇒ 回**文件列表**（不是最外层）。
+    ///
+    /// ⚠️ **为什么单测它**：这条口径**藏在两个闭包里**（那颗「← 返回文件列表」
+    ///   按钮 / Esc）⇒ 界面上看不出来；抽成纯函数之后一行断言就钉住
+    ///   （阶段 239：用户「查看容器文件，点击文本文件打开后，没法返回文件
+    ///   列表」⇒ 根因就是那颗按钮**没接线**）。
+    #[test]
+    fn 返回目标页跟页面层级对上() {
+        // ⚠️ **查看文件页是「文件列表」的下级** ⇒ 回文件列表。
+        assert_eq!(back_target_for_page(WORK_FILEVIEW), WORK_FILES);
+        // ⚠️ **别的页都是回最外层的容器列表**。
+        assert_eq!(back_target_for_page(WORK_DETAIL), WORK_LIST);
+        assert_eq!(back_target_for_page(WORK_LOGS), WORK_LIST);
+        assert_eq!(back_target_for_page(WORK_FILES), WORK_LIST);
+        assert_eq!(back_target_for_page(WORK_PROJECT), WORK_LIST);
+        assert_eq!(back_target_for_page(WORK_IMAGE_LAYERS), WORK_LIST);
+        assert_eq!(back_target_for_page(WORK_VOLUME_FILES), WORK_LIST);
+        assert_eq!(back_target_for_page(WORK_LIST), WORK_LIST);
     }
 }
 

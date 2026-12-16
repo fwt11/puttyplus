@@ -729,6 +729,45 @@ fn main() {
         }
     }
 
+    // ---- ⑫ 阶段 239：「查看文件」页回得去文件列表 ----
+    //
+    // ⚠️ **背景**（用户 2026-12-17）：「查看容器文件，点击文本文件打开后，
+    //   **没法返回文件列表**」⇒ 根因：那颗「← 返回文件列表」**既没接点击、
+    //   也没登记进 `back_btns`** ⇒ 按钮摆在那儿**点了没反应** ⇒ 用户被
+    //   困在预览页里。
+    //
+    // ⚠️ **为什么放这个冒烟**（CI 名单里有它）：它**只建界面、不连远端**
+    //   ⇒ CI 跑得动 ⇒ 这条回归**CI 能守住**。
+    {
+        // ① **每页都有返回按钮**（查看文件页那颗以前是漏的）。
+        let keys = dockerui::back_button_keys_for_test(&panel.st);
+        assert!(
+            keys.iter().any(|k| k == dockerui::WORK_FILEVIEW),
+            "查看文件页没有「← 返回文件列表」按钮：{keys:?}"
+        );
+
+        // ② **打开查看文件页**（真走 `show_file_window` 那条路）。
+        dockerui::file_view_show_for_test(&panel.st, "/etc/hosts", "127.0.0.1 localhost");
+        pump(200);
+        assert_eq!(
+            dockerui::work_page_for_test(&panel.st),
+            dockerui::WORK_FILEVIEW,
+            "应当切到「查看文件」页"
+        );
+
+        // ③ **真的点那颗按钮** ⇒ 回**文件列表**（不是最外层的容器列表）。
+        assert!(
+            dockerui::click_back_for_test(&panel.st, dockerui::WORK_FILEVIEW),
+            "点不到「← 返回文件列表」按钮"
+        );
+        pump(200);
+        assert_eq!(
+            dockerui::work_page_for_test(&panel.st),
+            dockerui::WORK_FILES,
+            "点「← 返回文件列表」后应当回到**文件页**"
+        );
+    }
+
     puttyplus::panel::shutdown(&panel.st);
     drop(panel);
     let _ = std::fs::remove_dir_all(&root);
