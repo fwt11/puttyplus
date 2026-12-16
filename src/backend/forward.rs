@@ -786,6 +786,51 @@ impl FwdRule {
     }
 }
 
+/// 两条规则是不是**同一条**（按语义比，不按字符串比）。
+///
+/// ⚠️ **为什么不能比字符串**：内部形规格体里**监听地址可以省**
+///   （`L:8080:db:80` 与 `L:127.0.0.1:8080:db:80` 是同一件事）⇒ 同一件
+///   事两种写法 ⇒ 按字符串比会判成「两条不同的规则」⇒ 端口映射清单会把
+///   「其实已经启用了」的那条显示成「未启用」。
+/// ⇒ 这里比**解析后的有效字段**（空监听地址按 127.0.0.1 算；主机名大小写
+///   不敏感）。
+pub fn same_rule(a: &FwdRule, b: &FwdRule) -> bool {
+    if a.kind != b.kind {
+        return false;
+    }
+    match a.kind {
+        'L' => match (a.to_local(), b.to_local()) {
+            (Ok(x), Ok(y)) => {
+                x.effective_listen_host()
+                    .eq_ignore_ascii_case(y.effective_listen_host())
+                    && x.listen_port == y.listen_port
+                    && x.target_host.eq_ignore_ascii_case(&y.target_host)
+                    && x.target_port == y.target_port
+            }
+            _ => false,
+        },
+        'R' => match (a.to_remote(), b.to_remote()) {
+            (Ok(x), Ok(y)) => {
+                x.effective_bind_host()
+                    .eq_ignore_ascii_case(y.effective_bind_host())
+                    && x.bind_port == y.bind_port
+                    && x.target_host.eq_ignore_ascii_case(&y.target_host)
+                    && x.target_port == y.target_port
+            }
+            _ => false,
+        },
+        'D' => match (a.to_socks(), b.to_socks()) {
+            (Ok(x), Ok(y)) => {
+                x.effective_listen_host()
+                    .eq_ignore_ascii_case(y.effective_listen_host())
+                    && x.listen_port == y.listen_port
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 /// 解析规则列表（内部形，逗号或换行分隔，`!` 前缀 = 停用）。
 /// 两种分隔符都收：命令行给逗号串，而 connections.ini 是手写的，
 /// 用户按行写规则更自然——分隔符的事在这一处兜住，别散给调用方。
@@ -1020,6 +1065,41 @@ impl FwdEntry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **同一条规则的两种写法要认成同一条**（监听地址可省）。
+    ///
+    /// ⚠️ **为什么钉这条**：连接配置里手写的规则常写成 `L:8080:db:80`
+    ///   （不写监听地址），而端口映射清单里存的是 `L:127.0.0.1:8080:db:80`
+    ///   ⇒ 按字符串比会判成两条不同的规则 ⇒ 清单窗口会把「其实已经在跑」
+    ///   的那条显示成「未启用」。
+    #[test]
+    fn 同一规则两种写法认成一条() {
+        let a = FwdRule::new('L', "8080:db.internal:80", true);
+        let b = FwdRule::new('L', "127.0.0.1:8080:db.internal:80", true);
+        assert!(same_rule(&a, &b), "省掉监听地址要认成同一条");
+        assert!(same_rule(&b, &a), "反过来也要认成同一条");
+
+        // 端口不同 ⇒ 不是同一条
+        let c = FwdRule::new('L', "127.0.0.1:9090:db.internal:80", true);
+        assert!(!same_rule(&a, &c), "监听端口不同不是同一条");
+        // 目标不同 ⇒ 不是同一条
+        let d = FwdRule::new('L', "127.0.0.1:8080:other.internal:80", true);
+        assert!(!same_rule(&a, &d), "目标不同不是同一条");
+        // 类型不同 ⇒ 不是同一条
+        let e = FwdRule::new('R', "127.0.0.1:8080:db.internal:80", true);
+        assert!(!same_rule(&a, &e), "类型不同不是同一条");
+
+        // 远程与动态：省地址也要认成同一条
+        let r1 = FwdRule::new('R', "9000:127.0.0.1:9000", true);
+        let r2 = FwdRule::new('R', "127.0.0.1:9000:127.0.0.1:9000", true);
+        assert!(same_rule(&r1, &r2), "远程转发省地址要认成同一条");
+        let s1 = FwdRule::new('D', "1080", true);
+        let s2 = FwdRule::new('D', "127.0.0.1:1080", true);
+        assert!(same_rule(&s1, &s2), "SOCKS 省地址要认成同一条");
+        // 主机名大小写不敏感
+        let h1 = FwdRule::new('L', "127.0.0.1:8080:DB.Internal:80", true);
+        assert!(same_rule(&a, &h1), "主机名大小写不该判成两条");
+    }
 
     #[test]
     fn 转发承接看的是终端走哪条路() {

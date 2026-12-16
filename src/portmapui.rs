@@ -37,6 +37,8 @@ thread_local! {
     static PREFER: RefCell<Option<String>> = const { RefCell::new(None) };
     /// 已经建好的窗口的零件（冒烟断言用）。
     static UI: RefCell<Option<PortMapUi>> = const { RefCell::new(None) };
+    /// 已建好的窗口的**刷新动作**（外部也能叫它刷新）。
+    static REFRESH: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
 }
 
 /// 窗口里要留给冒烟看的零件。
@@ -49,7 +51,104 @@ pub struct PortMapUi {
     pub combo: gtk::ComboBoxText,
     /// 会话下拉里有几条（自己记着：ComboBoxText 的 model() 是 TreeModel，
     /// 不好数）。
-    pub sessions: std::cell::Cell<usize>,
+    ///
+    /// ⚠️ **必须用 `Rc<Cell<usize>>`**：刷新那边拿到的是**克隆**⇒ 要是
+    ///   裸 `Cell`（值类型），改的就是副本 ⇒ 计数永远停在 0（阶段 238 修）。
+    pub sessions: Rc<std::cell::Cell<usize>>,
+}
+
+/// 一条清单项在**选中的会话**里当前是什么状态。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MapState {
+    /// 会话里没有这条
+    NotEnabled,
+    /// 在、开着、正在监听
+    Enabled,
+    /// 在、开着，但没在监听
+    EnabledNotRunning,
+    /// 在，但被停用了
+    Disabled,
+    /// 在，启动失败（原因在 `FwdView::err` 里）
+    Failed,
+}
+
+impl MapState {
+    /// 状态列上写的那几个字（**给用户看**的）。
+    pub fn label(self) -> String {
+        match self {
+            MapState::NotEnabled => tr("未启用").to_string(),
+            MapState::Enabled => tr("已启用").to_string(),
+            MapState::EnabledNotRunning => tr("已启用（未在运行）").to_string(),
+            MapState::Disabled => tr("已停用").to_string(),
+            MapState::Failed => tr("启动失败").to_string(),
+        }
+    }
+}
+
+/// 在会话当前的转发集合里，找到**与这条清单项对应**的那一条。
+///
+/// ⚠️ **按语义匹配，不按字符串比**：会话里的规则可能来自连接配置
+///   （手写成 `L:8080:db:80`，监听地址省略）⇒ 跟清单里的
+///   `L:127.0.0.1:8080:db:80` 比字符串会判成两条 ⇒ 用户看到「未启用」，
+///   其实那条早就在跑。
+pub fn match_view<'a>(
+    entry: &PortMapEntry,
+    views: &'a [crate::panel::worker::FwdView],
+) -> Option<&'a crate::panel::worker::FwdView> {
+    views.iter().find(|v| {
+        crate::backend::forward::parse_rules(&v.key)
+            .iter()
+            .any(|r| crate::backend::forward::same_rule(r, &entry.rule))
+    })
+}
+
+/// 这条清单项在会话里当前是什么状态（**纯函数** ⇒ 单测能钉住）。
+pub fn state_of(
+    entry: &PortMapEntry,
+    views: &[crate::panel::worker::FwdView],
+) -> MapState {
+    let Some(v) = match_view(entry, views) else {
+        return MapState::NotEnabled;
+    };
+    if v.err.is_some() {
+        return MapState::Failed;
+    }
+    if !v.enabled {
+        return MapState::Disabled;
+    }
+    if v.active {
+        MapState::Enabled
+    } else {
+        MapState::EnabledNotRunning
+    }
+}
+
+/// 清单窗口开着就刷一遍（**会话里的转发变了** ⇒ 状态列要跟着变）。
+///
+/// ⚠️ **为什么需要**：状态列说的是「这条在**选中的会话**里启用了没有」
+///   ⇒ 会话那边启停一条规则，这个窗口必须跟着变（不然用户看着还是旧的
+///   「未启用」，又去点一次「现在启用」⇒ 撞「该转发已存在」）。
+pub fn refresh_if_open() {
+    let f = REFRESH.with(|r| r.borrow().clone());
+    if let Some(f) = f {
+        f();
+    }
+}
+
+/// 防重入的小守卫（刷新里会动下拉 ⇒ 下拉的 changed 又会调刷新）。
+struct Reentry(Rc<std::cell::Cell<bool>>);
+
+impl Reentry {
+    fn new(f: Rc<std::cell::Cell<bool>>) -> Self {
+        f.set(true);
+        Reentry(f)
+    }
+}
+
+impl Drop for Reentry {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
 }
 
 /// 打开端口映射清单窗口（**工具窗**：同类只开一个 ＋ 记尺寸）。
@@ -110,7 +209,8 @@ fn build(parent: Option<&gtk::Window>) -> gtk::Window {
 
     let hint = gtk::Label::new(Some(tr(
         "端口映射清单。全局一份，任何会话都能用。\n\
-         选一条可以「现在启用」（当前会话立刻起这条转发），\n\
+         「状态」列显示这条在下面选中的会话里启用了没有；\n\
+         选一条可以「现在启用」（当前会话立刻起这条转发）或「停用」，\n\
          也可以「保存到连接配置」（写进那条连接，下次连接自动带上）。",
     )));
     hint.add_css_class("dim-label");
@@ -168,10 +268,16 @@ fn build(parent: Option<&gtk::Window>) -> gtk::Window {
         "把这条映射写进选中的那条连接的配置（追加，不动它已有的规则）\n\
          下次连接自动带上。",
     )));
+    let b_disable = gtk::Button::with_label(tr("停用"));
+    b_disable.set_tooltip_text(Some(tr(
+        "停用这条转发（规则留在会话里，可以再启用）。\n\
+         从连接配置带过来的规则，重新连接后还会自动带上。",
+    )));
     let b_new = gtk::Button::with_label(tr("新建…"));
     let b_edit = gtk::Button::with_label(tr("修改…"));
     let b_del = gtk::Button::with_label(tr("删除"));
     btns.append(&b_enable);
+    btns.append(&b_disable);
     btns.append(&b_save_cfg);
     btns.append(&b_new);
     btns.append(&b_edit);
@@ -184,6 +290,80 @@ fn build(parent: Option<&gtk::Window>) -> gtk::Window {
     let sessions: Rc<RefCell<Vec<(String, Rc<crate::panel::PanelState>)>>> =
         Rc::new(RefCell::new(Vec::new()));
     let snapshot: Rc<RefCell<Vec<PortMapEntry>>> = Rc::new(RefCell::new(Vec::new()));
+    // ⚠️ **防重入**：刷新里会重建会话下拉 ⇒ 下拉的 changed 又会调刷新
+    let in_refresh: Rc<std::cell::Cell<bool>> = Rc::new(std::cell::Cell::new(false));
+
+    // ---- 选中的会话当前有哪些转发（状态列与按钮都要看它） ----
+    let session_views: Rc<dyn Fn() -> Vec<crate::panel::worker::FwdView>> = {
+        let combo = combo.clone();
+        let sessions = sessions.clone();
+        Rc::new(move || {
+            combo
+                .active_id()
+                .and_then(|k| {
+                    sessions
+                        .borrow()
+                        .iter()
+                        .find(|(kk, _)| kk.as_str() == k.as_str())
+                        .map(|(_, st)| st.fwd_views.borrow().clone())
+                })
+                .unwrap_or_default()
+        })
+    };
+
+    // ---- 当前选中的那条清单项 ----
+    let selected_entry: Rc<dyn Fn() -> Option<PortMapEntry>> = {
+        let list = list.clone();
+        let snapshot = snapshot.clone();
+        Rc::new(move || {
+            let row = list.selected_row()?;
+            let idx = row.index();
+            if idx < 0 {
+                return None;
+            }
+            snapshot.borrow().get(idx as usize).cloned()
+        })
+    };
+
+    // ---- 当前选中的那条会话 ----
+    let selected_session: Rc<dyn Fn() -> Option<Rc<crate::panel::PanelState>>> = {
+        let combo = combo.clone();
+        let sessions = sessions.clone();
+        Rc::new(move || {
+            let key = combo.active_id()?.to_string();
+            sessions
+                .borrow()
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, st)| Rc::clone(st))
+        })
+    };
+
+    // ---- 按钮可用性（「停用」只在「选中的那条在会话里开着」时可点） ----
+    let update_buttons: Rc<dyn Fn()> = {
+        let list = list.clone();
+        let snapshot = snapshot.clone();
+        let session_views = session_views.clone();
+        let b_disable = b_disable.clone();
+        Rc::new(move || {
+            let sel = {
+                let idx = list.selected_row().map(|r| r.index()).unwrap_or(-1);
+                if idx >= 0 {
+                    snapshot.borrow().get(idx as usize).cloned()
+                } else {
+                    None
+                }
+            };
+            let on = match sel {
+                Some(e) => matches!(
+                    state_of(&e, &session_views()),
+                    MapState::Enabled | MapState::EnabledNotRunning
+                ),
+                None => false,
+            };
+            b_disable.set_sensitive(on);
+        })
+    };
 
     // ---- 刷新（会话下拉 + 列表） ----
     let refresh: Rc<dyn Fn()> = {
@@ -192,9 +372,14 @@ fn build(parent: Option<&gtk::Window>) -> gtk::Window {
         let sess_hint = sess_hint.clone();
         let b_enable = b_enable.clone();
         let b_save_cfg = b_save_cfg.clone();
+        let b_disable = b_disable.clone();
         let snapshot = snapshot.clone();
         let sessions = sessions.clone();
+        let session_views = session_views.clone();
+        let update_buttons = update_buttons.clone();
+        let in_refresh = in_refresh.clone();
         Rc::new(move || {
+            let _guard = Reentry::new(in_refresh.clone());
             // ---- 会话下拉：只列**已打开的 SSH 会话** ----
             let prev = combo.active_id().map(|s| s.to_string());
             combo.remove_all();
@@ -239,6 +424,9 @@ fn build(parent: Option<&gtk::Window>) -> gtk::Window {
             sess_hint.set_visible(none);
             b_enable.set_sensitive(!none);
             b_save_cfg.set_sensitive(!none);
+
+            // ---- 选中的会话当前有哪些转发（状态列看它） ----
+            let views = session_views();
 
             // ---- 列表（记住原来选中哪条，刷新后尽量还选它） ----
             let keep = {
@@ -289,8 +477,23 @@ fn build(parent: Option<&gtk::Window>) -> gtk::Window {
                 )));
                 addr.set_xalign(0.0);
                 addr.set_hexpand(true);
+                // ---- 状态列：这条在**选中的会话**里启用了没有 ----
+                let state = state_of(e, &views);
+                let status = gtk::Label::new(Some(&state.label()));
+                status.set_xalign(0.0);
+                status.set_size_request(96, -1);
+                match state {
+                    MapState::Enabled => {}
+                    MapState::Failed => {
+                        status.add_css_class("pp-error");
+                    }
+                    _ => {
+                        status.add_css_class("dim-label");
+                    }
+                }
                 hb.append(&name);
                 hb.append(&kind);
+                hb.append(&status);
                 hb.append(&addr);
                 row.set_child(Some(&hb));
                 list.append(&row);
@@ -304,37 +507,45 @@ fn build(parent: Option<&gtk::Window>) -> gtk::Window {
                 }
             }
             *snapshot.borrow_mut() = entries;
+            // ---- 按钮可用性跟着「选中的那条 + 会话」变 ----
+            update_buttons();
         })
     };
+    // ⚠️ **先登记，再刷新**（刷新会把会话数写进这个 Cell ⇒ 登记晚了
+    //   第一次的会话数就丢了）
+    UI.with(|u| {
+        *u.borrow_mut() = Some(PortMapUi {
+            list: list.clone(),
+            err: err.clone(),
+            combo: combo.clone(),
+            sessions: Rc::new(std::cell::Cell::new(0)),
+        });
+    });
     refresh();
 
-    // ---- 当前选中的那条清单项 ----
-    let selected_entry: Rc<dyn Fn() -> Option<PortMapEntry>> = {
-        let list = list.clone();
-        let snapshot = snapshot.clone();
-        Rc::new(move || {
-            let row = list.selected_row()?;
-            let idx = row.index();
-            if idx < 0 {
-                return None;
-            }
-            snapshot.borrow().get(idx as usize).cloned()
-        })
-    };
-
-    // ---- 当前选中的那条会话 ----
-    let selected_session: Rc<dyn Fn() -> Option<Rc<crate::panel::PanelState>>> = {
+    // ---- 会话下拉换了会话 ⇒ 状态列要重算 ----
+    {
         let combo = combo.clone();
-        let sessions = sessions.clone();
-        Rc::new(move || {
-            let key = combo.active_id()?.to_string();
-            sessions
-                .borrow()
-                .iter()
-                .find(|(k, _)| *k == key)
-                .map(|(_, st)| Rc::clone(st))
-        })
-    };
+        let refresh = refresh.clone();
+        let in_refresh = in_refresh.clone();
+        combo.connect_changed(move |_| {
+            // ⚠️ **刷新自己也会动下拉** ⇒ 这里要防重入
+            if in_refresh.get() {
+                return;
+            }
+            refresh();
+        });
+    }
+
+    // ---- 选中哪一行变了 ⇒ 「停用」的可点性要跟着变 ----
+    {
+        let list = list.clone();
+        let update_buttons = update_buttons.clone();
+        list.connect_row_selected(move |_, _| update_buttons());
+    }
+
+    // ---- 外部（会话里的转发变了）也能叫它刷新 ----
+    REFRESH.with(|r| *r.borrow_mut() = Some(Rc::clone(&refresh)));
 
     // ---- 现在启用 ----
     {
@@ -365,17 +576,92 @@ fn build(parent: Option<&gtk::Window>) -> gtk::Window {
                 err.set_text(&why);
                 return;
             }
-            let spec = e.spec();
             let tx = st.tx.borrow().clone();
             let Some(tx) = tx else {
                 err.set_text(&tr("这条会话没有可用的后台通道。"));
                 return;
             };
+            // ⚠️ **会话里已经有这条了** ⇒ 别再发 Add（会撞「该转发已存在」）：
+            //   正开着 ⇒ 告诉用户已经开着；被停用过的 ⇒ 直接把它启起来。
+            let views = st.fwd_views.borrow().clone();
+            if let Some(v) = match_view(&e, &views) {
+                if v.enabled {
+                    err.set_text(&tr("这条已经启用了（要停用请点「停用」）。"));
+                    return;
+                }
+                if tx
+                    .send(WorkerCmd::ForwardSetEnabled {
+                        key: v.key.clone(),
+                        enabled: true,
+                    })
+                    .is_err()
+                {
+                    err.set_text(&tr("发送失败：这条会话的连接已经结束了。"));
+                    return;
+                }
+                err.set_text(&trf!("已启用：{v0}", v0 = e.rule.display()));
+                return;
+            }
+            let spec = e.spec();
             if tx.send(WorkerCmd::ForwardAdd { spec }).is_err() {
                 err.set_text(&tr("发送失败：这条会话的连接已经结束了。"));
                 return;
             }
             err.set_text(&trf!("已启用：{v0}", v0 = e.rule.display()));
+        });
+    }
+
+    // ---- 停用 ----
+    {
+        let b = b_disable.clone();
+        let selected_entry = selected_entry.clone();
+        let selected_session = selected_session.clone();
+        let err = err.clone();
+        b.connect_clicked(move |_| {
+            let Some(e) = selected_entry() else {
+                err.set_text(&tr("先在列表里选一条端口映射。"));
+                return;
+            };
+            let Some(st) = selected_session() else {
+                if ssh_session_count() == 0 {
+                    err.set_text(&tr("没有打开的 SSH 会话——先连一台服务器，再回来停用。"));
+                } else {
+                    err.set_text(&tr("先选一条已打开的 SSH 会话。"));
+                }
+                return;
+            };
+            let views = st.fwd_views.borrow().clone();
+            let Some(v) = match_view(&e, &views) else {
+                err.set_text(&tr("这条在这条会话里还没启用过——没什么可停用的。"));
+                return;
+            };
+            if !v.enabled {
+                err.set_text(&tr("这条已经停用了。"));
+                return;
+            }
+            let connected =
+                matches!(crate::panel::current_state(&st), Some(crate::theme::State::Ok));
+            if let Err(why) = disable_precheck(true, connected) {
+                err.set_text(&why);
+                return;
+            }
+            let tx = st.tx.borrow().clone();
+            let Some(tx) = tx else {
+                err.set_text(&tr("这条会话没有可用的后台通道。"));
+                return;
+            };
+            // ⚠️ **用会话自己那个 key**（不一定跟清单里的串同形）
+            if tx
+                .send(WorkerCmd::ForwardSetEnabled {
+                    key: v.key.clone(),
+                    enabled: false,
+                })
+                .is_err()
+            {
+                err.set_text(&tr("发送失败：这条会话的连接已经结束了。"));
+                return;
+            }
+            err.set_text(&trf!("已停用：{v0}", v0 = e.rule.display()));
         });
     }
 
@@ -554,15 +840,6 @@ fn build(parent: Option<&gtk::Window>) -> gtk::Window {
         });
     }
 
-    UI.with(|u| {
-        *u.borrow_mut() = Some(PortMapUi {
-            list: list.clone(),
-            err: err.clone(),
-            combo: combo.clone(),
-            sessions: std::cell::Cell::new(0),
-        });
-    });
-
     dlg
 }
 
@@ -588,6 +865,21 @@ pub fn enable_precheck(has_session: bool, connected: bool) -> Result<(), String>
     }
     if !connected {
         return Err(tr("这条会话还没连上——连上之后才能启用转发。").to_string());
+    }
+    Ok(())
+}
+
+/// 「停用」的前置检查（**纯函数** ⇒ 单测能钉住）。
+///
+/// ⚠️ **为什么要单独一份**：停用与启用是**两件不同的事** ⇒ 各自的原因
+///    要说得更准（停用说「还没连上」，启用也这么说，但停用多一条「这条
+///    在会话里还没启用过」在按钮回调里说）。
+pub fn disable_precheck(has_session: bool, connected: bool) -> Result<(), String> {
+    if !has_session {
+        return Err(tr("先选一条已打开的 SSH 会话。").to_string());
+    }
+    if !connected {
+        return Err(tr("这条会话还没连上——连上之后才能停用转发。").to_string());
     }
     Ok(())
 }
@@ -876,6 +1168,77 @@ fn entry(text: &str, placeholder: &str) -> gtk::Entry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn view(
+        key: &str,
+        enabled: bool,
+        active: bool,
+        err: Option<&str>,
+    ) -> crate::panel::worker::FwdView {
+        crate::panel::worker::FwdView {
+            key: key.to_string(),
+            text: key.to_string(),
+            enabled,
+            active,
+            err: err.map(|s| s.to_string()),
+        }
+    }
+
+    fn entry(kind: char, spec: &str) -> PortMapEntry {
+        PortMapEntry::new("x", FwdRule::new(kind, spec, true))
+    }
+
+    /// **状态列**：五种状态要分得清。
+    #[test]
+    fn 状态分得清() {
+        let e = entry('L', "127.0.0.1:8080:db.internal:80");
+        let key = "L:127.0.0.1:8080:db.internal:80";
+        assert_eq!(state_of(&e, &[]), MapState::NotEnabled, "会话里没有 ⇒ 未启用");
+        assert_eq!(
+            state_of(&e, &[view(key, true, true, None)]),
+            MapState::Enabled
+        );
+        assert_eq!(
+            state_of(&e, &[view(key, true, false, None)]),
+            MapState::EnabledNotRunning
+        );
+        assert_eq!(
+            state_of(&e, &[view(key, false, false, None)]),
+            MapState::Disabled
+        );
+        assert_eq!(
+            state_of(&e, &[view(key, true, false, Some("端口被占"))]),
+            MapState::Failed
+        );
+    }
+
+    /// **按语义匹配，不按字符串**（连接配置里手写的规则常省掉监听地址）。
+    #[test]
+    fn 状态按语义匹配不按字符串() {
+        let e = entry('L', "127.0.0.1:8080:db.internal:80");
+        let v = view("L:8080:db.internal:80", true, true, None);
+        assert_eq!(
+            state_of(&e, std::slice::from_ref(&v)),
+            MapState::Enabled,
+            "省掉监听地址也要认成同一条（否则明明在跑却显示未启用）"
+        );
+        let e2 = entry('L', "8080:db.internal:80");
+        let v2 = view("L:127.0.0.1:8080:db.internal:80", true, true, None);
+        assert_eq!(state_of(&e2, std::slice::from_ref(&v2)), MapState::Enabled);
+        // 真的不是同一条（端口不同）
+        let v3 = view("L:9090:db.internal:80", true, true, None);
+        assert_eq!(state_of(&e, std::slice::from_ref(&v3)), MapState::NotEnabled);
+    }
+
+    /// **停用**的前置检查要说清原因（不许点了没反应）。
+    #[test]
+    fn 停用的前置检查会说清原因() {
+        assert!(disable_precheck(true, true).is_ok(), "有会话且连上了 ⇒ 应当放行");
+        let e1 = disable_precheck(false, false).unwrap_err();
+        assert!(e1.contains("会话"), "没会话要说清是会话的事：{e1}");
+        let e2 = disable_precheck(true, false).unwrap_err();
+        assert!(e2.contains("没连上"), "没连上要说清：{e2}");
+    }
 
     /// **没会话 / 没连上 ⇒ 都要说清原因**（不许点了没反应）。
     #[test]

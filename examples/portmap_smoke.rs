@@ -177,7 +177,7 @@ fn main() {
         let Some(fwd_btn) = fwd_btn else {
             fail("顶栏右端没有那颗「端口映射…」按钮");
         };
-        println!("[0/7] 顶栏有「端口映射…」按钮 ✔");
+        println!("[0/11] 顶栏有「端口映射…」按钮 ✔");
 
         // 点它 ⇒ 清单窗口开出来
         fwd_btn.emit_clicked();
@@ -188,7 +188,7 @@ fn main() {
         if !portmapui_open() {
             fail("端口映射窗口没有登记成工具窗");
         }
-        println!("[0/7] 点它 ⇒ 端口映射窗口开出来了 ✔");
+        println!("[1/11] 点它 ⇒ 端口映射窗口开出来了 ✔");
 
         /* ---- ① 没有 SSH 会话 ⇒ 两个落地按钮置灰 ＋ 有提示 ---- */
         let b_enable = all::<gtk::Button>(&mroot)
@@ -208,7 +208,7 @@ fn main() {
         {
             fail("没有 SSH 会话时应当有一行提示");
         }
-        println!("[1/7] 无 SSH 会话 ⇒ 两个落地按钮置灰 ＋ 提示行 ✔");
+        println!("[2/11] 无 SSH 会话 ⇒ 两个落地按钮置灰 ＋ 提示行 ✔");
 
         /* ---- ② 新建：填好 ⇒ 清单多一条 ＋ ini 里真落盘 ---- */
         if !click_button(&mroot, "新建…") {
@@ -251,7 +251,7 @@ fn main() {
         if !text.contains("web=L:127.0.0.1:8080:db.internal:80") {
             fail(&format!("落盘的值应当是内部形规则串：{text}"));
         }
-        println!("[2/7] 新建 ⇒ 清单多一条 ＋ ini 里真落盘 ✔");
+        println!("[3/11] 新建 ⇒ 清单多一条 ＋ ini 里真落盘 ✔");
 
         // 可选：截一张**清单里有一条**的图（人工看版式）
         if let Ok(p) = std::env::var("PP_PORTMAP_SHOT") {
@@ -288,7 +288,7 @@ fn main() {
         if list[0].rule.spec != "127.0.0.1:8080:db.internal:80" {
             fail("重名不该把原来那条改了");
         }
-        println!("[3/7] 新建·重名 ⇒ 被拒、清单不变 ✔");
+        println!("[4/11] 新建·重名 ⇒ 被拒、清单不变 ✔");
 
         /* ---- ④ 选一条 ⇒ 「现在启用」没会话 ⇒ 提示行写明原因 ---- */
         if !select_named(&mgr, "web") {
@@ -308,7 +308,7 @@ fn main() {
                 "一条会话都没开时，提示应当说清「先连一台服务器」：{msg}"
             ));
         }
-        println!("[4/7] 现在启用·无会话 ⇒ 提示行写明原因 ✔");
+        println!("[5/11] 现在启用·无会话 ⇒ 提示行写明原因 ✔");
 
         /* ---- ⑤ 「保存到连接配置」没会话 ⇒ 给出明确原因 ---- */
         b_save.emit_clicked();
@@ -317,9 +317,105 @@ fn main() {
         if msg.trim().is_empty() {
             fail("「保存到连接配置」没有会话时应当给出明确原因（不许静默失败）");
         }
-        println!("[5/7] 保存到连接配置·无会话 ⇒ 给出明确原因 ✔");
+        println!("[6/11] 保存到连接配置·无会话 ⇒ 给出明确原因 ✔");
 
-        /* ---- ⑥ 删除：确认框 ⇒ 清单少一条、ini 里那条也没了 ---- */
+        /* ---- ⑦ 状态列 + 停用：假会话里那条**已经启用**了 ---- */
+        // ⚠️ **假会话**（不连真服务器）：面板状态里塞一条已启用的转发 ⇒
+        //   状态列该显示「已启用」，「停用」该可点。
+        {
+            let mut opts = puttyplus::args::ConnOptions::default();
+            opts.proto = "ssh".into();
+            opts.user = "ops".into();
+            opts.host = "10.0.0.9".into();
+            opts.port = 22;
+            opts.title = Some("假会话".into());
+            let panel = puttyplus::panel::SftpPanel::new(&opts);
+            let st = panel.st.clone();
+            // 假装「已连接」（不然前置检查会说「还没连上」）
+            *st.status.borrow_mut() =
+                Some((puttyplus::theme::State::Ok, String::new(), String::new()));
+            // ⚠️ **这条的 key 故意省掉监听地址**（"L:8080:db.internal:80"）——
+            //   跟清单里那条（"L:127.0.0.1:8080:db.internal:80"）**语义相同、
+            //   字符串不同** ⇒ 状态列必须按语义认出来（按字符串比会误报
+            //   「未启用」——那正是用户抱怨的那个毛病）。
+            *st.fwd_views.borrow_mut() = vec![puttyplus::panel::worker::FwdView {
+                key: "L:8080:db.internal:80".into(),
+                text: "本地 127.0.0.1:8080 → db.internal:80".into(),
+                enabled: true,
+                active: true,
+                err: None,
+            }];
+            let (tx, rx) = std::sync::mpsc::channel();
+            *st.tx.borrow_mut() = Some(tx);
+            puttyplus::tabs::push_fake_session("fake-sess", st.clone());
+            puttyplus::portmapui::refresh_if_open();
+            pump(500);
+
+            if portmapui_session_count() != 1 {
+                fail("假会话应当出现在会话下拉里");
+            }
+            let rows = puttyplus::portmapui::probe();
+            let row = rows
+                .iter()
+                .find(|r| r.contains("web"))
+                .unwrap_or_else(|| fail(&format!("清单里找不到 web 那一行：{rows:?}")));
+            if !row.contains("已启用") {
+                fail(&format!(
+                    "状态列应当显示「已启用」（省了监听地址也要按语义认出来）：{row}"
+                ));
+            }
+            println!("[7/11] 状态列：已启用（按语义匹配，不是按字符串） ✔");
+
+            // 「停用」：可点 ＋ 点下去发的是 ForwardSetEnabled(false)
+            let b_disable = all::<gtk::Button>(&mroot)
+                .into_iter()
+                .find(|b| b.label().as_deref() == Some("停用"))
+                .unwrap_or_else(|| fail("清单窗口里找不到「停用」按钮"));
+            if !b_disable.is_sensitive() {
+                fail("这条在会话里开着 ⇒ 「停用」应当可点");
+            }
+            b_disable.emit_clicked();
+            pump(300);
+            match rx.try_recv() {
+                Ok(puttyplus::panel::worker::WorkerCmd::ForwardSetEnabled { key, enabled }) => {
+                    if enabled {
+                        fail("「停用」发出去的命令必须是 enabled=false");
+                    }
+                    if key != "L:8080:db.internal:80" {
+                        fail(&format!("「停用」要用会话自己那个 key：{key}"));
+                    }
+                }
+                Ok(_) => fail("「停用」发错了命令（应当是 ForwardSetEnabled）"),
+                Err(e) => fail(&format!("「停用」没有发出命令：{e}")),
+            }
+            let msg = portmapui_err_text();
+            if !msg.contains("已停用") {
+                fail(&format!("「停用」之后提示行应当写明已停用：{msg}"));
+            }
+            println!("[8/11] 「停用」⇒ 发 ForwardSetEnabled(false) ＋ 提示写明 ✔");
+
+            // 「现在启用」对**已经启用**的那条 ⇒ 说清已经启用了，不许再发 Add
+            b_enable.emit_clicked();
+            pump(300);
+            let msg = portmapui_err_text();
+            if !msg.contains("已经启用了") {
+                fail(&format!(
+                    "已启用的那条再点「现在启用」应当说清已经启用了：{msg}"
+                ));
+            }
+            if rx.try_recv().is_ok() {
+                fail("已启用的那条不该再发命令（会撞「该转发已存在」）");
+            }
+            println!("[9/11] 「现在启用」对已启用的那条 ⇒ 说清已经启用了 ✔");
+
+            // 可选：截一张「状态列显示已启用」的图（人工看版式）
+            if let Ok(p) = std::env::var("PP_PORTMAP_SHOT") {
+                shot(&format!("{p}.enabled"));
+            }
+            puttyplus::tabs::clear_fake_sessions();
+        }
+
+        /* ---- ⑧ 删除：确认框 ⇒ 清单少一条、ini 里那条也没了 ---- */
         if !click_button(&mroot, "删除") {
             fail("清单窗口里找不到「删除」按钮");
         }
@@ -336,7 +432,7 @@ fn main() {
         if ini_text().contains("web=L:") {
             fail("确认删除后 ini 里那条也该没了");
         }
-        println!("[6/7] 删除 ⇒ 清单少一条、ini 里也没了 ✔");
+        println!("[10/11] 删除 ⇒ 清单少一条、ini 里也没了 ✔");
 
         /* ---- ⑦ 清单里的项是**模板**：改名 / 改内容都走同一套 API ---- */
         let mut e2 = PortMapEntry::new(
@@ -351,7 +447,7 @@ fn main() {
             fail(&format!("改名后清单不对：{list:?}"));
         }
         let _ = std::fs::remove_dir_all(&home);
-        println!("[7/7] 改名 / 改内容走同一套存储 API ✔");
+        println!("[11/11] 改名 / 改内容走同一套存储 API ✔");
 
         // 可选：再截一张**空清单**的图（人工看空态版式）
         if let Ok(p) = std::env::var("PP_PORTMAP_SHOT") {
@@ -372,4 +468,9 @@ fn portmapui_open() -> bool {
 /// 清单窗口的提示行现在写着什么。
 fn portmapui_err_text() -> String {
     puttyplus::portmapui::err_text()
+}
+
+/// 清单窗口的会话下拉里有几条会话。
+fn portmapui_session_count() -> usize {
+    puttyplus::portmapui::session_count()
 }

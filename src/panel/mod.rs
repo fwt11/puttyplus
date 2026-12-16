@@ -1835,6 +1835,11 @@ pub fn handle_event(st: &Rc<PanelState>, ev: PanelEvent) {
             *st.fwd_views.borrow_mut() = views;
             // 开着的管理窗口跟着刷新（增删/启停后列表要立刻反映事件）
             fwdmgr::refresh(&st);
+            // ⚠️ **端口映射清单窗口也要跟着刷**（阶段 238）：它有一列
+            //   「状态」显示的是「这条在选中的会话里启用了没有」⇒ 会话这边
+            //   启停一条规则，那个窗口必须立刻变（不然用户看着还是旧的
+            //   「未启用」，又去点一次「现在启用」⇒ 撞「该转发已存在」）。
+            crate::portmapui::refresh_if_open();
             // 活跃标记（阶段 57）：转发在跑/停了 → 树上的「运行中」跟着变
             refresh_active_marks();
             // 刷新状态栏：Connected 已设置过文案，这里补上转发摘要

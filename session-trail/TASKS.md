@@ -376,4 +376,31 @@
       v0.10.0」⇒ 走**补丁号**，覆盖「新功能走 v0.10.0」的惯例）⇒ 版本三处
       一致（`Cargo.toml` / `debian/changelog` 顶条 / tag `v0.9.20`）＋ 发布说明
       `docs/发布说明/v0.9.20.md` ＋ release 产物重编（版本串进二进制）
+- [x] 阶段 238：**端口映射清单加「状态」列 ＋「停用」**（用户 2026-12-16 21:48
+      带截图：「不能显示是否已经启用，也没法停用」）
+- [x] 阶段 238：`forward::same_rule`（**按语义比同一条规则**：空监听地址按
+      127.0.0.1 算、主机名大小写不敏感）＋ 单测（省地址 / 端口不同 / 类型不同
+      / 大小写）
+- [x] 阶段 238：`portmapui` 的 `MapState`（五态）＋ `match_view` ＋
+      `state_of`（**纯函数** ⇒ 单测能钉住）
+- [x] 阶段 238：清单列表加「状态」列 ＋ 按钮条加「**停用**」
+      （`ForwardSetEnabled{key, enabled:false}` ⇒ 规则保留、可再启用）
+- [x] 阶段 238：「**现在启用**」分三种情形（没有 ⇒ Add / 被停用 ⇒
+      SetEnabled(true) / 已开着 ⇒ 说清「已经启用了」）
+- [x] 阶段 238：刷新时机（下拉换会话 ＋ `PanelEvent::Forwards` ⇒
+      `portmapui::refresh_if_open`）＋ **防重入守卫**（`Reentry`）
+- [x] 阶段 238：⚠️ **顺带修阶段 237 的 bug**：`PortMapUi.sessions` 裸
+      `Cell<usize>`（值类型 ⇒ 克隆的是副本 ⇒ 会话数永远 0）⇒ 改
+      `Rc<Cell<usize>>` ＋ 先登记再刷新
+- [x] 阶段 238：`tabs::push_fake_session`（**只给冒烟用**的假会话）⇒
+      不用连服务器也能验状态列与「停用」；冒烟 `portmap_smoke` 扩到 **12 步**
+- [x] 阶段 238：i18n 新增 11 条译文 ＋ 单测新增 4 条
+- [x] 阶段 238：`cargo test --lib` **1218 绿 ＋ 1 条既有失败** ＋
+      `cargo check --examples` 0 错 ＋ 冒烟 7 个全绿（portmap 12 步 ＋
+      topbar_actions / newmenu / conn_fwd / fwdpage / proxy_ui / dbmgr_ui）
+- [x] 阶段 238：台账同步（`AGENTS.md` / `RESUME.md` /
+      `docs/功能说明-内部.md` / `tools/FEATURE_PARITY.md` /
+      `session-trail/{PROJECT,DECISIONS,TASKS}.md`）
+- [x] 阶段 238：**发版 v0.9.21**（用户 2026-12-16 23:06 拍板走补丁号）⇒
+      版本三处一致 ＋ 发布说明 `docs/发布说明/v0.9.21.md` ＋ release 产物重编
 

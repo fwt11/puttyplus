@@ -3402,6 +3402,26 @@ thread_local! {
     /// 连接管理器是独立对话框，它不属于某个窗口——要显示"这条连接正连着"
     /// 就得跨窗口找（多窗口同时开着是堡垒机场景的常态）。
     static ALL_TABS: RefCell<Vec<std::rc::Weak<Tabs>>> = const { RefCell::new(Vec::new()) };
+    /// **冒烟用**：假会话（会话键 ＋ 面板状态）。
+    ///
+    /// ⚠️ **为什么要有**：端口映射清单的「状态」列显示的是「这条在**选中的
+    ///   会话**里启用了没有」⇒ 不塞一条假会话就验不到「已启用」那一格长
+    ///   什么样（真去连一台服务器？冒烟不能依赖网络）。
+    static FAKE_SESSIONS: RefCell<Vec<(String, Rc<panel::PanelState>)>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+/// **冒烟用**：把一条假会话塞进「所有已打开的会话」里。
+///
+/// ⚠️ **只给冒烟/自检用**（真程序走的是真连接）⇒ 用完记得
+///   [clear_fake_sessions] 清掉。
+pub fn push_fake_session(key: &str, st: Rc<panel::PanelState>) {
+    FAKE_SESSIONS.with(|v| v.borrow_mut().push((key.to_string(), st)));
+}
+
+/// **冒烟用**：清掉所有假会话。
+pub fn clear_fake_sessions() {
+    FAKE_SESSIONS.with(|v| v.borrow_mut().clear());
 }
 
 /// 跨窗口按会话键找面板状态（**不切标签页**）。
@@ -3432,6 +3452,8 @@ pub fn live_sessions() -> Vec<(String, Rc<panel::PanelState>)> {
         }
         *v.borrow_mut() = keep;
     });
+    // ⚠️ **冒烟用的假会话**也算进来（见 push_fake_session 的说明）
+    out.extend(FAKE_SESSIONS.with(|v| v.borrow().clone()));
     out
 }
 
