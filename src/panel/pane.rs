@@ -125,6 +125,14 @@ pub struct Pane {
     pub drop_row: Cell<Option<usize>>,
     /// 远程状态行（仅远程面板）
     pub status_lbl: gtk::Label,
+    /// **空目录提示**（阶段 241；本地 / 远程面板都有）。
+    ///
+    /// ⚠️ **为什么要有**：目录真的是空的时**明说**「该文件夹为空」⇒ 用户不用
+    ///   猜「是还没加载出来，还是根本没有文件」（用户 2026-12-17）。
+    ///
+    /// ⚠️ **在列表外面**（不是列表里的一行）：列表里永远有一行「..」（导航）
+    ///   ⇒ 提示塞进列表会被当成一个文件；放在外面才是「这一片是空的」。
+    pub empty_lbl: gtk::Label,
     /// **失败时的「重试」按钮**（阶段 173 / UI-05；仅远程面板）。
     ///
     /// ⚠️ **为什么要有它**（UI 审核 P1-2）：错误弹窗关掉以后，面板上只剩
@@ -758,6 +766,10 @@ pub fn fill_model(pane: &Pane, show_hidden: bool, rows: Vec<RowData>) {
             ],
         );
     }
+    // ⚠️ **阶段 241**：数一数**真正显示出来**几条（空态提示要用）。
+    //   `total` = 目录里本来有多少条目；`shown` = 去掉隐藏项与过滤后剩几条。
+    let total = rows.len();
+    let mut shown = 0usize;
     for r in rows {
         if r.hidden && !show_hidden {
             continue;
@@ -769,6 +781,7 @@ pub fn fill_model(pane: &Pane, show_hidden: bool, rows: Vec<RowData>) {
         if !filter.is_empty() && !name_matches(&r.name, &filter) {
             continue;
         }
+        shown += 1;
         // ⚠️ **软链用「链接」图标**（用户 2026-11-10：「链接用链接的图标，
         //    文件用文件的图标」）——**不加一列**（面板本来就挤）⇒ 只换图标。
         let icon = if is_link_perm(&r.perm) {
@@ -824,6 +837,15 @@ pub fn fill_model(pane: &Pane, show_hidden: bool, rows: Vec<RowData>) {
             ],
         );
     }
+    // ⚠️ **阶段 241：目录真的是空的 ⇒ 明说「该文件夹为空」**。
+    //
+    // ⚠️ **为什么在填完模型才判**：模型是**这一屏的真实内容** ⇒ 用户看到的
+    //   永远是「当前这个目录」的情况（不是上一屏的残留）。
+    // ⚠️ **过滤词正开着时换一句**：文件夹里有文件、只是被筛没了 ⇒ 说「为空」
+    //   是假话（用户 2026-12-17 的诉求就是「别让用户猜」⇒ 猜错更糟）。
+    let hint = crate::emptystate::folder_list_hint(total, shown, !filter.is_empty());
+    pane.empty_lbl.set_text(hint.unwrap_or(""));
+    pane.empty_lbl.set_visible(hint.is_some());
     // 目录换了：名称列的滚动范围重算，并回到最左
     update_name_scroll(&pane.model, &pane.view, &pane.name_col, &pane.name_adj);
     pane.name_renderer.set_offset(0.0);
@@ -1399,7 +1421,33 @@ pub fn build_pane(st: &Rc<PanelState>, remote: bool) -> Rc<Pane> {
     sw.set_child(Some(&view));
     sw.set_hexpand(true);
     sw.set_vexpand(true);
-    box_.append(&sw);
+    // ---- 空目录提示（阶段 241）----
+    //
+    // ⚠️ **为什么要有**：用户 2026-12-17：「空文件夹不要什么都不显示，用户搞不清
+    //   是还没加载出来还是根本没有文件」⇒ 目录真的空时**明说**「该文件夹为空」。
+    // ⚠️ **摆在列表区域的中间**（用户 2026-12-17 截图指出来的位置）：
+    //   摆在表头**上面**不够显眼 ⇒ 操作系统（资源管理器 / 文件夹）是把这句
+    //   话摆在**列表区域里居中**的 ⇒ 照它做。
+    // ⚠️ **用 Overlay 浮在列表上**，**不是**往列表里塞一行：列表里永远有
+    //   一行「..」（导航）⇒ 塞进去的那行会被当成一个文件（项目的老坑）。
+    // ⚠️ **平时藏着**：只有列表真的空了才显示（见 fill_model）。
+    let empty_lbl = gtk::Label::new(None);
+    empty_lbl.set_halign(gtk::Align::Center);
+    empty_lbl.set_valign(gtk::Align::Center);
+    empty_lbl.add_css_class("dim-label");
+    // ⚠️ **不抢鼠标**：这行字浮在列表**上面** ⇒ 别让它把滚轮 / 点击吃了
+    //   （列表空着时本来也没东西可滚，但外层布局不该被它挡住）。
+    empty_lbl.set_can_target(false);
+    empty_lbl.set_visible(false);
+    // ⚠️ **列表 ＋ 空目录提示**用一个 Overlay 装（提示**浮在列表中间**）——
+    //   见上面那段说明（为什么浮着、为什么不塞进列表）。
+    let list_overlay = gtk::Overlay::new();
+    list_overlay.set_child(Some(&sw));
+    // ⚠️ **gtk4-rs 0.11 的 Overlay 只有 `add_overlay`**（没有 set_overlay）。
+    list_overlay.add_overlay(&empty_lbl);
+    list_overlay.set_hexpand(true);
+    list_overlay.set_vexpand(true);
+    box_.append(&list_overlay);
 
     // ---- 自己画的横向滚动条（常驻、12px 粗 ⇒ 好抓）----
     let h_bar = {
@@ -1531,6 +1579,7 @@ pub fn build_pane(st: &Rc<PanelState>, remote: bool) -> Rc<Pane> {
         model,
         entry,
         toolbar,
+        empty_lbl,
         show_hidden: Cell::new(false),
         filter: RefCell::new(String::new()),
         last_rows: RefCell::new(Vec::new()),
@@ -1653,6 +1702,45 @@ fn update_filter_hint(pane: &Rc<Pane>, text: &str) {
         hit = hit,
         total = total
     )));
+}
+
+/// **正在读取**时那行提示（阶段 241）。
+///
+/// ⚠️ **什么时候显示**：远程列表**在飞**、而且**列表现在整个是空的**
+///   ⇒ 用户看着就是「一片空白」⇒ 分不清是「还没加载出来」还是「根本没有
+///   文件」（用户 2026-12-17 的原话）⇒ 说清。
+///
+/// ⚠️ **列表已经有内容时不说**：旧内容还摆着 ⇒ 在它上面写「正在读取」
+///   反而误导（用户会以为看到的是新数据）。
+pub fn set_loading_hint(pane: &Pane, loading: bool) {
+    // ⚠️ **列表里有多少**内容**行**（不算「..」那种导航行）——
+    //   `iter_count()` 连「..」一起数 ⇒ 不能用（否则永远是 ≥1）。
+    let content_rows = {
+        let mut n = 0usize;
+        let mut it = pane.model.iter_first();
+        while let Some(mut i) = it {
+            let name: String = pane.model.get(&i, COL_NAME);
+            if name != ".." {
+                n += 1;
+            }
+            // ⚠️ **`iter_next` 返回 bool**（不是 Option）⇒ 得自己拼回 Option。
+            it = if pane.model.iter_next(&mut i) {
+                Some(i)
+            } else {
+                None
+            };
+        }
+        n
+    };
+    if loading && content_rows == 0 {
+        pane.empty_lbl.set_text(tr("正在读取远程目录…"));
+        pane.empty_lbl.set_visible(true);
+        return;
+    }
+    // 不显示「正在读取」⇒ 交回给 [`fill_model`] 决定（空 ⇒「该文件夹为空」；
+    // 有内容 ⇒ 不显示）。
+    pane.empty_lbl.set_text("");
+    pane.empty_lbl.set_visible(false);
 }
 
 /// **整表重画**（把整棵列表标脏 ⇒ 所有可见行下一帧都重画）。

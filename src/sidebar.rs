@@ -709,7 +709,11 @@ impl Sidebar {
         let g_custom = if n_custom > 0 {
             Some(add_group(
                 &self.store,
-                tr("自定义"),
+                // ⚠️ **中文原文**，不是 `tr("自定义")`：COL_NAME 是**识别用的
+                //    键**（右键菜单靠它认组）⇒ 必须与界面语言无关。
+                //    显示层自己翻译（`add_group` 里 `tr_dyn`）⇒ 英文界面
+                //    照样显示 Custom。（「最近」组也是这么传的。）
+                "自定义",
                 "user-bookmarks-symbolic",
                 n_custom,
                 "",
@@ -1105,7 +1109,21 @@ impl Sidebar {
                 group,
             };
 
-            for item in row_menu_items(&ctx) {
+            // ⚠️ **清单为空 ⇒ 不弹**（用户 2026-12-17 报的现象）。
+            //
+            // 「自定义」「ssh config」这两个**组头**一个动作都没有（只有
+            // 「最近」组头有「清空最近连接」）⇒ 菜单体是空的 ⇒ GTK 只画出一个
+            // 带边框的空壳 ⇒ 用户看到的是「**只高度很小的一块，什么都看不见**」。
+            //
+            // ⇒ 空清单就别弹：弹一个空壳比不弹更让人以为程序坏了。
+            let items = row_menu_items(&ctx);
+            if items.is_empty() {
+                // ⚠️ 同一个弹层反复用 ⇒ 顺手把上一次可能还开着的收掉。
+                pop.popdown();
+                return;
+            }
+
+            for item in items {
                 let RowMenuItem::Act { label, icon } = item else {
                     // ⚠️ **每次新建分隔线**：同一个 widget append 两次会被
                     //   GTK 拒掉（"gtk_widget_get_parent (child) == NULL"）。
@@ -2046,11 +2064,24 @@ mod tests {
     }
 
     /// 别的组头没有清理动作（自定义 / ssh config 不能清）。
+    ///
+    /// ⚠️ **清单为空 ⇒ UI 就**不弹**（用户 2026-12-17 报的现象）。
+    ///
+    /// 以前这里照样 `pop.popup()` ⇒ GTK 画出一个**空的**菜单体
+    /// （实测：高 24 像素、一个项都没有）⇒ 用户看着就是「**只高度很小的
+    /// 一块，什么都看不见**」。⇒ 弹不弹由 **UI** 守（`show_row_menu` 里
+    /// 的「清单为空 ⇒ 不弹」），冒烟 `sidebar_groupmenu_smoke` 验的
+    /// 就是那条。
     #[test]
     fn 别的组头没有清理动作() {
-        let mut c = ctx(0, false, false);
-        c.group = Some("自定义".to_string());
-        assert!(labels(&row_menu_items(&c)).is_empty());
+        for g in ["自定义", "ssh config"] {
+            let mut c = ctx(0, false, false);
+            c.group = Some(g.to_string());
+            assert!(
+                labels(&row_menu_items(&c)).is_empty(),
+                "「{g}」组头不该有动作项（清单非空 ⇒ UI 会弹菜单）"
+            );
+        }
     }
 
     #[test]

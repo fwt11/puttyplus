@@ -561,6 +561,23 @@ jobs:
           #     真能取到（少一个就是缺图占位符）、固定主题的 CSS 真写着
           #     随包字体族，**外加负面对照**（字体目录指到空目录 ⇒ 必须
           #     观察到「没加载」，否则会因为容器装了 fonts-noto-cjk 而假绿）。
+          #   - `sidebar_groupmenu_smoke`：**阶段 240 的「组头右键菜单」** ⇒
+          #     右键侧栏的**组头**（「自定义」「ssh config」）**不许弹空菜单**
+          #     （用户 2026-12-17 报「只高度很小的一块，什么都看不见」⇒ 根因：
+          #     那份菜单清单**为空**却照样 `popup()` ⇒ GTK 画出一个高
+          #     **24 像素**的空壳）⇒ 断言「要么不弹、要么弹出来有项」
+          #     ＋「「最近」组头照常有『清空最近连接』」＋「连接行的菜单
+          #     照常摆出项来」。
+          #     ⚠️ **不连服务器** ⇒ CI 上跑得动。
+          #   - `folder_empty_smoke`：**阶段 241 的「空目录提示」** ⇒ 用户
+          #     2026-12-17：「空文件夹不要什么都不显示，用户搞不清是还没加载
+          #     出来还是根本没有文件。操作系统上的空文件夹一般都会明确的显示
+          #     「该文件夹为空」」⇒ 四处目录浏览（主文件面板本地/远程、容器
+          #     文件页、卷内容页、上传内容选择窗）**空了就明说**；
+          #     过滤把内容筛光了要说「没有匹配的文件」（**不许**说「为空」）；
+          #     列表在飞要说「正在读取远程目录…」（**空**与**还没加载出来**
+          #     分得开）；目录读不了要说「这个目录读不了」（≠ 空）。
+          #     ⚠️ **不连服务器、不用 docker** ⇒ CI 上跑得动。
           for ex in db_ui_smoke db_empty_smoke tree_panel_smoke fileedit_panel_smoke selfheal_smoke \
                      sidebar_rowmenu_pos_smoke dbedit_remember_smoke sidebar_menu_smoke \
                      docker_perm_smoke editor_dock_smoke compose_jump_smoke newmenu_smoke \
@@ -573,7 +590,8 @@ jobs:
                      dbmgr_ui_smoke dbmgr_connect_smoke dbmgr_modal_smoke \
                      docker_nav_clip_smoke text_clip_smoke ghostty_cjk_font_smoke \
                      jumpterm_smoke db_hscroll_smoke db_value_smoke db_cell_edit_smoke \
-                     visual_assets_smoke portmap_smoke; do
+                     visual_assets_smoke portmap_smoke sidebar_groupmenu_smoke \
+                     folder_empty_smoke; do
             echo "::group::$ex"
             # ⚠️⚠️ **先编，再直接跑二进制**（别用 `cargo run`）：2026-11-26 实测
             #    `cargo run` 会把**几百行编译警告**也混进同一个日志 ⇒ 失败时

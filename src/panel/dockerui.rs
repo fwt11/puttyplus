@@ -1638,6 +1638,11 @@ pub struct DockerUi {
     volume_files_title: gtk::Label,
     /// 卷内容页的**状态行**（正在取 / 取到几个文件 / 出错）。
     volume_files_status: gtk::Label,
+    /// 卷内容页的**空目录提示**（阶段 241）。
+    ///
+    /// ⚠️ **为什么要有**：卷里什么都没有时**明说**「该文件夹为空」⇒ 用户不用
+    ///   猜「还没加载出来 / 真的没有文件」（用户 2026-12-17）。
+    volume_files_empty: gtk::Label,
     /// 卷内容页**当前是哪个卷**（空 = 没打开）。
     volume_files_name: RefCell<String>,
     /// **卷内容页**的整页控件（阶段 210：结构不变式要验「它也在工作区里」）。
@@ -1917,6 +1922,15 @@ struct FilesUi {
     ///   目录）⇒ 挤在一行 ⇒ 传输刚报完「上传完成」就被「N 个条目」冲掉
     ///   ⇒ 用户（和冒烟）根本看不到传完了没有。
     xfer_status: gtk::Label,
+    /// **空目录提示**（阶段 241）。
+    ///
+    /// ⚠️ **为什么要有**：用户 2026-12-17：「空文件夹不要什么都不显示，用户搞不清
+    ///   是还没加载出来还是根本没有文件」⇒ 容器里这个目录真的是空的 ⇒
+    ///   明说「该文件夹为空」。
+    ///
+    /// ⚠️ **在表格外面**：表格里有一行「..」（导航）⇒ 提示塞进表格会被当成
+    ///   一个文件。
+    empty: gtk::Label,
 }
 
 /// 端口列：docker 给的是**逗号分隔的一长串** ⇒ 单行放不下就被省略号
@@ -4838,12 +4852,34 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     f_xfer_status.set_margin_bottom(4);
     f_xfer_status.add_css_class("dim-label");
 
+    // ---- 空目录提示（阶段 241）----
+    //
+    // ⚠️ **为什么要有**：用户 2026-12-17：「空文件夹不要什么都不显示……操作系统上
+    //   的空文件夹一般都会明确的显示「该文件夹为空」」⇒ 目录真的空时**明说**。
+    // ⚠️ **平时藏着**：只有列完、确认是空的时候才显示（见 apply_files）。
+    let f_empty = gtk::Label::new(None);
+    // ⚠️ **居中**（跟主文件面板同一口径）：摆在列表区域**中间** ⇒ 跟操作
+    //   系统一样显眼（用户 2026-12-17 截图指出来的位置）。
+    f_empty.set_halign(gtk::Align::Center);
+    f_empty.set_valign(gtk::Align::Center);
+    f_empty.add_css_class("dim-label");
+    // ⚠️ **不抢鼠标**（浮在表格上面 ⇒ 别把滚轮 / 点击吃了）。
+    f_empty.set_can_target(false);
+    f_empty.set_visible(false);
+
     let f_root = gtk::Box::new(gtk::Orientation::Vertical, 4);
     f_root.set_margin_start(8);
     f_root.set_margin_end(8);
     f_root.set_margin_bottom(8);
+    // ⚠️ **表格 ＋ 空目录提示**用一个 Overlay 装（提示**浮在表格中间**）——
+    //   跟主文件面板同一口径；**不**往表格里塞一行（会被当成一个文件）。
+    let f_overlay = gtk::Overlay::new();
+    f_overlay.set_child(Some(&f_scroll));
+    f_overlay.add_overlay(&f_empty);
+    f_overlay.set_hexpand(true);
+    f_overlay.set_vexpand(true);
     f_root.append(&f_bar);
-    f_root.append(&f_scroll);
+    f_root.append(&f_overlay);
     f_root.append(&f_xfer_status);
     f_root.append(&f_status);
 
@@ -5002,6 +5038,15 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     volume_files_status.set_xalign(0.0);
     volume_files_status.set_margin_start(8);
     volume_files_status.add_css_class("dim-label");
+    // ---- 空目录提示（阶段 241）----
+    let volume_files_empty = gtk::Label::new(None);
+    // ⚠️ **居中**（跟主文件面板、容器文件页同一口径）。
+    volume_files_empty.set_halign(gtk::Align::Center);
+    volume_files_empty.set_valign(gtk::Align::Center);
+    volume_files_empty.add_css_class("dim-label");
+    // ⚠️ **不抢鼠标**（浮在表格上面 ⇒ 别把滚轮 / 点击吃了）。
+    volume_files_empty.set_can_target(false);
+    volume_files_empty.set_visible(false);
     let volume_files_scroll = gtk::ScrolledWindow::new();
     volume_files_scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
     volume_files_scroll.set_vexpand(true);
@@ -5009,8 +5054,14 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
     volume_files_scroll.set_child(Some(&volume_files_view));
     let volume_files_page = gtk::Box::new(gtk::Orientation::Vertical, 8);
     volume_files_page.set_margin_bottom(8);
+    // ⚠️ **表格 ＋ 空目录提示**用一个 Overlay 装（提示**浮在表格中间**）。
+    let volume_files_overlay = gtk::Overlay::new();
+    volume_files_overlay.set_child(Some(&volume_files_scroll));
+    volume_files_overlay.add_overlay(&volume_files_empty);
+    volume_files_overlay.set_hexpand(true);
+    volume_files_overlay.set_vexpand(true);
     volume_files_page.append(&volume_files_head);
-    volume_files_page.append(&volume_files_scroll);
+    volume_files_page.append(&volume_files_overlay);
     volume_files_page.append(&volume_files_status);
 
     // ---- 容器内终端的**落点**（阶段 208：工作区的一页；懒建）----
@@ -5419,6 +5470,7 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
         volume_files_view: volume_files_view.clone(),
         volume_files_title: volume_files_title.clone(),
         volume_files_status: volume_files_status.clone(),
+        volume_files_empty: volume_files_empty.clone(),
         volume_files_name: RefCell::new(String::new()),
         volume_files_page: volume_files_page.clone(),
         networks_store: networks_store.clone(),
@@ -5448,6 +5500,7 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
             ],
             status: f_status,
             xfer_status: f_xfer_status,
+            empty: f_empty,
         },
         files_name: RefCell::new(String::new()),
         files_path: RefCell::new(String::new()),
@@ -6015,6 +6068,8 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
                                 let e = classify_files_error(&msg);
                                 u.files.status.set_text(&e.brief);
                                 u.files.status.set_tooltip_text(Some(e.raw.as_str()));
+                                // ⚠️ **阶段 241**：出错 ⇒ 不是「空」⇒ 收掉空态提示。
+                                u.files.empty.set_visible(false);
                             }
                         }
                     }
@@ -6046,7 +6101,11 @@ fn build(st: &Rc<PanelState>) -> Rc<DockerUi> {
                         if u.volume_files_name.borrow().as_str() == name {
                             match r {
                                 Ok(files) => apply_volume_files(&u, &name, &files),
-                                Err(e) => u.volume_files_status.set_text(&e),
+                                Err(e) => {
+                                    u.volume_files_status.set_text(&e);
+                                    // ⚠️ **阶段 241**：出错 ⇒ 不是「空」⇒ 收掉空态提示。
+                                    u.volume_files_empty.set_visible(false);
+                                }
                             }
                         }
                     }
@@ -7422,6 +7481,8 @@ fn goto_volume_files_page(st: &Rc<PanelState>, ui: &Rc<DockerUi>, name: &str) {
     *ui.volume_files_name.borrow_mut() = name.to_string();
     ui.volume_files_title.set_text(&trf!("卷内容：{name}", name = name));
     ui.volume_files_status.set_text(&tr("正在取卷里的文件…"));
+    // ⚠️ **阶段 241**：正在取 ⇒ 先收掉「该文件夹为空」（还没取到，不是空）。
+    ui.volume_files_empty.set_visible(false);
     ui.volume_files_store.clear();
     goto_work_page(ui, WORK_VOLUME_FILES);
     // ⚠️ **后台取**（要问挂载点、再列目录 ⇒ 两条命令）。
@@ -7483,6 +7544,10 @@ fn apply_volume_files(ui: &Rc<DockerUi>, _name: &str, files: &[docker::Container
     }
     let msg = trf!("共 {n} 个条目", n = files.len());
     ui.volume_files_status.set_text(&msg);
+    // ⚠️ **阶段 241**：卷里什么都没有 ⇒ 明说「该文件夹为空」。
+    let hint = crate::emptystate::folder_list_hint(files.len(), files.len(), false);
+    ui.volume_files_empty.set_text(hint.unwrap_or(""));
+    ui.volume_files_empty.set_visible(hint.is_some());
 }
 
 /// **派发一次操作**（点中了「操作」列里的某颗图标）。
@@ -13083,6 +13148,13 @@ fn apply_files(ui: &Rc<DockerUi>, v: &[docker::ContainerFile]) {
         );
     }
     ui.files.status.set_text(&trf!("{n} 个条目", n = v.len()));
+    // ⚠️ **阶段 241：目录真的是空的 ⇒ 明说「该文件夹为空」**。
+    //
+    // ⚠️ **为什么用 `v.len()`**（而不是表格里的行数）：表格里还有一行「..」
+    //   （导航）⇒ 那**不是内容** ⇒ 拿它算会把「空目录」算成「有 1 个条目」。
+    let hint = crate::emptystate::folder_list_hint(v.len(), v.len(), false);
+    ui.files.empty.set_text(hint.unwrap_or(""));
+    ui.files.empty.set_visible(hint.is_some());
 }
 
 /// 当前选中的行（**名字 ＋ 类型键**）。
@@ -13274,6 +13346,9 @@ fn files_goto(st: &Rc<PanelState>, ui: &Rc<DockerUi>, container: &str, path: &st
 ///   旧结果自己会被扔掉。
 fn files_list(st: &Rc<PanelState>, ui: &Rc<DockerUi>, container: &str, path: &str) {
     ui.files.status.set_text(&tr("正在读取远程目录…"));
+    // ⚠️ **阶段 241**：正在读 ⇒ **先收掉「该文件夹为空」**（还没读出来，不是空）
+    //   ⇒ 这正是用户说的「分不清是还没加载出来还是根本没有文件」。
+    ui.files.empty.set_visible(false);
     // ⚠️ **请求序号**：只认最新一次（旧的晚到 ⇒ 盖掉新的 ⇒ 看着像刷新坏了）。
     let seq = ui.files_seq.get() + 1;
     ui.files_seq.set(seq);
@@ -13804,6 +13879,44 @@ pub fn files_status_for_test(st: &Rc<PanelState>) -> String {
     slot.as_ref()
         .map(|u| u.files.status.text().to_string())
         .unwrap_or_default()
+}
+
+/// 测试钩子：往**文件页**灌一批文件（**不连服务器**）⇒ 冒烟能验空目录提示。
+///
+/// ⚠️ **为什么要有**（阶段 241）：容器文件页的空目录提示得能**离线**验
+///   （CI 里没有 docker）⇒ 给一条「直接灌数据」的路。
+pub fn files_apply_for_test(st: &Rc<PanelState>, files: &[docker::ContainerFile]) {
+    let slot = st.docker_ui.borrow();
+    let Some(ui) = slot.as_ref() else { return };
+    apply_files(ui, files);
+}
+
+/// 测试钩子：**文件页**的空目录提示（`(看得见吗, 文字)`）。
+pub fn files_empty_hint_for_test(st: &Rc<PanelState>) -> (bool, String) {
+    let slot = st.docker_ui.borrow();
+    slot.as_ref()
+        .map(|u| (u.files.empty.is_visible(), u.files.empty.text().to_string()))
+        .unwrap_or((false, String::new()))
+}
+
+/// 测试钩子：往**卷内容页**灌一批文件（**不连服务器**）。
+pub fn volume_files_apply_for_test(st: &Rc<PanelState>, files: &[docker::ContainerFile]) {
+    let slot = st.docker_ui.borrow();
+    let Some(ui) = slot.as_ref() else { return };
+    apply_volume_files(ui, "", files);
+}
+
+/// 测试钩子：**卷内容页**的空目录提示（`(看得见吗, 文字)`）。
+pub fn volume_files_empty_hint_for_test(st: &Rc<PanelState>) -> (bool, String) {
+    let slot = st.docker_ui.borrow();
+    slot.as_ref()
+        .map(|u| {
+            (
+                u.volume_files_empty.is_visible(),
+                u.volume_files_empty.text().to_string(),
+            )
+        })
+        .unwrap_or((false, String::new()))
 }
 
 /// 测试钩子：**上传**一个本地文件（阶段 116；冒烟用真上传）。

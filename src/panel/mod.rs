@@ -1494,6 +1494,13 @@ fn submit_list_full(st: &Rc<PanelState>, path: &str, silent: bool) {
     st.next_list.set(id + 1);
     st.last_list.set(id);
     st.remote_list_pending.set(true);
+    // ⚠️ **阶段 241**：列表在飞 ＋ **现在列表整个是空的** ⇒ 说清「正在读取」
+    //   （不然用户看着一片空白 ⇒ 分不清是还没加载出来，还是根本没有文件）。
+    //   ⚠️ **后台静默刷新（silent）不说**：那不是用户发起的 ⇒ 别在旧内容上
+    //   写「正在读取」。
+    if !silent {
+        pane::set_loading_hint(&st.pane(true), true);
+    }
     // ⚠️ **先记下"怎么重发"**（阶段 99）：断线失败时要靠它重试同一条操作
     remember_retry(
         st,
@@ -1515,6 +1522,9 @@ fn submit_list_full(st: &Rc<PanelState>, path: &str, silent: bool) {
         .is_err()
     {
         st.remote_list_pending.set(false);
+        // ⚠️ **阶段 241**：请求**根本没发出去** ⇒ 没有回包会来 ⇒ 得自己把
+        //   「正在读取」收掉（不然它会一直挂在那儿 ⇒ 像卡住了）。
+        pane::set_loading_hint(&st.pane(true), false);
     }
 }
 
@@ -1865,6 +1875,9 @@ pub fn handle_event(st: &Rc<PanelState>, ev: PanelEvent) {
                 return;
             }
             st.remote_list_pending.set(false);
+            // ⚠️ **阶段 241**：失败 ⇒ 既不是「空」也不是「在读」⇒ 收掉那行提示
+            //   （错误自己有弹框 ＋ 状态行 ⇒ 别让提示词留在那儿）。
+            pane::set_loading_hint(&st.pane(true), false);
             match result {
             Ok(entries) => {
                 // 阶段 99：这次成功了 ⇒ 「已重试过」的闸门清掉

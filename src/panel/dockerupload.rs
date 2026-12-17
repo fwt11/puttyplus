@@ -108,6 +108,9 @@ struct PickState {
     dir: PathBuf,
     /// 列表里的每一行：**完整路径 ＋ 勾选框**。
     rows: Vec<(PathBuf, gtk::CheckButton)>,
+    /// **提示行**的文字（阶段 241）：目录是空的 ⇒「该文件夹为空」；
+    /// 读不了 ⇒「这个目录读不了」；都没有 ⇒ `None`。
+    hint: Option<String>,
 }
 
 /// 一扇「上传内容」选择窗口。
@@ -165,6 +168,14 @@ impl Picker {
     /// **真点**「上传」按钮（走的跟用户点一下是**同一条路**）。
     pub fn click_upload(&self) {
         self.upload_btn.emit_clicked();
+    }
+
+    /// **提示行**的文字（没有提示 ⇒ `None`）。
+    ///
+    /// ⚠️ **为什么要有**（阶段 241）：目录是空的时**明说**「该文件夹为空」⇒
+    ///   用户不用猜「还没加载出来 / 真的没有文件」（用户 2026-12-17）。
+    pub fn hint_text(&self) -> Option<String> {
+        self.st.borrow().hint.clone()
     }
 
     /// **换当前目录**（并重新列一遍）。
@@ -249,6 +260,7 @@ pub fn build_picker(
     let st = Rc::new(RefCell::new(PickState {
         dir: start_dir.to_path_buf(),
         rows: Vec::new(),
+        hint: None,
     }));
 
     /// 勾选了几项 ⇒ 更新「上传」按钮（**没勾就灰着**）。
@@ -298,15 +310,30 @@ pub fn build_picker(
             }
             st.borrow_mut().rows = rows;
             dir_label.set_text(&st.borrow().dir.to_string_lossy());
-            // ⚠️ 目录读不了 ⇒ 说清楚（别让用户以为是空目录）。
-            if !can_read(&st.borrow().dir) {
+            // ⚠️ **提示行**（阶段 241）：目录是空的 ⇒「该文件夹为空」；
+            //   读不了 ⇒「这个目录读不了」。
+            //
+            // ⚠️ **为什么分成两句**：读不了是**没权限 / 不存在**，空是**真的没有
+            //   文件** ⇒ 两回事（用户 2026-12-17：「用户搞不清是还没加载出来还是
+            //   根本没有文件」⇒ 别让用户猜）。
+            let readable = can_read(&st.borrow().dir);
+            let hint = if !readable {
+                Some(tr("这个目录读不了").to_string())
+            } else {
+                // ⚠️ **口径跟别处一样**（同一句「该文件夹为空」）⇒ 走
+                //   [`emptystate::folder_list_hint`]，别自己另写一份判断。
+                crate::emptystate::folder_list_hint(entries.len(), entries.len(), false)
+                    .map(|s| s.to_string())
+            };
+            if let Some(text) = hint.as_deref() {
                 let row = gtk::ListBoxRow::new();
-                let lb = gtk::Label::new(Some(tr("这个目录读不了")));
+                let lb = gtk::Label::new(Some(text));
                 lb.set_xalign(0.0);
                 lb.add_css_class("dim-label");
                 row.set_child(Some(&lb));
                 list.append(&row);
             }
+            st.borrow_mut().hint = hint;
             update_upload_btn(&st, &upload);
         })
     };
