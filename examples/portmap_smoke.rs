@@ -456,20 +456,29 @@ fn main() {
                         .cloned()
                         .unwrap_or_default()
                 };
+                let shot_state = |tag: &str| {
+                    if let Ok(p) = std::env::var("PP_PORTMAP_SHOT") {
+                        pump(200);
+                        shot(&format!("{p}.{tag}"));
+                    }
+                };
                 // 已启用（未在运行）⇒ 黄
                 let c = set_state(true, false, None);
+                shot_state("warn");
                 let want = puttyplus::theme::state_hex(puttyplus::theme::State::Warn).to_lowercase();
                 if c.to_lowercase() != want {
                     fail(&format!("「已启用（未在运行）」应当是黄色的（{want}），实际：{c}"));
                 }
                 // 已停用 ⇒ 正文色（比「未启用」的次要色重一档 ⇒ 分得清）
                 let c = set_state(false, false, None);
+                shot_state("off");
                 let want = puttyplus::theme::fg_hex().to_lowercase();
                 if c.to_lowercase() != want {
                     fail(&format!("「已停用」应当是正文色（{want}），实际：{c}"));
                 }
                 // 启动失败 ⇒ 红
                 let c = set_state(true, false, Some("端口被占"));
+                shot_state("failed");
                 let want = puttyplus::theme::state_hex(puttyplus::theme::State::Err).to_lowercase();
                 if c.to_lowercase() != want {
                     fail(&format!("「启动失败」应当是红色的（{want}），实际：{c}"));
@@ -562,8 +571,52 @@ fn main() {
                 println!("[10/14] 双击那一行 ⇒ 停用（发 ForwardSetEnabled(false)） ✔");
             }
 
+            /* ---- ⑩ 附：**启用**这一路（会话里**没有**这条 ⇒ ForwardAdd） ---- */
+            // ⚠️ 上面验的是「停用」那一路（ForwardSetEnabled(false)）⇒ 这一条
+            //   验**启用**那一路：把会话里的转发**清空**（= 这条没启用过）⇒
+            //   双击 ⇒ 应当发 ForwardAdd（**不是** SetEnabled）。
+            {
+                *st.fwd_views.borrow_mut() = Vec::new();
+                puttyplus::portmapui::refresh_if_open();
+                pump(400);
+                let Some(lb) = all::<gtk::ListBox>(&mroot).into_iter().next() else {
+                    fail("清单窗口里找不到那个列表");
+                };
+                let Some(row) = lb.row_at_index(0) else {
+                    fail("清单里没有第一行");
+                };
+                lb.emit_by_name::<()>("row-activated", &[&row]);
+                pump(300);
+                match rx.try_recv() {
+                    Ok(puttyplus::panel::worker::WorkerCmd::ForwardAdd { spec }) => {
+                        if spec != "L:127.0.0.1:8080:db.internal:80" {
+                            fail(&format!("启用这一路发的规则串不对：{spec}"));
+                        }
+                    }
+                    Ok(_) => fail("启用这一路发错了命令（应当是 ForwardAdd）"),
+                    Err(e) => fail(&format!("启用这一路没有发出命令：{e}")),
+                }
+                let msg = portmapui_err_text();
+                if !msg.contains("已启用") {
+                    fail(&format!("启用之后提示行应当写明已启用：{msg}"));
+                }
+                println!("[10b/14] 会话里没这条时双击 ⇒ 发 ForwardAdd ✔");
+            }
+
             /* ---- ⑪ **右键**那一行 ⇒ 弹出菜单（用户 2026-12-17） ---- */
             {
+                // ⚠️ **先把这条恢复成「已启用」**（上一步 10b 把会话里的转发清空
+                //   了 ⇒ 状态变成「未启用」⇒ 菜单里给的是「启用」）⇒ 这里要验
+                //   的是「开着的时候菜单里给『停用』」那一支。
+                *st.fwd_views.borrow_mut() = vec![puttyplus::panel::worker::FwdView {
+                    key: "L:8080:db.internal:80".into(),
+                    text: "本地 127.0.0.1:8080 → db.internal:80".into(),
+                    enabled: true,
+                    active: true,
+                    err: None,
+                }];
+                puttyplus::portmapui::refresh_if_open();
+                pump(400);
                 let Some(lb) = all::<gtk::ListBox>(&mroot).into_iter().next() else {
                     fail("清单窗口里找不到那个列表");
                 };
