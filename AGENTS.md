@@ -4267,7 +4267,13 @@ PuTTY 兼容的 SSH 终端 + 图形化 SFTP + 数据库工作台（Linux / GTK4�
 现在的护栏（三道）：
 
 1. **`tools/check_version.py`** —— 版本号校验的**唯一入口**：
-   `Cargo.toml` ⟷ `debian/changelog` ⟷ git tag 必须一致。
+   `Cargo.toml` ⟷ `debian/changelog` ⟷ **`Cargo.lock`** ⟷ git tag 必须一致。
+   ⚠️⚠️ **`Cargo.lock` 是**第四处**（2026-12-17 v0.9.23 实测踩到）——
+   只改 `Cargo.toml` 的版本号、忘了同步 lock ⇒ CI 的 `cargo fetch --locked`
+   直接报 *"cannot update the lock file ... because --locked was passed"*
+   ⇒ **三条构建腿全挂 ⇒ Release 整个没产出**（要删远程 tag 重推）。
+   ⇒ **改完 `Cargo.toml` 的版本号 ⇒ 立刻跑一次 `cargo fetch`**（把 lock
+   里根包那条同步上）⇒ `check_version.py` 现在会把这一处也查出来。
    ```bash
    python3 tools/check_version.py            # 查 Cargo.toml ⟷ changelog
    python3 tools/check_version.py v0.3.0     # 再跟 tag 比
@@ -4282,9 +4288,10 @@ PuTTY 兼容的 SSH 终端 + 图形化 SFTP + 数据库工作台（Linux / GTK4�
 
 ⇒ **发版清单**（顺序别乱）：
 ```bash
-# 1) 升版本号：两处一起改
+# 1) 升版本号：**三处**一起改（第三处是 Cargo.lock！）
 #    Cargo.toml      → [package] version = "0.3.0"
 #    debian/changelog → 顶条加 puttyplus (0.3.0-1) unstable; urgency=medium
+#    Cargo.lock      → cargo fetch（根包那条的 version 跟着 Cargo.toml 变）
 # 2) 写发布说明：docs/发布说明/v0.3.0.md（正文里用 {{VERSION}} 占位）
 # 3) 本地校验
 python3 tools/check_version.py v0.3.0

@@ -79,6 +79,33 @@ def changelog_version() -> str:
     raise SystemExit("debian/changelog 是空的")
 
 
+def lock_version() -> str | None:
+    """`Cargo.lock` 里**根包**（puttyplus）的版本。
+
+    ⚠️ **为什么要查它**（2026-12-17 v0.9.23 实测踩到）：发版时只改了
+    `Cargo.toml` 的版本号、**忘了同步 `Cargo.lock`** ⇒ CI 里
+    `cargo fetch --locked` 直接报
+    "cannot update the lock file ... because --locked was passed" ⇒
+    **三条构建腿全挂 ⇒ Release 整个没产出**（要删远程 tag 重推）。
+    ⇒ 版本号其实是**四处**：Cargo.toml / debian/changelog / git tag /
+    **Cargo.lock**（根包那条）。
+
+    认不出来（没有 Cargo.lock / 没有根包那条）⇒ 返回 None（不拦，
+    免得在没有 lock 文件的检出上误报）。
+    """
+    lock = ROOT / "Cargo.lock"
+    if not lock.exists():
+        return None
+    text = lock.read_text(encoding="utf-8")
+    # 找 [[package]] 段里 name = "puttyplus" 的那一条，取它的 version
+    for block in text.split("[[package]]"):
+        if not re.search(r'^name\s*=\s*"puttyplus"\s*$', block, re.M):
+            continue
+        m_ver = re.search(r'^version\s*=\s*"([^"]+)"\s*$', block, re.M)
+        return m_ver.group(1) if m_ver else None
+    return None
+
+
 def normalize(tag: str) -> str:
     """tag（`v0.3.0`）与版本号（`0.3.0`）归一成同一种写法。"""
     return tag.strip().lstrip("vV")
@@ -92,11 +119,18 @@ def main(argv: list[str]) -> int:
 
     cargo = cargo_version()
     changelog = changelog_version()
+    lock = lock_version()
     tag = normalize(args[0]) if args else None
 
     problems: list[str] = []
     if cargo != changelog:
         problems.append(f"Cargo.toml 的版本是 {cargo}，debian/changelog 的是 {changelog}")
+    if lock is not None and lock != cargo:
+        problems.append(
+            f"Cargo.lock 里根包的版本是 {lock}，Cargo.toml 的是 {cargo}"
+            "（⇒ CI 的 cargo fetch --locked 会直接失败 ⇒ Release 发不出来）"
+            "⇒ 改完 Cargo.toml 记得跑一次 cargo fetch 把 lock 同步上"
+        )
     if tag is not None and tag != cargo:
         problems.append(f"tag 是 {args[0]}（即 {tag}），Cargo.toml 的是 {cargo}")
 
@@ -105,15 +139,18 @@ def main(argv: list[str]) -> int:
         for p in problems:
             print(f"  - {p}", file=sys.stderr)
         print(
-            "\n⇒ 发版前把三个地方改成同一个版本号：\n"
+            "\n⇒ 发版前把四个地方改成同一个版本号：\n"
             "  1. Cargo.toml 的 [package] version\n"
             "  2. debian/changelog 顶条加一条新版本\n"
-            "  3. git tag 用 v<同一个版本号>",
+            "  3. Cargo.lock 里根包那条（改完 Cargo.toml 跑一次 cargo fetch）\n"
+            "  4. git tag 用 v<同一个版本号>",
             file=sys.stderr,
         )
         return 1
 
     where = "Cargo.toml ⟷ debian/changelog"
+    if lock is not None:
+        where += " ⟷ Cargo.lock"
     if tag is not None:
         where += " ⟷ tag"
     print(f"版本号一致（{where}）：{cargo}")
