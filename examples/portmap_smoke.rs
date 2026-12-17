@@ -154,7 +154,14 @@ fn main() {
     // ⚠️ **配置隔离**（AGENTS.md 规则 7）：不许碰用户真实的 connections.ini
     let home = puttyplus::uitest::isolate_configs("portmap");
     gtk::init().expect("gtk init");
-    puttyplus::theme::apply(puttyplus::theme::Theme::Light);
+    // ⚠️ **主题可用环境变量切**（人工看配色时用）：`PP_PORTMAP_THEME=dark`
+    //   ⇒ 换成深色主题跑一遍（颜色是按主题令牌来的 ⇒ 要一起验）。
+    let theme = match std::env::var("PP_PORTMAP_THEME").as_deref() {
+        Ok("dark") => puttyplus::theme::Theme::Dark,
+        Ok("contrast") => puttyplus::theme::Theme::HighContrast,
+        _ => puttyplus::theme::Theme::Light,
+    };
+    puttyplus::theme::apply(theme);
 
     let app = gtk::Application::new(Some("pp.portmap.smoke"), Default::default());
     let app2 = app.clone();
@@ -427,6 +434,54 @@ fn main() {
                 ));
             }
             println!("[7/14] 状态列：已启用（按语义匹配）＋ 颜色是绿的 ✔");
+
+            /* ---- ⑦ 附：**另外三种状态**的颜色也要对（实测踩过：只写一个类的
+               选择器压不过行内那条 ⇒ 四种状态全是普通色） ---- */
+            {
+                // 把假会话里那条转发**改成某种状态** ⇒ 刷新 ⇒ 看渲染出来的颜色
+                let set_state = |enabled: bool, active: bool, err: Option<&str>| {
+                    *st.fwd_views.borrow_mut() = vec![puttyplus::panel::worker::FwdView {
+                        key: "L:8080:db.internal:80".into(),
+                        text: "本地 127.0.0.1:8080 → db.internal:80".into(),
+                        enabled,
+                        active,
+                        err: err.map(|s| s.to_string()),
+                    }];
+                    puttyplus::portmapui::refresh_if_open();
+                    pump(400);
+                    let colors = puttyplus::portmapui::status_colors();
+                    colors
+                        .iter()
+                        .find(|c| !c.is_empty())
+                        .cloned()
+                        .unwrap_or_default()
+                };
+                // 已启用（未在运行）⇒ 黄
+                let c = set_state(true, false, None);
+                let want = puttyplus::theme::state_hex(puttyplus::theme::State::Warn).to_lowercase();
+                if c.to_lowercase() != want {
+                    fail(&format!("「已启用（未在运行）」应当是黄色的（{want}），实际：{c}"));
+                }
+                // 已停用 ⇒ 正文色（比「未启用」的次要色重一档 ⇒ 分得清）
+                let c = set_state(false, false, None);
+                let want = puttyplus::theme::fg_hex().to_lowercase();
+                if c.to_lowercase() != want {
+                    fail(&format!("「已停用」应当是正文色（{want}），实际：{c}"));
+                }
+                // 启动失败 ⇒ 红
+                let c = set_state(true, false, Some("端口被占"));
+                let want = puttyplus::theme::state_hex(puttyplus::theme::State::Err).to_lowercase();
+                if c.to_lowercase() != want {
+                    fail(&format!("「启动失败」应当是红色的（{want}），实际：{c}"));
+                }
+                // 还原成「已启用」（后面的双击/右键用例依赖它）
+                let c = set_state(true, true, None);
+                let want = puttyplus::theme::state_hex(puttyplus::theme::State::Ok).to_lowercase();
+                if c.to_lowercase() != want {
+                    fail(&format!("还原成「已启用」后应当是绿色的（{want}），实际：{c}"));
+                }
+                println!("[7b/14] 另外三种状态的颜色（黄/正文色/红）也对 ✔");
+            }
 
             // 「停用」：可点 ＋ 点下去发的是 ForwardSetEnabled(false)
             let b_disable = all::<gtk::Button>(&mroot)
