@@ -12,9 +12,18 @@
 //! ② 新建：填好 ⇒ 清单多一条 ＋ **connections.ini 的 [portmaps] 里真落盘**
 //!    （落盘的值是**内部形规则串**——连接配置与进程内 worker 都能用）；
 //! ③ 新建：**重名** ⇒ 被拒、清单不变；
-//! ④ 选一条 ⇒ 「现在启用」没有会话 ⇒ **提示行写明原因**（不许静默没反应）；
+//! ④ 选一条 ⇒ 「启用」没有会话 ⇒ **提示行写明原因**（不许静默没反应）；
 //! ⑤ 「保存到连接配置」没有会话 ⇒ **给出明确原因**（不许静默失败）；
 //! ⑥ 删除：确认框 ⇒ 清单少一条、ini 里那条也没了。
+//!
+//! ## 阶段 242 追加（用户 2026-12-17）
+//!
+//! ⑦ 按钮叫「**启用**」（不是「现在启用」）＋ **不是蓝色的**（没有
+//!    `suggested-action` 类 ⇒ 用户明确说「也不需要是蓝色的」）；
+//! ⑧ 状态列**带颜色**（已启用 ⇒ 绿色 `pp-state-ok`）；
+//! ⑨ **双击**那一行 ⇒ 停用（发 `ForwardSetEnabled(false)`）；
+//! ⑩ **右键**那一行 ⇒ 弹出菜单（停用 / 保存到连接配置 / 修改… / 删除）
+//!    ＋ 点菜单里那一条也真发命令。
 //!
 //! ⚠️ **不碰用户真实配置**：isolate_configs 把所有 ini 指到临时目录
 //!    （AGENTS.md 规则 7）。
@@ -177,7 +186,7 @@ fn main() {
         let Some(fwd_btn) = fwd_btn else {
             fail("顶栏右端没有那颗「端口映射…」按钮");
         };
-        println!("[0/11] 顶栏有「端口映射…」按钮 ✔");
+        println!("[0/14] 顶栏有「端口映射…」按钮 ✔");
 
         // 点它 ⇒ 清单窗口开出来
         fwd_btn.emit_clicked();
@@ -188,13 +197,26 @@ fn main() {
         if !portmapui_open() {
             fail("端口映射窗口没有登记成工具窗");
         }
-        println!("[1/11] 点它 ⇒ 端口映射窗口开出来了 ✔");
+        println!("[1/14] 点它 ⇒ 端口映射窗口开出来了 ✔");
 
         /* ---- ① 没有 SSH 会话 ⇒ 两个落地按钮置灰 ＋ 有提示 ---- */
+        // ⚠️ **菜单项也是 Button**（弹层挂在列表上 ⇒ 在控件树里）⇒ 找按钮
+        //   时**排除菜单项**（它们带 `pp-menu-item` 类）。
         let b_enable = all::<gtk::Button>(&mroot)
             .into_iter()
-            .find(|b| b.label().as_deref() == Some("现在启用"))
-            .unwrap_or_else(|| fail("清单窗口里找不到「现在启用」按钮"));
+            .find(|b| {
+                b.label().as_deref() == Some("启用")
+                    && !b.css_classes().iter().any(|c| c == "pp-menu-item")
+            })
+            .unwrap_or_else(|| fail("清单窗口里找不到「启用」按钮"));
+        // ⚠️ **不许是蓝色的**（用户 2026-12-17：「也不需要是蓝色的」）⇒
+        //   `suggested-action` 就是主题里的蓝色强调按钮。
+        if b_enable.css_classes().iter().any(|c| c == "suggested-action") {
+            fail("「启用」按钮不该是蓝色强调按钮（suggested-action）");
+        }
+        if b_enable.css_classes().iter().any(|c| c == "pp-primary") {
+            fail("「启用」按钮不该是主色按钮（pp-primary）");
+        }
         let b_save = all::<gtk::Button>(&mroot)
             .into_iter()
             .find(|b| b.label().as_deref() == Some("保存到连接配置"))
@@ -208,7 +230,7 @@ fn main() {
         {
             fail("没有 SSH 会话时应当有一行提示");
         }
-        println!("[2/11] 无 SSH 会话 ⇒ 两个落地按钮置灰 ＋ 提示行 ✔");
+        println!("[2/14] 无 SSH 会话 ⇒ 两个落地按钮置灰 ＋ 提示行 ✔");
 
         /* ---- ② 新建：填好 ⇒ 清单多一条 ＋ ini 里真落盘 ---- */
         if !click_button(&mroot, "新建…") {
@@ -251,7 +273,22 @@ fn main() {
         if !text.contains("web=L:127.0.0.1:8080:db.internal:80") {
             fail(&format!("落盘的值应当是内部形规则串：{text}"));
         }
-        println!("[3/11] 新建 ⇒ 清单多一条 ＋ ini 里真落盘 ✔");
+        println!("[3/14] 新建 ⇒ 清单多一条 ＋ ini 里真落盘 ✔");
+
+        /* ---- ② 附：这一条现在是「未启用」⇒ 状态列**不该是绿的** ---- */
+        // ⚠️ **颜色要跟着状态走**（用户 2026-12-17：「启用停用最好带有颜色的
+        //   状态显示」）⇒ 没开过的那条是**灰**的，不是绿的。
+        {
+            let colors = puttyplus::portmapui::status_colors();
+            let c = colors
+                .iter()
+                .find(|c| !c.is_empty())
+                .unwrap_or_else(|| fail(&format!("拿不到状态列渲染出来的颜色：{colors:?}")));
+            let ok = puttyplus::theme::state_hex(puttyplus::theme::State::Ok).to_lowercase();
+            if c.to_lowercase() == ok {
+                fail(&format!("未启用的那条状态列不该是绿的（{ok}）：{c}"));
+            }
+        }
 
         // 可选：截一张**清单里有一条**的图（人工看版式）
         if let Ok(p) = std::env::var("PP_PORTMAP_SHOT") {
@@ -288,9 +325,9 @@ fn main() {
         if list[0].rule.spec != "127.0.0.1:8080:db.internal:80" {
             fail("重名不该把原来那条改了");
         }
-        println!("[4/11] 新建·重名 ⇒ 被拒、清单不变 ✔");
+        println!("[4/14] 新建·重名 ⇒ 被拒、清单不变 ✔");
 
-        /* ---- ④ 选一条 ⇒ 「现在启用」没会话 ⇒ 提示行写明原因 ---- */
+        /* ---- ④ 选一条 ⇒ 「启用」没会话 ⇒ 提示行写明原因 ---- */
         if !select_named(&mgr, "web") {
             fail("清单列表里找不到「web」这一行");
         }
@@ -298,17 +335,17 @@ fn main() {
         pump(300);
         let msg = portmapui_err_text();
         if msg.trim().is_empty() {
-            fail("「现在启用」没有会话时应当写明原因（不许点了没反应）");
+            fail("「启用」没有会话时应当写明原因（不许点了没反应）");
         }
         if !msg.contains("会话") {
-            fail(&format!("「现在启用」的提示应当说清是会话的事：{msg}"));
+            fail(&format!("「启用」的提示应当说清是会话的事：{msg}"));
         }
         if !msg.contains("没有打开的 SSH 会话") {
             fail(&format!(
                 "一条会话都没开时，提示应当说清「先连一台服务器」：{msg}"
             ));
         }
-        println!("[5/11] 现在启用·无会话 ⇒ 提示行写明原因 ✔");
+        println!("[5/14] 启用·无会话 ⇒ 提示行写明原因 ✔");
 
         /* ---- ⑤ 「保存到连接配置」没会话 ⇒ 给出明确原因 ---- */
         b_save.emit_clicked();
@@ -317,7 +354,7 @@ fn main() {
         if msg.trim().is_empty() {
             fail("「保存到连接配置」没有会话时应当给出明确原因（不许静默失败）");
         }
-        println!("[6/11] 保存到连接配置·无会话 ⇒ 给出明确原因 ✔");
+        println!("[6/14] 保存到连接配置·无会话 ⇒ 给出明确原因 ✔");
 
         /* ---- ⑦ 状态列 + 停用：假会话里那条**已经启用**了 ---- */
         // ⚠️ **假会话**（不连真服务器）：面板状态里塞一条已启用的转发 ⇒
@@ -364,12 +401,40 @@ fn main() {
                     "状态列应当显示「已启用」（省了监听地址也要按语义认出来）：{row}"
                 ));
             }
-            println!("[7/11] 状态列：已启用（按语义匹配，不是按字符串） ✔");
+            // ⚠️ **状态列要带颜色**（用户 2026-12-17：「启用停用最好带有
+            //   颜色的状态显示」）⇒ 已启用 ⇒ 绿色（`pp-state-ok`）。
+            let classes = puttyplus::portmapui::status_css_classes();
+            let cls = classes
+                .iter()
+                .find(|c| !c.is_empty())
+                .unwrap_or_else(|| fail(&format!("拿不到状态列的颜色类：{classes:?}")));
+            if !cls.contains("pp-state-ok") {
+                fail(&format!("已启用的那条状态列应当是绿的（pp-state-ok），实际：{cls}"));
+            }
+            // ⚠️⚠️ **还要看「**渲染出来**的颜色」**（阶段 242 实测踩到）：
+            //   类挂上了 ≠ 颜色出来了 —— 主题里 `listbox > row:selected
+            //   label` 那条会把**只写一个类**的选择器压掉 ⇒ 类在、颜色却是
+            //   普通色 ⇒ 只断言类的冒烟**照样绿**（假绿）。
+            let colors = puttyplus::portmapui::status_colors();
+            let got = colors
+                .iter()
+                .find(|c| !c.is_empty())
+                .unwrap_or_else(|| fail(&format!("拿不到状态列渲染出来的颜色：{colors:?}")));
+            let want = puttyplus::theme::state_hex(puttyplus::theme::State::Ok).to_lowercase();
+            if got.to_lowercase() != want {
+                fail(&format!(
+                    "已启用的那条状态列**渲染出来**应当是绿色（{want}），实际：{got}"
+                ));
+            }
+            println!("[7/14] 状态列：已启用（按语义匹配）＋ 颜色是绿的 ✔");
 
             // 「停用」：可点 ＋ 点下去发的是 ForwardSetEnabled(false)
             let b_disable = all::<gtk::Button>(&mroot)
                 .into_iter()
-                .find(|b| b.label().as_deref() == Some("停用"))
+                .find(|b| {
+                    b.label().as_deref() == Some("停用")
+                        && !b.css_classes().iter().any(|c| c == "pp-menu-item")
+                })
                 .unwrap_or_else(|| fail("清单窗口里找不到「停用」按钮"));
             if !b_disable.is_sensitive() {
                 fail("这条在会话里开着 ⇒ 「停用」应当可点");
@@ -392,21 +457,132 @@ fn main() {
             if !msg.contains("已停用") {
                 fail(&format!("「停用」之后提示行应当写明已停用：{msg}"));
             }
-            println!("[8/11] 「停用」⇒ 发 ForwardSetEnabled(false) ＋ 提示写明 ✔");
+            println!("[8/14] 「停用」⇒ 发 ForwardSetEnabled(false) ＋ 提示写明 ✔");
 
-            // 「现在启用」对**已经启用**的那条 ⇒ 说清已经启用了，不许再发 Add
+            // 「启用」对**已经启用**的那条 ⇒ 说清已经启用了，不许再发 Add
             b_enable.emit_clicked();
             pump(300);
             let msg = portmapui_err_text();
             if !msg.contains("已经启用了") {
                 fail(&format!(
-                    "已启用的那条再点「现在启用」应当说清已经启用了：{msg}"
+                    "已启用的那条再点「启用」应当说清已经启用了：{msg}"
                 ));
             }
             if rx.try_recv().is_ok() {
                 fail("已启用的那条不该再发命令（会撞「该转发已存在」）");
             }
-            println!("[9/11] 「现在启用」对已启用的那条 ⇒ 说清已经启用了 ✔");
+            println!("[9/14] 「启用」对已启用的那条 ⇒ 说清已经启用了 ✔");
+
+            /* ---- ⑩ **双击**那一行 ⇒ 启停（用户 2026-12-17） ---- */
+            //
+            // ⚠️ **双击在 GTK4 里就是 `row-activated`**：GTK 源码
+            //   `gtklistbox.c` 的 `click_gesture_pressed` 里 `n_press == 2`
+            //   ⇒ `gtk_list_box_activate` ⇒ 发 `row-activated`（单击只选中）
+            //   ⇒ 这里发**同一个信号**，跟真双击走的是同一条路。
+            {
+                let Some(lb) = all::<gtk::ListBox>(&mroot).into_iter().next() else {
+                    fail("清单窗口里找不到那个列表");
+                };
+                let Some(row) = lb.row_at_index(0) else {
+                    fail("清单里没有第一行");
+                };
+                lb.emit_by_name::<()>("row-activated", &[&row]);
+                pump(300);
+                match rx.try_recv() {
+                    Ok(puttyplus::panel::worker::WorkerCmd::ForwardSetEnabled { key, enabled }) => {
+                        if enabled {
+                            fail("双击一条**已启用**的 ⇒ 应当是停用（enabled=false）");
+                        }
+                        if key != "L:8080:db.internal:80" {
+                            fail(&format!("双击停用要用会话自己那个 key：{key}"));
+                        }
+                    }
+                    Ok(_) => fail("双击发错了命令（应当是 ForwardSetEnabled）"),
+                    Err(e) => fail(&format!("双击那一行没有发出命令：{e}")),
+                }
+                let msg = portmapui_err_text();
+                if !msg.contains("已停用") {
+                    fail(&format!("双击停用之后提示行应当写明已停用：{msg}"));
+                }
+                println!("[10/14] 双击那一行 ⇒ 停用（发 ForwardSetEnabled(false)） ✔");
+            }
+
+            /* ---- ⑪ **右键**那一行 ⇒ 弹出菜单（用户 2026-12-17） ---- */
+            {
+                let Some(lb) = all::<gtk::ListBox>(&mroot).into_iter().next() else {
+                    fail("清单窗口里找不到那个列表");
+                };
+                let Some(row) = lb.row_at_index(0) else {
+                    fail("清单里没有第一行");
+                };
+                // ⚠️ **右键手势真的装上了吗**（不然冒烟只是直接调了动作，
+                //   绕过了手势 ⇒ 手势没装上时冒烟照样绿 ⇒ 假绿）。
+                let ctrl = lb.observe_controllers();
+                let mut has_right_click = false;
+                for i in 0..ctrl.n_items() {
+                    if let Some(obj) = ctrl.item(i) {
+                        if let Some(g) = obj.downcast_ref::<gtk::GestureClick>() {
+                            if g.button() == 3 {
+                                has_right_click = true;
+                            }
+                        }
+                    }
+                }
+                if !has_right_click {
+                    fail("清单列表上没有装右键手势（button=3 的 GestureClick）");
+                }
+                // ⚠️ **列表坐标**（右键手势给的就是列表坐标）
+                let Some((x, y)) = row.translate_coordinates(&lb, 0.0, 0.0) else {
+                    fail("拿不到那一行的位置");
+                };
+                puttyplus::portmapui::open_row_menu_at(x as i32, (y + 4.0) as i32);
+                pump(300);
+                let items = puttyplus::portmapui::row_menu_labels();
+                for want in ["停用", "保存到连接配置", "修改…", "删除"] {
+                    if !items.iter().any(|t| t == want) {
+                        fail(&format!("右键菜单里应当有「{want}」，实际：{items:?}"));
+                    }
+                }
+                // ⚠️ **只给「现在能做」的那个动作**（这条开着 ⇒ 只给「停用」）
+                if items.iter().any(|t| t == "启用") {
+                    fail(&format!(
+                        "这条已经开着 ⇒ 菜单里只该有「停用」，不该有「启用」：{items:?}"
+                    ));
+                }
+                println!("[11/14] 右键那一行 ⇒ 弹出菜单（停用/保存/修改/删除） ✔");
+
+                // 可选：截一张**右键菜单**的图（人工看版式）
+                if let Ok(p) = std::env::var("PP_PORTMAP_SHOT") {
+                    pump(300);
+                    shot(&format!("{p}.menu"));
+                }
+
+                // 点菜单里那一条「停用」⇒ 跟点按钮一样真发命令
+                let btns = puttyplus::portmapui::row_menu_buttons();
+                let b_menu = btns
+                    .iter()
+                    .find(|b| puttyplus::menu::item_label(b).as_deref() == Some("停用"))
+                    .unwrap_or_else(|| fail("右键菜单里找不到「停用」那一项"));
+                b_menu.emit_clicked();
+                pump(300);
+                match rx.try_recv() {
+                    Ok(puttyplus::panel::worker::WorkerCmd::ForwardSetEnabled { key, enabled }) => {
+                        if enabled {
+                            fail("菜单里点「停用」发出去的命令必须是 enabled=false");
+                        }
+                        if key != "L:8080:db.internal:80" {
+                            fail(&format!("菜单里点「停用」要用会话自己那个 key：{key}"));
+                        }
+                    }
+                    Ok(_) => fail("菜单里点「停用」发错了命令"),
+                    Err(e) => fail(&format!("菜单里点「停用」没有发出命令：{e}")),
+                }
+                let msg = portmapui_err_text();
+                if !msg.contains("已停用") {
+                    fail(&format!("菜单里点「停用」之后提示行应当写明已停用：{msg}"));
+                }
+                println!("[12/14] 右键菜单里点「停用」⇒ 真发命令 ✔");
+            }
 
             // 可选：截一张「状态列显示已启用」的图（人工看版式）
             if let Ok(p) = std::env::var("PP_PORTMAP_SHOT") {
@@ -432,7 +608,7 @@ fn main() {
         if ini_text().contains("web=L:") {
             fail("确认删除后 ini 里那条也该没了");
         }
-        println!("[10/11] 删除 ⇒ 清单少一条、ini 里也没了 ✔");
+        println!("[13/14] 删除 ⇒ 清单少一条、ini 里也没了 ✔");
 
         /* ---- ⑦ 清单里的项是**模板**：改名 / 改内容都走同一套 API ---- */
         let mut e2 = PortMapEntry::new(
@@ -447,7 +623,7 @@ fn main() {
             fail(&format!("改名后清单不对：{list:?}"));
         }
         let _ = std::fs::remove_dir_all(&home);
-        println!("[11/11] 改名 / 改内容走同一套存储 API ✔");
+        println!("[14/14] 改名 / 改内容走同一套存储 API ✔");
 
         // 可选：再截一张**空清单**的图（人工看空态版式）
         if let Ok(p) = std::env::var("PP_PORTMAP_SHOT") {

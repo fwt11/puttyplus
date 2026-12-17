@@ -4,7 +4,7 @@ PuTTY 兼容的 SSH 终端 + SFTP 图形客户端，**双实现并存且功能�
 
 - **仓库根就是 crate**（`Cargo.toml` / `src/` / `examples/` / `debian/` / `tools/` /
   `docs/`）—— Rust 主线（GTK4 + russh + russh-sftp；**libvte 运行时可选**，
-  阶段 221 起不再依赖 `vte4` crate），lib+bin 结构，1144 个单测（阶段 222 起）。
+  阶段 221 起不再依赖 `vte4` crate），lib+bin 结构，1224 个单测（阶段 241 起）。
   ⚠️ **2026-11-01 起没有 `rust/` 子目录了**：本仓库**直接就是** GitHub 上的发布
   仓库（`git@github.com:fwt11/puttyplus.git`），改完 push 即发布。
 - `c/` — 对照基线。C（GTK3 + VTE + libssh），**已冻结**（Rust 的功能改动不再反向
@@ -581,6 +581,17 @@ xvfb-run -a cargo run --example vte_inproc_smoke        # 阶段 B2：VTE 后端
 
 **怎么验**：`cargo run --example sidebar_tabs_smoke`（13 条断言，已进 CI 的
 「GUI 冒烟」名单）；计划与决策记录见 `docs/SIDEBAR_PLAN_2026-11-27.md` §8/§9。
+
+- ⚠️ **组头（kind==0）的右键菜单可能是空的 ⇒ 弹出来「一小块什么都没有」**
+  （用户 2026-12-17 报：「在『自定义』上点右键，出现的菜单**只高度很小的一块**，
+  什么都看不见」）：`row_menu_items()` 里**组头只有「最近」组有动作**
+  （「清空最近连接」）⇒「自定义」「ssh config」组头的清单是**空的**；而
+  `show_row_menu()` 以前照旧 `pop.popup()` ⇒ GTK 画出一个**高 24 像素**、
+  **0 个项**的空壳。⇒ **清单为空就不弹**（顺手 `pop.popdown()` 收掉上一次
+  可能还开着的）⇒ 守门在 `examples/sidebar_groupmenu_smoke.rs`（**已进 CI 名单**）。
+- ⚠️ **组头名字存的是中文原文**（COL_NAME）⇒ 显示层自己 `tr_dyn` 翻译
+  ⇒ 组名是**识别用的键**（右键菜单靠它认组）⇒ 必须与界面语言无关
+  ⇒ 传 `tr("自定义")` 是错的（英文界面下 COL_NAME 变成 "Custom" ⇒ 认不出来）。
 
 ## 堡垒机场景：回环目标不查 known_hosts（2026-11-11 记）
 
@@ -4405,6 +4416,35 @@ v0.5.5 与 v0.7.1——最后都选了**发新的**⇒ **已发版本的 tag 与
 - ✅ **已发版：v0.9.21**（2026-12-16 23:06，用户拍板走**补丁号**）⇒ 版本
   **三处一致**（`Cargo.toml` / `debian/changelog` 顶条 / tag `v0.9.21`）
   ＋ 发布说明 `docs/发布说明/v0.9.21.md`。
+
+### 阶段 242：端口映射清单的启停（按钮 / 双击 / 右键菜单 ＋ 状态颜色）
+
+用户 2026-12-17：「这个界面，按钮『现在启用』改成『启用』，也不需要是蓝色的。可以通过
+双击或者右键菜单来启用或禁用。启用停用最好带有颜色的状态显示。」
+
+- **按钮**：「现在启用」⇒「**启用**」，并**去掉 `suggested-action`**（那才是主题里的
+  蓝色强调按钮）⇒ 颜色**留给状态列说话**。
+- **一份代码、三个入口**：启停逻辑从按钮回调里抽成 `do_enable` / `do_disable` /
+  `do_toggle` ⇒ ① 按钮条 ② **双击**那一行（GTK4 的 `row-activated` ＝ **双击**
+  才发）③ **右键**那一行 ⇒ 弹层菜单（**只给现在能做**的那个动作）**共用同一份**
+  ⇒ 行为不会分叉。
+- ⚠️ **右键弹层挂「窗口」，不挂「列表」**：端口映射清单**每次刷新都会清空子控件**
+  ⇒ 挂在列表上的 popover 会被当成子控件去清 ⇒ GTK 报 *"Tried to remove non-child"*
+  **而且清不掉** ⇒ 清空循环**转不出来**（**界面直接卡死**）⇒ 挂窗口上 ＋ 定位时把
+  **列表坐标换算成窗口坐标**（`translate_coordinates`）。
+- **状态颜色**：`MapState::css_class()`（纯函数 ＋ 单测）＋ 主题里的
+  `.pp-state-ok`（绿=在跑）/ `.pp-state-warn`（黄=在但没跑）/ `.pp-state-off`
+  （已停用）/ `.pp-error`（红=启动失败）；「未启用」是次要色（**正常状态，不是告警**）。
+- ⚠️⚠️ **GTK 里 CSS 选择器要写两个类**：`label.pp-map-status.pp-state-ok`
+  ⇒ 只写一个类（`label.pp-state-ok`）**压不过**主题自带的
+  `listbox > row:selected label { color: @pp_fg; }` ⇒ 状态列**一直是普通色**
+  （看着像没上色）。⇒ 标签上**同时挂两个类**（`pp-map-status` ＋ `pp-state-*`）。
+  ⇒ **护栏**：冒烟**不只断言类**，**还断言渲染出来的颜色**（`status_colors()` 量
+  样式上下文算出来的前景色）⇒ 「类在、颜色没出来」的**假绿**被堵住。
+- **验证**：`cargo test --lib` **1225 绿 0 红**（新增 1 条）＋ 冒烟
+  `examples/portmap_smoke.rs` 扩到 **15 步全绿** ＋ **反向验证 4 条**（去掉颜色 ⇒
+  红；去掉双击联动 ⇒ 红；去掉右键手势 ⇒ 红；按钮改回蓝色 ⇒ 红）＋ 实拍。
+  ⚠️ **本阶段不发版、不打包、不安装**。
 
 <!-- session-trail:project-memory begin -->
 ## 项目记忆（session-trail 维护）

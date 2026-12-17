@@ -12,8 +12,19 @@
 //! 不用抄 N 遍。端口映射以前只存在**每条连接**的配置里 ⇒ 堡垒机那套
 //! 「本地 8080 → 内网 80」每台服务器都要手抄一遍。
 //!
-//! ⇒ 现在：清单全局一份 ⇒ 选一条 → 「现在启用」（当前会话立刻起这条
+//! ⇒ 现在：清单全局一份 ⇒ 选一条 → 「启用」（当前会话立刻起这条
 //! 转发）或「保存到连接配置」（写进那条连接，下次连接自动带上）。
+//!
+//! ## 启停的三条路（阶段 242）
+//!
+//! 同一件事（启用/停用）有**三个入口**，走的是**同一份代码**
+//! （`do_enable` / `do_disable` / `do_toggle`）：
+//! - 按钮条上的「启用」/「停用」；
+//! - **双击**清单里那一行（GTK4 的 `row-activated`＝双击才发）；
+//! - **右键**那一行 ⇒ 弹出菜单（启用/停用、保存到连接配置、修改、删除）。
+//!
+//! ⇒ 状态列另给**颜色**：绿=在跑、黄=在但没跑、红=启动失败（见
+//!   `MapState::css_class` 与 `theme.rs` 的 `.pp-state-*`）。
 //!
 //! ## 形状
 //!
@@ -55,6 +66,16 @@ pub struct PortMapUi {
     /// ⚠️ **必须用 `Rc<Cell<usize>>`**：刷新那边拿到的是**克隆**⇒ 要是
     ///   裸 `Cell`（值类型），改的就是副本 ⇒ 计数永远停在 0（阶段 238 修）。
     pub sessions: Rc<std::cell::Cell<usize>>,
+    /// 右键菜单的**弹层**（阶段 242）。
+    ///
+    /// ⚠️ **弹层不进控件树** ⇒ 从窗口的 children 里找不到它 ⇒ 冒烟要
+    ///   单独拿（`row_menu_labels()`）。
+    pub row_menu: RefCell<Option<(gtk::Popover, gtk::Box)>>,
+    /// 「在 (x, y) 弹出那一行的右键菜单」这个**动作**（阶段 242）。
+    ///
+    /// ⚠️ **手势与冒烟走同一条路**（右键手势也调它）⇒ 冒烟量到的就是
+    ///   **真弹层**，不是"另写一遍的模拟"。
+    pub open_row_menu: RefCell<Option<Rc<dyn Fn(i32, i32)>>>,
 }
 
 /// 一条清单项在**选中的会话**里当前是什么状态。
@@ -81,6 +102,26 @@ impl MapState {
             MapState::EnabledNotRunning => tr("已启用（未在运行）").to_string(),
             MapState::Disabled => tr("已停用").to_string(),
             MapState::Failed => tr("启动失败").to_string(),
+        }
+    }
+
+    /// 状态列用的 **CSS 类**（颜色）。
+    ///
+    /// ⚠️ **为什么要有颜色**（用户 2026-12-17：「启用停用最好带有颜色的
+    ///   状态显示」）：光看「已启用 / 未启用」两行字要**读**；上了颜色
+    ///   （绿=在跑、黄=在但没跑、红=启动失败）⇒ **扫一眼**就知道这条开没开。
+    /// ⚠️ **别用 GTK 内置的 `.warning` / `.error`**：本项目 BASE 段有一条
+    ///   `label, button, … { color: @pp_fg; }` ⇒ 内置类会被盖掉 ⇒ 自带
+    ///   `.pp-state-*`（见 `theme.rs`）。
+    /// ⚠️ **「未启用」不带语义色**（就是次要色的 `dim-label`）⇒ 没开过是
+    ///   **正常状态**，不是告警。
+    pub fn css_class(self) -> &'static str {
+        match self {
+            MapState::Enabled => "pp-state-ok",
+            MapState::EnabledNotRunning => "pp-state-warn",
+            MapState::Disabled => "pp-state-off",
+            MapState::Failed => "pp-error",
+            MapState::NotEnabled => "dim-label",
         }
     }
 }
@@ -127,7 +168,7 @@ pub fn state_of(
 ///
 /// ⚠️ **为什么需要**：状态列说的是「这条在**选中的会话**里启用了没有」
 ///   ⇒ 会话那边启停一条规则，这个窗口必须跟着变（不然用户看着还是旧的
-///   「未启用」，又去点一次「现在启用」⇒ 撞「该转发已存在」）。
+///   「未启用」，又去点一次「启用」⇒ 撞「该转发已存在」）。
 pub fn refresh_if_open() {
     let f = REFRESH.with(|r| r.borrow().clone());
     if let Some(f) = f {
@@ -209,9 +250,10 @@ fn build(parent: Option<&gtk::Window>) -> gtk::Window {
 
     let hint = gtk::Label::new(Some(tr(
         "端口映射清单。全局一份，任何会话都能用。\n\
-         「状态」列显示这条在下面选中的会话里启用了没有；\n\
-         选一条可以「现在启用」（当前会话立刻起这条转发）或「停用」，\n\
-         也可以「保存到连接配置」（写进那条连接，下次连接自动带上）。",
+         「状态」列显示这条在下面选中的会话里启用了没有（绿=在跑、黄=没跑、红=失败）；\n\
+         选一条可以「启用」（当前会话立刻起这条转发）或「停用」，\n\
+         也可以「保存到连接配置」（写进那条连接，下次连接自动带上）。\n\
+         双击那一行，或右键它 ⇒ 一样能启用/停用。",
     )));
     hint.add_css_class("dim-label");
     hint.set_xalign(0.0);
@@ -258,10 +300,13 @@ fn build(parent: Option<&gtk::Window>) -> gtk::Window {
 
     // ---- 按钮条 ----
     let btns = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    let b_enable = gtk::Button::with_label(tr("现在启用"));
-    b_enable.add_css_class("suggested-action");
+    let b_enable = gtk::Button::with_label(tr("启用"));
+    // ⚠️ **不要 suggested-action**（用户 2026-12-17：「也不需要是蓝色的」）
+    //   ⇒ 蓝色（强调色）按钮跟清单里的「已启用（绿）」抢眼 ⇒ 用普通按钮，
+    //   颜色留给状态列说话。
     b_enable.set_tooltip_text(Some(tr(
-        "在下面选中的会话上立刻起这条转发（进程内，连接断了就没了）。",
+        "在下面选中的会话上立刻起这条转发（进程内，连接断了就没了）。\n\
+         也可以双击清单里那一行，或右键它 → 启用。",
     )));
     let b_save_cfg = gtk::Button::with_label(tr("保存到连接配置"));
     b_save_cfg.set_tooltip_text(Some(tr(
@@ -285,6 +330,23 @@ fn build(parent: Option<&gtk::Window>) -> gtk::Window {
     vbox.append(&btns);
 
     dlg.set_child(Some(&vbox));
+
+    // ---- 右键菜单的**弹层**（阶段 242）----
+    //
+    // ⚠️ **建一次、反复用**（阶段 240 的教训）：在右键手势里现建的 popover
+    //   拿不到后续点击（点菜单项只会把弹层关掉）。
+    //
+    // ⚠️ **挂「窗口」，不挂「列表」**（阶段 242 实测踩到）：列表**每次刷新
+    //   都会把子控件全清空**（`list.remove(&child)`）⇒ 挂在列表上的弹层
+    //   会被当成「子控件」去清 ⇒ GTK 报 "Tried to remove non-child"
+    //   **而且清不掉** ⇒ 清空的循环**转不出来**（界面直接卡死）。
+    //   ⇒ 挂窗口上（窗口的子控件不会被清）⇒ 定位时把**列表坐标**换算成
+    //   **窗口坐标**。
+    let pop = crate::menu::popover(&dlg);
+    let vb = crate::menu::body();
+    pop.set_child(Some(&vb));
+    // 坐标换算要用窗口（弹层的父）
+    let menu_anchor = dlg.clone();
 
     // ---- 快照（刷新时认的是**名字**，不是行号） ----
     let sessions: Rc<RefCell<Vec<(String, Rc<crate::panel::PanelState>)>>> =
@@ -482,15 +544,11 @@ fn build(parent: Option<&gtk::Window>) -> gtk::Window {
                 let status = gtk::Label::new(Some(&state.label()));
                 status.set_xalign(0.0);
                 status.set_size_request(96, -1);
-                match state {
-                    MapState::Enabled => {}
-                    MapState::Failed => {
-                        status.add_css_class("pp-error");
-                    }
-                    _ => {
-                        status.add_css_class("dim-label");
-                    }
-                }
+                // ⚠️ **标记类**（冒烟按它找状态标签 ⇒ 不用靠行内第几个 Label）
+                status.add_css_class("pp-map-status");
+                // ⚠️ **颜色**（绿=在跑、黄=在但没跑、红=失败、灰=没开）——
+                //   用户 2026-12-17：「启用停用最好带有颜色的状态显示」。
+                status.add_css_class(state.css_class());
                 hb.append(&name);
                 hb.append(&kind);
                 hb.append(&status);
@@ -519,6 +577,11 @@ fn build(parent: Option<&gtk::Window>) -> gtk::Window {
             err: err.clone(),
             combo: combo.clone(),
             sessions: Rc::new(std::cell::Cell::new(0)),
+            // ⚠️ **右键菜单的弹层**（阶段 242）：建一次、反复用（现建的
+            //   popover 在右键手势里拿不到后续点击 ⇒ 阶段 240 的教训）。
+            row_menu: RefCell::new(Some((pop.clone(), vb.clone()))),
+            // ⚠️ **打开菜单的动作**：等下面把 show_row_menu 建好再填。
+            open_row_menu: RefCell::new(None),
         });
     });
     refresh();
@@ -547,13 +610,20 @@ fn build(parent: Option<&gtk::Window>) -> gtk::Window {
     // ---- 外部（会话里的转发变了）也能叫它刷新 ----
     REFRESH.with(|r| *r.borrow_mut() = Some(Rc::clone(&refresh)));
 
-    // ---- 现在启用 ----
-    {
-        let b = b_enable.clone();
+    // ===================================================================
+    // 动作（阶段 242）：**按钮 / 双击 / 右键菜单走同一条路**
+    // ===================================================================
+    //
+    // ⚠️ **为什么抽出来**：以前这些逻辑写在按钮回调里 ⇒ 双击与右键菜单
+    //   没法复用（只能再抄一遍 ⇒ 两边行为迟早不一致 ⇒ 用户按双击跟按按钮
+    //   得到不一样的结果）⇒ 现在**只有一份**，三个入口都调它。
+
+    // 「启用」：在**选中的会话**上立刻起这条转发。
+    let do_enable: Rc<dyn Fn()> = {
         let selected_entry = selected_entry.clone();
         let selected_session = selected_session.clone();
         let err = err.clone();
-        b.connect_clicked(move |_| {
+        Rc::new(move || {
             let Some(e) = selected_entry() else {
                 err.set_text(&tr("先在列表里选一条端口映射。"));
                 return;
@@ -608,16 +678,15 @@ fn build(parent: Option<&gtk::Window>) -> gtk::Window {
                 return;
             }
             err.set_text(&trf!("已启用：{v0}", v0 = e.rule.display()));
-        });
-    }
+        })
+    };
 
-    // ---- 停用 ----
-    {
-        let b = b_disable.clone();
+    // 「停用」：把这条转发在会话里关掉（规则留着，可以再启用）。
+    let do_disable: Rc<dyn Fn()> = {
         let selected_entry = selected_entry.clone();
         let selected_session = selected_session.clone();
         let err = err.clone();
-        b.connect_clicked(move |_| {
+        Rc::new(move || {
             let Some(e) = selected_entry() else {
                 err.set_text(&tr("先在列表里选一条端口映射。"));
                 return;
@@ -662,16 +731,15 @@ fn build(parent: Option<&gtk::Window>) -> gtk::Window {
                 return;
             }
             err.set_text(&trf!("已停用：{v0}", v0 = e.rule.display()));
-        });
-    }
+        })
+    };
 
-    // ---- 保存到连接配置 ----
-    {
-        let b = b_save_cfg.clone();
+    // 「保存到连接配置」：写进选中的那条连接（**追加**，不动它已有的规则）。
+    let do_save_cfg: Rc<dyn Fn()> = {
         let selected_entry = selected_entry.clone();
         let selected_session = selected_session.clone();
         let err = err.clone();
-        b.connect_clicked(move |_| {
+        Rc::new(move || {
             let Some(e) = selected_entry() else {
                 err.set_text(&tr("先在列表里选一条端口映射。"));
                 return;
@@ -717,56 +785,22 @@ fn build(parent: Option<&gtk::Window>) -> gtk::Window {
                 }
                 Err(crate::connmgr::FwdTargetErr::Ambiguous(names)) => {
                     err.set_text(&trf!(
-                        "有多个 ssh 别名指向这台机器（{v0}），\n说不清规则该存哪一条。\n请在连接管理器里建一个自建条目，再从它连接。",
+                        "有多个 ssh 别名指向这台机器（{v0}），\n\
+                         说不清规则该存哪一条。\n\
+                         请在连接管理器里建一个自建条目，再从它连接。",
                         v0 = names.join(tr("、"))
                     ));
                 }
             }
-        });
-    }
+        })
+    };
 
-    // ---- 新建 ----
-    {
-        let b = b_new.clone();
-        let me = me_weak.clone();
-        let refresh = refresh.clone();
-        b.connect_clicked(move |_| {
-            // ⚠️ **子对话框的父窗口 = 清单窗口自己**（不是主窗口）
-            let parent_arg = me.upgrade();
-            let me = me.clone();
-            let refresh = refresh.clone();
-            edit_dialog(parent_arg.as_ref(), None, move |opt| {
-                if let Some(e) = opt {
-                    let parent = me.upgrade();
-                    // ⚠️ **重名要拒绝**（save 是「有就覆盖」的 upsert ⇒
-                    //    不挡一下就会静默覆盖别人那条）
-                    if portmaps::find(&e.name).is_some() {
-                        crate::term::alert(
-                            parent.as_ref(),
-                            &tr("保存失败：已经有同名的端口映射了。"),
-                        );
-                        return;
-                    }
-                    if !portmaps::save(&e) {
-                        crate::term::alert(
-                            parent.as_ref(),
-                            &tr("保存端口映射失败（规则不合法，或没有写权限）。"),
-                        );
-                        return;
-                    }
-                }
-                refresh();
-            });
-        });
-    }
-
-    // ---- 修改 ----
-    {
-        let b = b_edit.clone();
+    // 「修改…」：开编辑对话框改这一条。
+    let do_edit: Rc<dyn Fn()> = {
         let me = me_weak.clone();
         let refresh = refresh.clone();
         let selected = selected_entry.clone();
-        b.connect_clicked(move |_| {
+        Rc::new(move || {
             let Some(cur) = selected() else {
                 let parent = me.upgrade();
                 crate::term::alert(parent.as_ref(), &tr("先在列表里选一条端口映射。"));
@@ -807,16 +841,15 @@ fn build(parent: Option<&gtk::Window>) -> gtk::Window {
                 }
                 refresh();
             });
-        });
-    }
+        })
+    };
 
-    // ---- 删除 ----
-    {
-        let b = b_del.clone();
+    // 「删除」：确认框 ⇒ 清单少一条。
+    let do_delete: Rc<dyn Fn()> = {
         let me = me_weak.clone();
         let refresh = refresh.clone();
         let selected = selected_entry.clone();
-        b.connect_clicked(move |_| {
+        Rc::new(move || {
             let Some(cur) = selected() else {
                 let parent = me.upgrade();
                 crate::term::alert(parent.as_ref(), &tr("先在列表里选一条端口映射。"));
@@ -837,9 +870,236 @@ fn build(parent: Option<&gtk::Window>) -> gtk::Window {
                     }
                 },
             );
+        })
+    };
+
+    // 「按当前状态启停」：**双击**那一行、右键菜单里那一条都走它。
+    //
+    // ⚠️ **开着 ⇒ 停用，其余 ⇒ 启用**（已启用（未在运行）也算开着：
+    //   规则在、只是没在监听 ⇒ 用户要的是「停掉它」）。
+    let do_toggle: Rc<dyn Fn()> = {
+        let selected_entry = selected_entry.clone();
+        let session_views = session_views.clone();
+        let do_enable = do_enable.clone();
+        let do_disable = do_disable.clone();
+        Rc::new(move || {
+            let Some(e) = selected_entry() else {
+                // ⚠️ **清单空着时第 0 行是提示文字**（不是一条映射）⇒ 静默
+                //   忽略（用户什么也没点错，别报「先选一条」）。
+                return;
+            };
+            match state_of(&e, &session_views()) {
+                MapState::Enabled | MapState::EnabledNotRunning => do_disable(),
+                _ => do_enable(),
+            }
+        })
+    };
+
+    // ---- 按钮条：按钮只是**动作的入口**（逻辑在上面那一份） ----
+    {
+        let b = b_enable.clone();
+        let f = do_enable.clone();
+        b.connect_clicked(move |_| f());
+    }
+    {
+        let b = b_disable.clone();
+        let f = do_disable.clone();
+        b.connect_clicked(move |_| f());
+    }
+    {
+        let b = b_save_cfg.clone();
+        let f = do_save_cfg.clone();
+        b.connect_clicked(move |_| f());
+    }
+
+    // ---- 新建 ----
+    {
+        let b = b_new.clone();
+        let me = me_weak.clone();
+        let refresh = refresh.clone();
+        b.connect_clicked(move |_| {
+            // ⚠️ **子对话框的父窗口 = 清单窗口自己**（不是主窗口）
+            let parent_arg = me.upgrade();
+            let me = me.clone();
+            let refresh = refresh.clone();
+            edit_dialog(parent_arg.as_ref(), None, move |opt| {
+                if let Some(e) = opt {
+                    let parent = me.upgrade();
+                    // ⚠️ **重名要拒绝**（save 是「有就覆盖」的 upsert ⇒
+                    //    不挡一下就会静默覆盖别人那条）
+                    if portmaps::find(&e.name).is_some() {
+                        crate::term::alert(
+                            parent.as_ref(),
+                            &tr("保存失败：已经有同名的端口映射了。"),
+                        );
+                        return;
+                    }
+                    if !portmaps::save(&e) {
+                        crate::term::alert(
+                            parent.as_ref(),
+                            &tr("保存端口映射失败（规则不合法，或没有写权限）。"),
+                        );
+                        return;
+                    }
+                }
+                refresh();
+            });
         });
     }
 
+    {
+        let b = b_edit.clone();
+        let f = do_edit.clone();
+        b.connect_clicked(move |_| f());
+    }
+
+    {
+        let b = b_del.clone();
+        let f = do_delete.clone();
+        b.connect_clicked(move |_| f());
+    }
+
+    // ---- **双击**那一行 ⇒ 启用/停用（用户 2026-12-17：
+    //      「可以通过双击或者右键菜单来启用或禁用」） ----
+    //
+    // ⚠️ GTK4 的 `row-activated` **是双击才发**（单击只选中）⇒ 正好当
+    //   「双击」用；回车也会触发（同样是「我要动这一条」）。
+    {
+        let list = list.clone();
+        let do_toggle = do_toggle.clone();
+        list.connect_row_activated(move |_, _row| do_toggle());
+    }
+
+    // ---- **右键**那一行 ⇒ 弹出菜单 ----
+    //
+    // ⚠️ **弹层（`pop` / `vb`）建在「列表」那段**（阶段 240 的教训）：
+    //   在右键手势里现建的 popover 拿不到后续点击（点菜单项只会把弹层
+    //   关掉）⇒ 必须在**建窗口时**就建好、反复用。
+
+    // 在**列表坐标** (x, y) 处弹出那一行的右键菜单。
+    //
+    // ⚠️ **手势与冒烟走同一条路**（`open_row_menu_at` 也调它）⇒ 冒烟
+    //   量到的就是**真弹层**，不是"另写一遍的模拟"。
+    let show_row_menu: Rc<dyn Fn(i32, i32)> = {
+        let list = list.clone();
+        let snapshot = snapshot.clone();
+        let session_views = session_views.clone();
+        let pop = pop.clone();
+        let vb = vb.clone();
+        let menu_anchor = menu_anchor.clone();
+        let do_enable = do_enable.clone();
+        let do_disable = do_disable.clone();
+        let do_save_cfg = do_save_cfg.clone();
+        let do_edit = do_edit.clone();
+        let do_delete = do_delete.clone();
+        Rc::new(move |x: i32, y: i32| {
+            // ---- 指针下那一行 ----
+            let Some(row) = list.row_at_y(y) else {
+                return;
+            };
+            let idx = row.index();
+            if idx < 0 {
+                return;
+            }
+            let Some(entry) = snapshot.borrow().get(idx as usize).cloned() else {
+                // ⚠️ **空清单时第 0 行是提示文字**（不是一条映射）⇒ 不弹
+                //   （阶段 240：弹一个空壳比不弹更让人以为程序坏了）。
+                pop.popdown();
+                return;
+            };
+            // ⚠️ **右键先选中指针下的那一行**（动作要作用于它）
+            list.select_row(Some(&row));
+
+            // ---- 菜单体（每次右键重建） ----
+            while let Some(c) = vb.first_child() {
+                vb.remove(&c);
+            }
+            let on = matches!(
+                state_of(&entry, &session_views()),
+                MapState::Enabled | MapState::EnabledNotRunning
+            );
+            // ⚠️ **只给「现在能做」的那个动作**：开着 ⇒ 给「停用」，没开 ⇒
+            //   给「启用」（两个都给 = 用户得自己猜该点哪个）。
+            let b_toggle = crate::menu::item(
+                if on {
+                    "media-playback-stop-symbolic"
+                } else {
+                    "media-playback-start-symbolic"
+                },
+                if on { "停用" } else { "启用" },
+                None,
+            );
+            let b_save = crate::menu::item("document-save-symbolic", "保存到连接配置", None);
+            let b_mod = crate::menu::item("document-edit-symbolic", "修改…", None);
+            let b_del = crate::menu::item("edit-delete-symbolic", "删除", None);
+            crate::menu::danger(&b_del);
+
+            let pop2 = pop.clone();
+            let f = if on {
+                do_disable.clone()
+            } else {
+                do_enable.clone()
+            };
+            b_toggle.connect_clicked(move |_| {
+                pop2.popdown();
+                f();
+            });
+            let pop2 = pop.clone();
+            let f = do_save_cfg.clone();
+            b_save.connect_clicked(move |_| {
+                pop2.popdown();
+                f();
+            });
+            let pop2 = pop.clone();
+            let f = do_edit.clone();
+            b_mod.connect_clicked(move |_| {
+                pop2.popdown();
+                f();
+            });
+            let pop2 = pop.clone();
+            let f = do_delete.clone();
+            b_del.connect_clicked(move |_| {
+                pop2.popdown();
+                f();
+            });
+
+            vb.append(&b_toggle);
+            vb.append(&b_save);
+            vb.append(&crate::menu::sep());
+            vb.append(&b_mod);
+            vb.append(&b_del);
+
+            // ⚠️ **坐标换算**：手势给的是**列表坐标**，弹层挂在**窗口**上
+            //   ⇒ `set_pointing_to` 要的是**窗口坐标**（不换算 ⇒ 菜单弹在
+            //   窗口左上角，而不是鼠标那儿）。
+            let (px, py) = list
+                .translate_coordinates(&menu_anchor, x as f64, y as f64)
+                .unwrap_or((x as f64, y as f64));
+            pop.set_pointing_to(Some(&gtk::gdk::Rectangle::new(
+                px as i32, py as i32, 1, 1,
+            )));
+            pop.popup();
+        })
+    };
+
+    // 右键手势（⚠️ GTK4 没有 `connect_button_press_event` ⇒ 用 GestureClick）
+    {
+        let list = list.clone();
+        let show_row_menu = show_row_menu.clone();
+        let click = gtk::GestureClick::new();
+        click.set_button(3);
+        click.connect_pressed(move |_g, _n, x, y| {
+            show_row_menu(x as i32, y as i32);
+        });
+        list.add_controller(click);
+    }
+
+    // ⚠️ **登记进 UI**（手势与冒烟走同一条路 ⇒ 冒烟能真的弹出这个菜单）
+    UI.with(|u| {
+        if let Some(ui) = u.borrow().as_ref() {
+            *ui.open_row_menu.borrow_mut() = Some(show_row_menu.clone());
+        }
+    });
     dlg
 }
 
@@ -851,7 +1111,7 @@ fn ssh_session_count() -> usize {
         .count()
 }
 
-/// 「现在启用」的前置检查（**纯函数** ⇒ 单测能钉住，界面也只写一份口径）。
+/// 「启用」的前置检查（**纯函数** ⇒ 单测能钉住，界面也只写一份口径）。
 ///
 /// ⚠️ **为什么要抽出来**：以前这段判断写在按钮回调里 ⇒ 没法单测 ⇒ 改坏了
 ///    只有真连上服务器才看得出来（用户那边才发现）。
@@ -925,6 +1185,152 @@ pub fn err_text() -> String {
 /// 会话下拉里有几条会话。
 pub fn session_count() -> usize {
     UI.with(|u| u.borrow().as_ref().map(|ui| ui.sessions.get()).unwrap_or(0))
+}
+
+/// 在**列表坐标** (x, y) 处弹出那一行的右键菜单（冒烟用）。
+///
+/// ⚠️ **跟右键手势走同一条路**（手势那边调的是同一个动作）⇒ 冒烟量到的
+///   就是**真弹层**。
+pub fn open_row_menu_at(x: i32, y: i32) {
+    let f = UI.with(|u| {
+        u.borrow()
+            .as_ref()
+            .and_then(|ui| ui.open_row_menu.borrow().clone())
+    });
+    if let Some(f) = f {
+        f(x, y);
+    }
+}
+
+/// 右键菜单里现在有哪些项（**给用户看的文字**）——冒烟断言用。
+pub fn row_menu_labels() -> Vec<String> {
+    UI.with(|u| {
+        let u = u.borrow();
+        let Some(ui) = u.as_ref() else {
+            return Vec::new();
+        };
+        let Some((_pop, vb)) = ui.row_menu.borrow().clone() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let mut cur = vb.first_child();
+        while let Some(c) = cur {
+            // 菜单项是 Button，文字在带 `pp-menu-label` 类的 Label 里
+            if let Some(b) = c.downcast_ref::<gtk::Button>() {
+                if let Some(t) = crate::menu::item_label(b) {
+                    out.push(t);
+                }
+            }
+            cur = c.next_sibling();
+        }
+        out
+    })
+}
+
+/// 右键菜单里的**按钮**（按顺序，分隔线不算）——冒烟要点某一项用。
+pub fn row_menu_buttons() -> Vec<gtk::Button> {
+    UI.with(|u| {
+        let u = u.borrow();
+        let Some(ui) = u.as_ref() else {
+            return Vec::new();
+        };
+        let Some((_pop, vb)) = ui.row_menu.borrow().clone() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let mut cur = vb.first_child();
+        while let Some(c) = cur {
+            if let Some(b) = c.downcast_ref::<gtk::Button>() {
+                out.push(b.clone());
+            }
+            cur = c.next_sibling();
+        }
+        out
+    })
+}
+
+/// 每一行**状态列**渲染出来的**颜色**（`#rrggbb`）——冒烟断言用。
+///
+/// ⚠️ **为什么不看 CSS 类、改看「渲染出来的颜色」**（阶段 242 实测踩到）：
+///   类挂上了 ≠ 颜色出来了 —— 主题里 `listbox > row:selected label` 那条
+///   会把**只写一个类**的选择器压掉 ⇒ 类在、颜色却是普通色 ⇒ 只断言类
+///   的冒烟**照样绿**（假绿）。⇒ 这里量**样式上下文算出来的前景色**
+///   （= 真正画出来的那一个）。
+pub fn status_colors() -> Vec<String> {
+    UI.with(|u| {
+        let u = u.borrow();
+        let Some(ui) = u.as_ref() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let mut cur = ui.list.first_child();
+        while let Some(child) = cur {
+            if let Some(row) = child.downcast_ref::<gtk::ListBoxRow>() {
+                let color = status_label(row.upcast_ref::<gtk::Widget>())
+                    .map(|l| {
+                        let c = l.style_context().color();
+                        format!(
+                            "#{:02x}{:02x}{:02x}",
+                            (c.red() * 255.0) as u8,
+                            (c.green() * 255.0) as u8,
+                            (c.blue() * 255.0) as u8
+                        )
+                    })
+                    .unwrap_or_default();
+                out.push(color);
+            }
+            cur = child.next_sibling();
+        }
+        out
+    })
+}
+
+/// 每一行**状态列**用的 CSS 类（冒烟断言颜色用）——一行一条。
+///
+/// ⚠️ **不把标记类 `pp-map-status` 算进去**（那是给冒烟找标签用的）。
+pub fn status_css_classes() -> Vec<String> {
+    UI.with(|u| {
+        let u = u.borrow();
+        let Some(ui) = u.as_ref() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let mut cur = ui.list.first_child();
+        while let Some(child) = cur {
+            if let Some(row) = child.downcast_ref::<gtk::ListBoxRow>() {
+                let classes = status_label(row.upcast_ref::<gtk::Widget>())
+                    .map(|l| {
+                        l.css_classes()
+                            .iter()
+                            .filter(|c| c.as_str() != "pp-map-status")
+                            .map(|c| c.to_string())
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    })
+                    .unwrap_or_default();
+                out.push(classes);
+            }
+            cur = child.next_sibling();
+        }
+        out
+    })
+}
+
+/// 找出这一行里**状态列**那个 Label（带 `pp-map-status` 标记类）。
+fn status_label(w: &gtk::Widget) -> Option<gtk::Label> {
+    if let Some(l) = w.downcast_ref::<gtk::Label>() {
+        if l.css_classes().iter().any(|c| c == "pp-map-status") {
+            return Some(l.clone());
+        }
+    }
+    let mut cur = w.first_child();
+    while let Some(c) = cur {
+        if let Some(f) = status_label(&c) {
+            return Some(f);
+        }
+        cur = c.next_sibling();
+    }
+    None
 }
 
 /// 递归收集 Label 的文字（列表行是 Box 包 Label）。
@@ -1212,6 +1618,39 @@ mod tests {
         );
     }
 
+    /// **状态列的颜色**（阶段 242）：五种状态各有一个类，且**语义对得上**。
+    ///
+    /// ⚠️ **为什么单测钉住**：颜色是**用户看得见**的东西（用户 2026-12-17
+    ///   「启用停用最好带有颜色的状态显示」）⇒ 改坏了只有用户看得见 ⇒ 用
+    ///   单测钉住「哪种状态配哪种颜色」。
+    #[test]
+    fn 状态的颜色分得清() {
+        assert_eq!(MapState::Enabled.css_class(), "pp-state-ok", "在跑=绿");
+        assert_eq!(
+            MapState::EnabledNotRunning.css_class(),
+            "pp-state-warn",
+            "在但没跑=黄"
+        );
+        assert_eq!(MapState::Failed.css_class(), "pp-error", "失败=红");
+        assert_eq!(MapState::Disabled.css_class(), "pp-state-off", "已停用");
+        assert_eq!(
+            MapState::NotEnabled.css_class(),
+            "dim-label",
+            "没开过是正常状态 ⇒ 不该带语义色"
+        );
+        // ⚠️ **五种状态的颜色不许撞**（撞了就分不清了）
+        let mut seen = std::collections::HashSet::new();
+        for st in [
+            MapState::NotEnabled,
+            MapState::Enabled,
+            MapState::EnabledNotRunning,
+            MapState::Disabled,
+            MapState::Failed,
+        ] {
+            assert!(seen.insert(st.css_class()), "两种状态用了同一个颜色：{}", st.css_class());
+        }
+    }
+
     /// **按语义匹配，不按字符串**（连接配置里手写的规则常省掉监听地址）。
     #[test]
     fn 状态按语义匹配不按字符串() {
@@ -1242,7 +1681,7 @@ mod tests {
 
     /// **没会话 / 没连上 ⇒ 都要说清原因**（不许点了没反应）。
     #[test]
-    fn 现在启用的前置检查会说清原因() {
+    fn 启用的前置检查会说清原因() {
         assert!(enable_precheck(true, true).is_ok(), "有会话且连上了 ⇒ 应当放行");
         let e1 = enable_precheck(false, false).unwrap_err();
         assert!(e1.contains("会话"), "没会话要说清是会话的事：{e1}");

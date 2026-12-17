@@ -2344,6 +2344,32 @@ tooltip { background-color: @pp_bg; color: @pp_fg; border-color: @pp_border; }
  * 不像错误。所以自带一个 `.pp-error`。
  */
 label.pp-error { color: @pp_err; }
+
+/* 端口映射清单的**状态列**（阶段 242）：一眼看出这条开着没。
+ *
+ * ⚠️ **颜色语义跟 `State`（成功/警告/错误）一致**：绿=在跑、黄=在但没跑、
+ *   红=启动失败、灰=没开、正常色=已停用。
+ * ⚠️ **别用 GTK 内置的 `.warning` / `.error`**：本项目 BASE 段有一条
+ *   `label, button, … { color: @pp_fg; }`（见上）⇒ 内置类会被盖掉 ⇒
+ *   自带 `.pp-state-*`。
+ *
+ * ⚠️⚠️ **选择器要写**两个**类**（`label.pp-map-status.pp-state-ok`）——
+ *   这是**实测**出来的（阶段 242 踩到）：主题里有一条
+ *   `listbox > row:selected label { color: @pp_fg; }`（两个元素 + 一个
+ *   伪类）⇒ **只写一个类**（`label.pp-state-ok`）的选择器**压不过它** ⇒
+ *   状态列**一直是普通色**（看着像没上色）。实测：
+ *     `label.pp-t-a`        ⇒ 输（被行内那条盖掉）
+ *     `label.pp-t-a.pp-t-b` ⇒ 赢 ✔
+ *   ⇒ 标签上**同时挂两个类**（`pp-map-status` ＋ `pp-state-*`），选择器
+ *   也**把两个类都写上** ⇒ 颜色才真的出来。
+ */
+label.pp-map-status.pp-state-ok   { color: @pp_ok; font-weight: 600; }
+label.pp-map-status.pp-state-warn { color: @pp_warn; font-weight: 600; }
+/* 「已停用」：比「未启用」**更重一点**（用户停过 ⇒ 不是从来没开过）⇒
+   用前景色而不是次要色，但仍不带语义色（别看成告警）。 */
+label.pp-map-status.pp-state-off  { color: @pp_fg; font-weight: 600; }
+/* ⚠️ **失败态也照这个口径写两个类**（否则「启动失败」那行也是普通色）。 */
+label.pp-map-status.pp-error      { color: @pp_err; font-weight: 600; }
 "#;
 
 /* ---------------- 视觉基线 v1：颜色令牌（阶段 200） ----------------
