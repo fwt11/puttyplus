@@ -13,7 +13,7 @@
 //! ```
 
 /// （中文原文, 英文译文）—— 按中文原文排序，供二分查找。
-pub static EN: [(&str, &str); 2485] = [
+pub static EN: [(&str, &str); 2487] = [
     ("\n\n⚠ 有规则没能写进 PuTTY 会话（该格式表达不了），仍留在 PuTTYPlus 里：\n{v0}", "\n\n⚠ Some rules could not be written into the PuTTY session (that format cannot express them); they stay in PuTTYPlus:\n{v0}"),
     ("\n\n失败：\n{v0}", "\n\nFailed:\n{v0}"),
     ("\n\n当前会话没有保存在连接列表里——不影响使用：从这个会话打开工作台就能看到这条连接。它跟着当前会话走，当前会话不保存，它也不会进连接列表。", "\n\nThis session is not saved in the connection list — that does not affect anything: opening the workbench from this session shows the connection. It follows the current session; if the session is not saved, it is not added to the connection list either."),
@@ -461,6 +461,7 @@ pub static EN: [(&str, &str); 2485] = [
     ("保存失败：已经有同名的端口映射了。", "Save failed: a port mapping with the same name already exists."),
     ("保存密码", "Save password"),
     ("保存并关闭", "Save and close"),
+    ("保存并启用", "Save and enable"),
     ("保存并连接", "Save and connect"),
     ("保存端口映射失败（规则不合法，或没有写权限）。", "Could not save the port mapping (invalid rule, or no write permission)."),
     ("保存这条数据库的密码", "Save this database's password"),
@@ -488,7 +489,6 @@ pub static EN: [(&str, &str); 2485] = [
     ("停止这个容器", "Stop this container"),
     ("停用", "Disable"),
     ("停用该转发（规则保留，可再启用）", "Disable this forward (the rule is kept and can be enabled again)"),
-    ("停用这条转发（规则留在会话里，可以再启用）。\n从连接配置带过来的规则，重新连接后还会自动带上。", "Disable this forward (the rule stays in the session and can be enabled again).\nRules loaded from the connection config come back on the next connect."),
     ("健康", "Healthy"),
     ("健康检查中", "Health check starting"),
     ("偶 (e)", "Even (e)"),
@@ -831,7 +831,6 @@ pub static EN: [(&str, &str); 2485] = [
     ("回车：下一个（{v0}\n{v1}：上一个）", "Enter: next ({v0}\n{v1}: previous)"),
     ("在 SQL 编辑器里只执行选中的那段", "Run only the selected part in the SQL editor"),
     ("在 SQL 编辑器里执行（执行整个编辑框的内容）", "Run in the SQL editor (runs the whole editor content)"),
-    ("在下面选中的会话上立刻起这条转发（进程内，连接断了就没了）。\n也可以双击清单里那一行，或右键它 → 启用。", "Start this forward right away on the session selected below (in-process; it goes away when the connection drops).\nYou can also double-click the row in the list, or right-click it → Enable."),
     ("在容器终端中查找…", "Find in the container terminal…"),
     ("在容器终端的输出里查找", "Search in the container terminal output"),
     ("在容器里打开一个交互式 shell（等价于 docker exec -it）", "Open an interactive shell inside the container (like docker exec -it)"),
@@ -1013,6 +1012,8 @@ pub static EN: [(&str, &str); 2485] = [
     ("左边的对象树里看表、视图、函数；也可以直接写一条 SQL 跑起来。", "Browse tables, views and functions in the object tree on the left; or write a SQL statement and run it right away."),
     ("差异", "Difference"),
     ("已保存", "Saved"),
+    ("已保存并启用：{v0}", "Saved and enabled: {v0}"),
+    ("已保存，但没能启用：{why}", "Saved, but it could not be enabled: {why}"),
     ("已修改 {n} 行，点「保存修改」才写库", "{n} rows modified — they are written to the database only when you click \"Save changes\""),
     ("已停止", "Stopped"),
     ("已停用", "Disabled"),
@@ -1291,6 +1292,7 @@ pub static EN: [(&str, &str); 2485] = [
     ("拖动查看右侧的列", "Drag to see the columns on the right"),
     ("拖动查看完整文件名", "Drag to see the full file name"),
     ("拖进来的东西里没有可上传的本地文件", "None of the dropped items is a local file that can be uploaded"),
+    ("拨动这个开关，就能在这条会话里启用或停用这条转发。", "Flip this switch to enable or disable that forward in the session picked below."),
     ("拿不到进程属性列表的大小", "Could not get the size of the process attribute list"),
     ("挂载", "Mounts"),
     ("指向", "Points to"),
@@ -1896,7 +1898,7 @@ pub static EN: [(&str, &str); 2485] = [
     ("端口映射 — PuTTYPlus", "Port mapping - PuTTYPlus"),
     ("端口映射…", "Port mapping..."),
     ("端口映射…（全局清单：选一条映射到会话）", "Port mapping... (global list: pick one to map onto a session)"),
-    ("端口映射清单。全局一份，任何会话都能用。\n「状态」列显示这条在下面选中的会话里启用了没有（绿=在跑、黄=没跑、红=失败）；\n选一条可以「启用」（当前会话立刻起这条转发）或「停用」，\n也可以「保存到连接配置」（写进那条连接，下次连接自动带上）。\n双击那一行，或右键它 ⇒ 一样能启用/停用。", "Port mapping list. One global copy, usable from any session.\nThe \"Status\" column shows whether it is enabled in the session picked below (green=running, yellow=not running, red=failed).\nPick one to \"Enable\" (the current session starts that forward right away) or \"Disable\",\nor \"Save to connection config\" (written into that connection, applied on the next connect).\nDouble-click a row, or right-click it, to enable/disable it too."),
+    ("端口映射清单。全局一份，任何会话都能用。\n「状态」列是一个开关：拨动它，就能在下面选中的会话里启用或停用这条转发\n（开着=已启用；黄字=没在运行，红字=启动失败）。\n也可以「保存到连接配置」（写进那条连接，下次连接自动带上）。\n双击那一行，或右键它 ⇒ 一样能启用/停用。", "Port mapping list. One global copy, usable from any session.\nThe \"Status\" column is a switch: flip it to enable or disable that forward in the session picked below\n(on = enabled; yellow text = not running, red text = failed to start).\nOr \"Save to connection config\" (written into that connection, applied on the next connect).\nDouble-click a row, or right-click it, to enable/disable it too."),
     ("端口要在 1 到 65535 之间", "Port must be between 1 and 65535"),
     ("端口转发", "Port forwarding"),
     ("端口转发 — PuTTYPlus", "Port forwarding — PuTTYPlus"),
@@ -2265,7 +2267,7 @@ pub static EN: [(&str, &str); 2485] = [
     ("这条会话还没连上——连上之后才能启用转发。", "This session is not connected yet - a forward can only be enabled once it is connected."),
     ("这条在这条会话里还没启用过——没什么可停用的。", "This mapping has not been enabled in that session yet - there is nothing to disable."),
     ("这条已经停用了。", "This one is already disabled."),
-    ("这条已经启用了（要停用请点「停用」）。", "This one is already enabled (use \"Disable\" to turn it off)."),
+    ("这条已经启用了（要停用请拨动开关）。", "This one is already enabled (flip the switch to turn it off)."),
     ("这条已经在那条连接的配置里了。", "This mapping is already in that connection's config."),
     ("这条数据库会存进数据库清单（全局一份，不绑定会话）。连接时通过当前会话开通道，不新建连接、不占本地端口。", "This database is saved to the database list (one global list, not bound to a session). Connecting goes through the current session's channel: no new connection, no local port."),
     ("这条映射作用在哪条已打开的 SSH 会话上（转发跑在应用自己那条连接上）。", "Which open SSH session this mapping applies to (the forward runs on the application's own connection)."),
