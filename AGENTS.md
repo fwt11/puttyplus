@@ -4502,8 +4502,18 @@ v0.5.5 与 v0.7.1——最后都选了**发新的**⇒ **已发版本的 tag 与
   ⇒ 修法：`cargo fetch` 同步 lock（一行）＋ **`tools/check_version.py` 加查
   `Cargo.lock`**（版本号从三处变**四处**）＋ AGENTS.md 发版清单改成「四处一起改」。
   ⇒ 确认远端**没有**该 Release（`release not found`）⇒ **删远程 tag 重推** ⇒
-  tag `v0.9.23` 指向 `d77b2e3` ⇒ **GitHub Release 已产出**（**8 个资产**：两个 deb
-  ＋ 四个 tar.gz ＋ Windows 安装包 ＋ `SHA256SUMS`）。
+  **GitHub Release 已产出**（**8 个资产**：两个 deb ＋ 四个 tar.gz ＋ Windows
+  安装包 ＋ `SHA256SUMS`）。
+  ⇒ ⚠️ **2026-12-18：用户指示「覆盖当前版本」** ⇒ **把 tag `v0.9.23` 挪到新提交
+  `070f81a`（阶段 243 进来）＋ 重跑工作流** ⇒ **同名资产原地覆盖**（版本号与
+  下载地址不变，**文件内容变了**）⇒ 发布说明的「下载」段**明说**（已下载过的要
+  重新下载、重新对照 `SHA256SUMS` 校验）。
+  ⇒ 💡 **覆盖同名资产不用手删 Release**：`release.yml` 的 publish job 本来就
+  写好了 —— Release **已存在就复用它的 id**（并顺手 PATCH 一次正文 ⇒ 发布说明
+  改了也能刷新）＋ 上传资产时**同名先删掉**（不然 GitHub 报 422）⇒
+  「删远程 tag → 重推」即可。
+  ⇒ 💡 **发布说明的改动要在打 tag 之前就进 main**（工作流按 **tag 指的那个
+  commit** checkout）⇒ 否则 Release 正文会是旧的。
   ⚠️ **只发版，不安装到本机**（`dpkg -i` 要用户点头）。
 
 <!-- session-trail:project-memory begin -->
