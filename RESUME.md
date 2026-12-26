@@ -7428,3 +7428,37 @@ v0.9.20，**不走**「新功能走 v0.10.0」的惯例）⇒ 版本**三处一�
   Windows 的 Pango 行为（只在 Linux 上用 `PUTTYPLUS_NO_FONTCONFIG=1` 强制走了
   同一条兜底路径）。
 - ⚠️ **本阶段不发版、不打包、不安装**。
+
+**⑨ 发版 v0.9.24**（用户 2026-12-26 指示：「发 v0.9.24（含 244＋245）」）
+
+- **发的是哪两批**：阶段 244（大文件下载 Timeout 根治 ＋ 传输并发动态化 ＋ 队列窗口
+  瘦身）＋ 阶段 245（点「去设置」3 秒 → 80 毫秒）⇒ 两批都是**修复 / 优化**
+  ⇒ 走**补丁号 v0.9.24**（不占 v0.10.0 的新功能号）。
+- **提交与版本号**：
+  - `cf78d61` 阶段 244＋245 的全部代码 ＋ 冒烟 ＋ 台账（**21 个文件**，
+    ＋2061 行；新增 `src/backend/meter.rs`、`src/panel/xferctl.rs`、
+    `examples/sftp_timeout_probe.rs`）；
+  - `a17d1f0` 版本号四处一起改（`Cargo.toml` / `Cargo.lock` /
+    `debian/changelog` ＋ 新写 `docs/发布说明/v0.9.24.md`）。
+- **本地闸门全过**：`cargo test --lib` **1252 绿 0 红** ＋
+  `cargo check --examples` **0 错** ＋ `cli_contract_check` **73/0** ＋
+  `check_version.py v0.9.24`（版本号一致）＋ 磁盘卫生 **17G**（< 30G）。
+- **推送**：`git push origin main`（ab0f084..a17d1f0）⇒ 打 **annotated tag
+  `v0.9.24`** 推上去 ⇒ `release.yml` 出 Release（run **51880797666**，
+  三条腿：构建 amd64 / 构建 arm64 / 构建 Windows 版）。
+- ⚠️ **只发版，不安装到本机**（`dpkg -i` 要用户点头）。
+- ⚠️ **未跟踪文件没进仓库**：`notebook.py`、`KIMI.md`、`CLAUDE.md`、
+  `.session-trail/`（一份旧的重复记忆目录）—— 仓库里 `AGENTS.md` 才是正牌的
+  项目规矩文件 ⇒ 这四个都**不提交**。
+- **产物已出**：GitHub Release **v0.9.24** 已建好，**8 个资产齐全**
+  （两个 deb ＋ 四个 tar.gz ＋ Windows 安装包 ＋ `SHA256SUMS`）；
+  发布说明的 `{{VERSION}}` 已替换成 **0.9.24**（deb 包名 = `puttyplus_0.9.24-1_*`）。
+- ⚠️ **同一次推送的「CI」那条腿是红的（不是发版那条）**：amd64 的「编译（release）」
+  挂在 **zig 去 codeberg 拉 `translate_c` 的 git 依赖**（`unable to unpack git
+  files: ReadFailed`）⇒ **纯网络抽风**；同一提交在 Release 那条腿（amd64 /
+  arm64 / Windows **三腿全绿**）编得过 ⇒ 已 `gh run rerun` 重跑（attempt 2）。
+- **顺带修掉一个真 bug（CI 的失败注解路径）**：那段脚本用了 bash 专属写法
+  `${body//'%'/'%25'}` ⇒ 而容器里的默认 shell 是 **dash** ⇒ 一失败就报
+  "Bad substitution" ⇒ **注解根本没发出来**，网页上只剩一句 "exit code 2"
+  （正是 2026-11-30 当初想根治的那个毛病）⇒ 改成 **POSIX 的 sed** 写法
+  （bash / dash 都对，本地两边各验一遍）。

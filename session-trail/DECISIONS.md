@@ -732,6 +732,10 @@
 - 2026-12-25 阶段 245：**冒烟先隔离配置** —— 首选项窗口关掉时会**存窗口大小**
   ⇒ 不隔离就写到**用户真实的** settings.ini 里 ⇒ 冒烟一律先
   `uitest::isolate_configs(...)`。
+- 2026-12-26 阶段 245：**CI 的失败注解脚本不许用 bash 专属写法** ——
+  **容器 job 里的默认 shell 是 dash**（不是 bash）⇒ `${body//x/y}` 会报
+  "Bad substitution" ⇒ 注解整段挂掉 ⇒ 失败时网页上又只剩一句 "exit code N"
+  ⇒ 一律用 **POSIX 写法**（sed / tr），并在本地用 sh ＋ bash 各验一遍。
 - 2026-12-25 阶段 245：**字体名当整体，不许解析** ——
   `FontDescription::from_string("{name} 12")` 会把 "Arial Rounded MT Bold" 拆成
   族名 "Arial Rounded MT" ⇒ 问的是**别的字体** ⇒ 汉字名单里混进西文字体、漏掉真

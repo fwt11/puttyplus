@@ -303,8 +303,13 @@ jobs:
                    | tail -40 \
                    | sed -e 's/\x1b\[[0-9;]*m//g' -e 's/\r//g' \
                    | tr '\n' ' ' | cut -c1-1500)
-            body=${body//'%'/'%25'}
-            body=${body//::/%3A%3A}
+            # ⚠️⚠️ **别用 bash 专属写法**（${body//x/y}）：这个步骤的脚本实际是
+            #   **dash** 在跑（容器里 GitHub 默认 shell 不是 bash）⇒ bash-ism
+            #   会让**整条失败注解**挂掉 —— 实测 2026-12-26：zig 拉依赖失败
+            #   本该给出「日志尾部」注解，脚本却在第 10 行报 "Bad substitution"
+            #   ⇒ 注解没发出来，网页上只剩一句 "exit code 2"（正是 2026-11-30
+            #   当初想根治的那个毛病）⇒ 改用 **POSIX 的 sed**（bash / dash 都对）。
+            body=$(printf '%s' "$body" | sed -e 's/%/%25/g' -e 's/::/%3A%3A/g')
             echo "::error::${1}（退出码 ${2}）日志尾部: ${body}"
           }
           trap 'rc=$?; if [ "$rc" -ne 0 ]; then emit "编译失败" "$rc"; fi; exit $rc' EXIT
