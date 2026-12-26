@@ -13,7 +13,7 @@
 //! ```
 
 /// （中文原文, 英文译文）—— 按中文原文排序，供二分查找。
-pub static EN: [(&str, &str); 2487] = [
+pub static EN: [(&str, &str); 2493] = [
     ("\n\n⚠ 有规则没能写进 PuTTY 会话（该格式表达不了），仍留在 PuTTYPlus 里：\n{v0}", "\n\n⚠ Some rules could not be written into the PuTTY session (that format cannot express them); they stay in PuTTYPlus:\n{v0}"),
     ("\n\n失败：\n{v0}", "\n\nFailed:\n{v0}"),
     ("\n\n当前会话没有保存在连接列表里——不影响使用：从这个会话打开工作台就能看到这条连接。它跟着当前会话走，当前会话不保存，它也不会进连接列表。", "\n\nThis session is not saved in the connection list — that does not affect anything: opening the workbench from this session shows the connection. It follows the current session; if the session is not saved, it is not added to the connection list either."),
@@ -572,6 +572,8 @@ pub static EN: [(&str, &str); 2487] = [
     ("写入 {part} 失败: {e}", "Failed to write {part}: {e}"),
     ("写入 {v0} 失败: {err}", "Failed to write {v0}: {err}"),
     ("写入 {v0} 失败: {e}", "Failed to write {v0}: {e}"),
+    ("写入 {what} 失败: {e}", "Failed to write {what}: {e}"),
+    ("写入 {what} 失败: 连接已关闭", "Failed to write {what}: the connection was closed"),
     ("写入公钥失败: {e}", "Failed to write the public key: {e}"),
     ("写入凭据库失败（凭据库可能已满或被占用）。\n这次的连接不受影响，下次连还要再输一次。", "Writing to the credential store failed (it may be full or in use).\nThis connection is unaffected; you will have to enter the password again next time."),
     ("写入本地 {v0} 失败: {e}", "Failed to write the local {v0}: {e}"),
@@ -1435,6 +1437,7 @@ pub static EN: [(&str, &str); 2487] = [
     ("断开当前会话，用上面选的 shell 重新进入容器", "Disconnect the current session and enter the container again with the shell selected above"),
     ("断点续传", "Resume transfer"),
     ("断点续传 {v0}　校验 SHA-1 {v1}　并发 {v2}", "Resume {v0}　Verify SHA-1 {v1}　Concurrent {v2}"),
+    ("断点续传 {v0}　校验 SHA-1 {v1}　并发上限 {v2}", "Resume: {v0}　Verify SHA-1: {v1}　Concurrency cap: {v2}"),
     ("新主密码", "New master password"),
     ("新主密码不能为空\n（想把库改成不加密，请用「重置凭据库」——那里会先说清后果）", "The new master password must not be empty\n(to make the vault unencrypted, use \"Reset the credential vault\" — it explains the consequences first)"),
     ("新主密码不能为空（改成不加密请用「重置凭据库」）", "The new master password must not be empty (to make it unencrypted, use \"Reset the credential vault\")"),
@@ -1538,6 +1541,7 @@ pub static EN: [(&str, &str); 2487] = [
     ("有多个 ssh 别名指向这台机器（{v0}），\n说不清规则该存哪一条。\n请在连接管理器里建一个自建条目，再从它连接。", "Several ssh aliases point at this machine ({v0}),\nso it is not clear which rule should be stored where.\nPlease create a custom entry in the connection manager and connect through that."),
     ("有失败", "There are failures"),
     ("有未保存的工作：\n\n{v0}", "There is unsaved work:\n\n{v0}"),
+    ("服务器 {secs} 秒没有响应，已中止", "The server stopped responding for {secs} seconds; the transfer was aborted"),
     ("服务器一直没回应：网络可能不通、服务器没起来，或被防火墙挡了。", "The server stopped responding: the network may be down, the server may not be running, or a firewall is blocking it."),
     ("服务器上没找到可用的 SHA-1 工具（试过 sha1sum / shasum / openssh dgst）", "No usable SHA-1 tool was found on the server (tried sha1sum / shasum / openssh dgst)"),
     ("服务器出示了证书，暂不支持", "The server presented a certificate, which is not supported yet"),
@@ -2113,6 +2117,7 @@ pub static EN: [(&str, &str); 2487] = [
     ("读取 {v0} 失败: {e}", "Failed to read {v0}: {e}"),
     ("读取 {v0} 失败：{e}", "Failed to read {v0}: {e}"),
     ("读取 {v0} 失败：{x}", "Failed to read {v0}: {x}"),
+    ("读取 {what} 失败: {e}", "Failed to read {what}: {e}"),
     ("读取临时目录失败：{e}", "Failed to read the temporary directory: {e}"),
     ("读取凭据库失败: {e}", "Failed to read the credential vault: {e}"),
     ("读取失败：{v0}", "Failed to read: {v0}"),
@@ -2137,6 +2142,7 @@ pub static EN: [(&str, &str); 2487] = [
     ("调整伪终端大小失败", "Failed to resize the pseudoterminal"),
     ("账号", "Username"),
     ("资源（CPU / 内存）", "Resources (CPU / memory)"),
+    ("超时", "Timed out"),
     ("超紧凑", "Extra Compact"),
     ("超过 {v0} 层未处理", "More than {v0} levels were not processed"),
     ("跑在应用自己那条 SSH 连接上（不新建 SSH 连接、终端标签页关了也照样在）。\n堡垒机场景用它把内网服务映射到本机。格式与上面相同，行首 ! 同样是停用。", "It runs on the application's own SSH connection (no new SSH connection, and it keeps running after the terminal tab is closed).\nIn bastion setups it maps an intranet service to this machine. The format is the same as above, a leading ! disables the rule as well."),

@@ -242,6 +242,16 @@ pub struct SftpBackend {
     /// ⇒ 传输另开一条 `subsystem sftp` 通道 ⇒ 窗口各算各的 ⇒ 互不挤占。
     ///    ⚠️ **底层还是同一条 SSH 连接**（连接中枢）⇒ 不多一次认证。
     transfer_sftp: tokio::sync::Mutex<Option<Arc<SftpBackend>>>,
+    /// **进展计量**（一条连接共享）：判「是不是卡死了」用。
+    ///
+    /// ⚠️ **为什么需要它**：库里那个每请求截止时间量的是「请求发出 →
+    ///    收到应答」，**含服务端排队** ⇒ 慢链路上排队几十秒很正常 ⇒
+    ///    拿它判死活 = 把慢链误判成服务器失联（大文件必报 Timeout）。
+    /// ⇒ 改成看**进展**：整条连接还有数据在动就继续等（见 backend::meter）。
+    ///
+    /// ⚠️ **传输那条通道共用同一份**：并发任务都挤在同一条通道上 ⇒
+    ///    「还有数据在动」必须按**整条连接**算，不能按单个文件算。
+    pub(crate) meter: Arc<super::meter::TransferMeter>,
 }
 
 /// 转发规则的一行运行态快照（UI 渲染用；规则本体不离开连接）。
@@ -421,6 +431,7 @@ pub async fn connect_with_source(
         id: format!("{host}:{port}"),
         sha1_tool: Arc::new(Mutex::new(None)),
         transfer_sftp: tokio::sync::Mutex::new(None),
+        meter: Arc::new(super::meter::TransferMeter::new()),
     })
 }
 
@@ -439,6 +450,30 @@ pub fn fwd_source(o: &crate::args::ConnOptions) -> String {
     match o.session_name.as_deref().map(str::trim) {
         Some(n) if !n.is_empty() => format!("entry:{n}"),
         _ => default_source(&o.host, o.port, &o.user),
+    }
+}
+
+/// SFTP 客户端的**每请求截止时间**（兜底用，秒）。
+///
+/// ⚠️ **为什么放这么大**：russh-sftp 的这个截止时间量的是「请求发出 →
+///    收到应答」，**含服务端排队**；本客户端一次预取 16 个 READ（每块
+///    256KB），并发任务还共用一条通道 ⇒ 慢链路上排队几十秒很正常 ⇒
+///    用它当超时判据 = **把慢链误判成服务器失联**（老毛病：库默认 10 秒
+///    ⇒ 大文件必报「读取 … 失败: Timeout」；面板那条通道当年就为此放宽到
+///    300 秒，**传输那条漏了**——同一个毛病只修了一半）。
+/// ⇒ 这里只留**兜底**（防真死锁）；真正的判死交给**进展看门狗**
+///    （backend::meter + backend::sftp）：**有数据在动就继续等**。
+pub const SFTP_REQUEST_TIMEOUT_SECS: u64 = 3600;
+
+/// 两条 SFTP 通道（面板 / 传输）**共用一份客户端配置**。
+///
+/// ⚠️ **为什么要共用**：以前两条通道的配置是分叉的（面板 300 秒、传输库
+///    默认 10 秒）⇒ 同一个毛病在两条通道上表现不一致 ⇒ 修一次漏一次 ⇒
+///    以后**只改这一处**。
+pub fn sftp_client_config() -> russh_sftp::client::Config {
+    russh_sftp::client::Config {
+        request_timeout_secs: SFTP_REQUEST_TIMEOUT_SECS,
+        ..Default::default()
     }
 }
 
@@ -461,15 +496,14 @@ pub async fn open_sftp_session(
     // 慢链路（如 400KB/s 公网小水管）下单请求响应时间会撞线——实测 58MB 文件
     // 首包即 Timeout。libssh（C 版）没有每请求超时；放宽到 300s，
     // 极慢链路也够走完一个窗口，同时保留防死锁兜底。
+    // ⚠️ **配置统一走 sftp_client_config()**（面板 / 传输两条通道同一口径）：
+    //    每请求截止时间只当**兜底**（防真死锁），不当看门狗 ——
+    //    它量的是「请求发出 → 收到应答」，**含服务端排队** ⇒ 慢链路上
+    //    排队几十秒很正常 ⇒ 用它判死活 = 把慢链误判成服务器失联。
+    //    真正的判死看**进展**（backend::meter）：有数据在动就继续等。
     let sftp = tokio::time::timeout(
         SETUP_TIMEOUT,
-        SftpSession::new_with_config(
-            channel.into_stream(),
-            russh_sftp::client::Config {
-                request_timeout_secs: 300,
-                ..Default::default()
-            },
-        ),
+        SftpSession::new_with_config(channel.into_stream(), sftp_client_config()),
     )
     .await
     .map_err(|_| BackendError(tr("SFTP 通道初始化失败: 超时（服务器未回应 SFTP 协议版本）").into()))?
@@ -843,7 +877,12 @@ impl SftpBackend {
             .await
             .map_err(|_| BackendError(tr("请求 SFTP 子系统失败: 超时（服务器未响应）").into()))?
             .map_err(|e| BackendError(trf!("请求 SFTP 子系统失败: {e}", e = e)))?;
-        tokio::time::timeout(SETUP_TIMEOUT, SftpSession::new(ch.into_stream()))
+        // ⚠️ **这里以前用的是库默认配置（每请求 10 秒）** ⇒ 大文件下载必报
+    //    「读取 … 失败: Timeout」⇒ 现在与面板通道统一（见 sftp_client_config）。
+    tokio::time::timeout(
+        SETUP_TIMEOUT,
+        SftpSession::new_with_config(ch.into_stream(), sftp_client_config()),
+    )
             .await
             .map_err(|_| BackendError(tr("初始化 SFTP 失败: 超时（服务器未回应 SFTP 协议版本）").into()))?
             .map_err(|e| BackendError(trf!("初始化 SFTP 失败: {e}", e = e)))
@@ -877,6 +916,9 @@ impl SftpBackend {
             id: self.id.clone(),
             sha1_tool: Arc::clone(&self.sha1_tool),
             transfer_sftp: tokio::sync::Mutex::new(None),
+            // ⚠️ **与面板通道共用同一份计量**：并发任务都挤在这条通道上 ⇒
+            //    「还有数据在动」按整条连接算才准
+            meter: Arc::clone(&self.meter),
         });
         *g = Some(Arc::clone(&c));
         Ok(c)

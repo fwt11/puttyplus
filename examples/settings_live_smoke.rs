@@ -132,11 +132,14 @@ fn main() {
         let first = |s: &str| -> String {
             s.split(',').next().unwrap_or("").trim().to_string()
         };
+        // ⚠️ **默认值随「随包字体」变**（阶段 233：随包在位时西文默认是
+        //   `Noto Sans Mono`）⇒ 不能写死 "monospace" ⇒ 取当前默认值来比。
+        let want_default = puttyplus::termview::default_latin_family();
         check!(
             "字体名改完立刻生效",
-            first(&fam0).eq_ignore_ascii_case("monospace")
+            first(&fam0).eq_ignore_ascii_case(&want_default)
                 && first(&fam1).eq_ignore_ascii_case("DejaVu Sans Mono"),
-            format!("改之前 {fam0:?}，改之后 {fam1:?}")
+            format!("改之前 {fam0:?}（应为 {want_default:?}），改之后 {fam1:?}")
         );
         println!("      字体族列表：{fam0:?} → {fam1:?}");
         settings::set_term_font_family(None);

@@ -4516,6 +4516,51 @@ v0.5.5 与 v0.7.1——最后都选了**发新的**⇒ **已发版本的 tag 与
   commit** checkout）⇒ 否则 Release 正文会是旧的。
   ⚠️ **只发版，不安装到本机**（`dpkg -i` 要用户点头）。
 
+### 阶段 245：点「去设置」要等 3 秒才出对话框（用户 2026-12-25）
+
+用户：「在传输队列上点『去设置』为什么需要 3 秒才能打开对话框」
+
+- **根因（读代码 ＋ 实测复现）**：`settingsui::open(page)` ⇒
+  `windows::open_or_focus` ⇒ `build_window()` **一次把六个页签全建出来**；
+  其中「终端」页要算「本机哪些字体含汉字」⇒ 逐个字体族 `load_font` 再问
+  「有没有『中』」⇒ **本机 526 个族 ⇒ 2.1～3.0 秒** ⇒ 明明只要「传输」页
+  （**1.13 毫秒**）也得陪着等。
+  - **实测逐页**：外观 1.63ms / **终端 2.353880115s（罪魁）** / 传输 1.13ms /
+    安全 0.59ms / 快捷键 0.62ms / 高级 2.72ms ⇒ 全部页 **2.362615412s**。
+  - **再往下量**：`list_families` 7ms；`is_monospace` 全量 17µs；
+    **`load_font` 全量 526 个「不同」族 = 1.7～3.0s**（同族重复 526 次只要
+    3.6ms ⇒ 开销全在「逐个加载不同字体文件」）；`has_char`（已加载）0.7ms；
+    ⚠️ **pango 自己不缓存**（同进程第二遍仍 2.3s）。
+  - **走不通的路（都实测排除）**：子线程另建 Pango 上下文 ⇒ 列不出字体族；
+    字体映射裸指针进线程 ⇒ 编不过；pango-sys 没有 `pango_font_map_get_default`；
+    GTK4 没有 `gtk_notebook_set_child_page`（⇒「懒建页」只能 remove/insert）。
+- **修法**：
+  1. **别在关键路径上做**：汉字字体名单**改成异步补**（建页时只放「（系统默认）」，
+     后台扫完再填进下拉框；当前选中的字体在名单补齐后定位回去，用户自己改过就不动）。
+     ⚠️ 扫描用**空闲回调**而不是定时器：定时器优先级比 GTK 的重绘**高** ⇒ 会把
+     **首帧**饿死（实测首帧被拖到 2.5 秒 ⇒ 用户看着还是"点了没反应"）。
+  2. **扫法变快**：有 fontconfig ⇒ `fc-list ':charset=4e00' family`（**25 毫秒**）
+     ∩ Pango 家族名单（**68 个**）；没有（Windows）⇒ Pango 逐族 `has_char` **分片**做。
+  3. **结果进程内缓存**（Pango 不缓存 ⇒ 自己缓存）。
+  4. **通用别名**（Sans/Serif/Monospace）不是具体字体 ⇒ 不进名单。
+- **顺带修一个真 bug**：`FontDescription::from_string("{name} 12")` 对**带空格的字体名**
+  解析错（"Arial Rounded MT Bold" → "Arial Rounded MT"）⇒ 问的是别的字体 ⇒ 名单里
+  混进 24 个西文字体、漏掉 `DengXian`/`FangSong` ⇒ 改成显式 `set_family`。
+- **实测**：打开首选项 **2.15 秒 → 84 毫秒**（第一帧 ≈ 265ms）；强制走 Pango 兜底
+  （`PUTTYPLUS_NO_FONTCONFIG=1`）打开 84ms、第一帧 ≈ 222ms、名单同样 68 个。
+- **验证**：`cargo test --lib` **1252 绿 0 红**（＋3）＋ `cargo check --examples` 0 错
+  ＋ 冒烟 `settingsui_smoke` **＋5 条断言**全绿（打开 < 1 秒 / 第一帧 < 1 秒 /
+  名单扫出来 / 没有通用别名 / 下拉框真填上）＋ **反向验证**（同步扫描塞回去 ⇒
+  当场红 3 条）＋ `settings_live_smoke` / `queue_group_smoke` 全绿。
+  ⇒ **顺手修掉一条既有失败**：`settings_live_smoke` 的「字体名改完立刻生效」断言
+  写死 `"monospace"` ⇒ 阶段 233 随包字体（Noto Sans Mono）在位时必红 ⇒ 改成取
+  当前默认值来比（该冒烟与 termview/settings 本轮一行未改 ⇒ 既有失败）。
+- **视觉项复核（阶段 244 遗留）**：队列冒烟重拍 ⇒「大小」列（140px）显示
+  "401.5 MB / 401.5 MB" **完整无省略号** ＋ 摘要胶囊行左边距 8px 到位。
+- ⚠️ **未验证**：Windows 的 Pango 兜底路径（本机只能用 `PUTTYPLUS_NO_FONTCONFIG=1`
+  模拟）⇒ 待真机复验。
+- ⚠️ **本阶段不发版、不打包、不安装**。
+
 <!-- session-trail:project-memory begin -->
 ## 项目记忆（session-trail 维护）
 

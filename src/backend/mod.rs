@@ -17,6 +17,7 @@ pub mod docker;
 pub mod forward;
 pub mod hub;
 pub mod known_hosts;
+pub mod meter;
 pub mod mirror;
 pub mod proxy;
 pub mod resume;

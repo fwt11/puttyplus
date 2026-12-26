@@ -29,7 +29,34 @@ fn pump(ms: u64) {
     }
 }
 
+/// 下拉框第 `i` 项的文字。
+fn dd_item(d: &gtk::DropDown, i: u32) -> Option<String> {
+    let m = d.model()?;
+    let sl = m.downcast_ref::<gtk::StringList>()?;
+    sl.string(i).map(|s| s.to_string())
+}
+
+/// 下拉框第 0 项的文字（用来认出「汉字字体」那一档）。
+fn dd_first_item(d: &gtk::DropDown) -> Option<String> {
+    dd_item(d, 0)
+}
+
+/// 递归找出控件树里的所有下拉框。
+fn collect_dropdowns(w: &gtk::Widget, out: &mut Vec<gtk::DropDown>) {
+    if let Some(d) = w.downcast_ref::<gtk::DropDown>() {
+        out.push(d.clone());
+    }
+    let mut cur = w.first_child();
+    while let Some(c) = cur {
+        collect_dropdowns(&c, out);
+        cur = c.next_sibling();
+    }
+}
+
 fn main() {
+    // ⚠️ **先隔离配置**（本仓库规矩）：首选项窗口关掉时会**存窗口大小**
+    //   ⇒ 不隔离就写到**用户真实的** settings.ini 里了。
+    puttyplus::uitest::isolate_configs("settingsui");
     gtk::init().expect("gtk init");
     puttyplus::theme::apply(puttyplus::theme::Theme::Light);
 
@@ -43,6 +70,41 @@ fn main() {
                 fails.push(format!("{}：{}", $name, $detail));
             }
         }};
+    }
+
+    // ---------- 0. 打开首选项**不能慢**（阶段 245）----------
+    //
+    // ⚠️ **用户报的现象**：在传输队列上点「去设置」，要等 **3 秒**才出对话框。
+    //   根因：建窗口时把六页全建出来，其中「终端」页要扫一遍本机字体
+    //   （526 族逐个 load_font ≈ 2.1 秒）⇒ 明明只要「传输」页，也得陪着等。
+    //
+    // ⚠️ **必须是冷进程的第一件事**：字体缓存、GTK 缓存都冷 ⇒ 慢才暴露得出来。
+    {
+        let t = std::time::Instant::now();
+        settingsui::open(Page::Appearance);
+        let open_ms = t.elapsed();
+        // 「第一帧」的代理指标：GTK 的重绘优先级比空闲回调**高**
+        // ⇒ 这个空闲回调跑到时，窗口已经画出来了。
+        let first = std::rc::Rc::new(std::cell::Cell::new(None));
+        let f2 = first.clone();
+        gtk::glib::idle_add_local_once(move || {
+            f2.set(Some(t.elapsed()));
+        });
+        pump(300);
+        let first_ms = first.get();
+        println!(
+            "[实测] 打开首选项（建窗口+present）= {open_ms:?}，第一帧 ≈ {first_ms:?}"
+        );
+        check!(
+            "打开首选项 < 1 秒（以前要 3 秒）",
+            open_ms.as_millis() < 1000,
+            format!("{open_ms:?}")
+        );
+        check!(
+            "第一帧 < 1 秒（后台扫字体不能把首帧饿死）",
+            first_ms.map(|d| d.as_millis() < 1000).unwrap_or(false),
+            format!("{first_ms:?}")
+        );
     }
 
     // ---------- 1. 每个设置项有且只有一个归属页 ----------
@@ -180,6 +242,95 @@ fn main() {
             sum.contains("断点续传") && sum.contains("SHA-1") && sum.contains("并发"),
             sum
         );
+    }
+
+    // ---------- 6. 汉字字体名单**最终补齐**（阶段 245：改成后台补的）----------
+    //
+    // ⚠️ 现在名单是**异步**来的（建页时只有「（系统默认）」）⇒ 必须验
+    //   两件事：① 后台扫出来了；② 真的填进了下拉框。
+    {
+        settingsui::open(Page::Terminal);
+        let mut ready: Option<Vec<String>> = None;
+        for _ in 0..60 {
+            pump(200);
+            if let Some(v) = settingsui::cjk_families_ready() {
+                ready = Some(v);
+                break;
+            }
+        }
+        let list = ready.clone().unwrap_or_default();
+        println!("[实测] 汉字字体名单 = {} 个：{:?}", list.len(), &list[..list.len().min(8)]);
+        check!("汉字字体名单扫出来了", !list.is_empty(), "扫了 12 秒还是空的");
+        let aliases: Vec<&String> = list
+            .iter()
+            .filter(|n| n.as_str() == "Sans" || n.as_str() == "Serif" || n.as_str() == "Monospace")
+            .collect();
+        check!(
+            "名单里没有 Pango 的通用别名",
+            aliases.is_empty(),
+            format!("{aliases:?}")
+        );
+
+        // 下拉框里也得真的填进去了
+        let nb = settingsui::pages_notebook().expect("窗口里应当有页签容器");
+        let page = nb
+            .nth_page(Some(Page::Terminal.index()))
+            .expect("终端页应当存在");
+        let mut dds: Vec<gtk::DropDown> = Vec::new();
+        collect_dropdowns(&page.upcast_ref::<gtk::Widget>(), &mut dds);
+        let cjk_dd = dds
+            .iter()
+            .find(|d| dd_first_item(d).as_deref() == Some("（系统默认）"));
+        let items = cjk_dd
+            .and_then(|d| d.model())
+            .map(|m| m.n_items())
+            .unwrap_or(0);
+        check!(
+            "「汉字字体」下拉框里真的填上了字体",
+            items > 1,
+            format!("只有 {items} 项")
+        );
+    }
+
+    // ---------- 7. 名单补齐后的「自动定位」不能改坏设置（阶段 245）----------
+    //
+    // ⚠️ 名单是**异步**来的 ⇒ 补齐后程序会把下拉框**定位**到当前选中的字体
+    //   ⇒ 那是**程序**改的 ⇒ 不能当成用户的选择再存一遍 ⇒ 断言设置没被改坏。
+    {
+        let list = settingsui::cjk_families_ready().unwrap_or_default();
+        if let Some(fam) = list.first().cloned() {
+            puttyplus::settings::set_term_font_cjk(Some(&fam));
+            // 关掉窗口再重开 ⇒ 终端页**重建**（带新的当前值）⇒ 补齐后应定位到它
+            if let Some(w) = puttyplus::windows::tool_window(ToolKind::Settings) {
+                w.close();
+            }
+            pump(300);
+            settingsui::open(Page::Terminal);
+            pump(300);
+
+            let nb = settingsui::pages_notebook().expect("窗口里应当有页签容器");
+            let page = nb
+                .nth_page(Some(Page::Terminal.index()))
+                .expect("终端页应当存在");
+            let mut dds: Vec<gtk::DropDown> = Vec::new();
+            collect_dropdowns(&page.upcast_ref::<gtk::Widget>(), &mut dds);
+            let dd = dds
+                .iter()
+                .find(|d| dd_first_item(d).as_deref() == Some("（系统默认）"));
+            let text = dd.and_then(|d| dd_item(d, d.selected()));
+            check!(
+                "名单补齐后定位到当前选中的字体",
+                text.as_deref() == Some(fam.as_str()),
+                format!("下拉框选中 {text:?}，应为 {fam:?}")
+            );
+            check!(
+                "自动定位没有把设置改坏",
+                puttyplus::settings::term_font_cjk().as_deref() == Some(fam.as_str()),
+                format!("{:?}", puttyplus::settings::term_font_cjk())
+            );
+        } else {
+            check!("本机有含汉字的字体（拿一款来验定位）", false, "名单是空的".to_string());
+        }
     }
 
     if fails.is_empty() {

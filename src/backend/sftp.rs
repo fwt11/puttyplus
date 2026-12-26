@@ -20,6 +20,38 @@ use crate::trf;
 
 const XFER_CHUNK: usize = 64 * 1024;
 
+/// 传输失败的**重试次数**（只对瞬时错误生效）。
+///
+/// ⚠️ **为什么要重试**：大文件传输动辄几十秒～几十分钟，中间一次网络
+///    抖动（重传、连接重置）就足以让整个文件前功尽弃 ⇒ 用户还得从头再来。
+///    ⇒ 瞬时错误**自动重试**，而且**接着断点续传往下传**（不是从头来）。
+pub const XFER_RETRY: usize = 3;
+/// 重试之间的等待（毫秒）：越等越久，别把网络压垮。
+pub const XFER_RETRY_BACKOFF_MS: [u64; 3] = [1_000, 3_000, 8_000];
+
+/// 传输内部的错误：**能不能重试**分开记。
+///
+/// - `Transient`：网络抖动 / 超时 / 连接断了 ⇒ **值得重试**（断点续传接着传）；
+/// - `Fatal`：路径不存在、权限不足、校验和不一致 ⇒ 重试多少次都一样；
+/// - `Cancelled`：用户自己中断的 ⇒ 不重试。
+///
+/// ⚠️ **为什么不直接用 BackendError**：它是给用户看的消息（`pub String`），
+///    全仓库都在用 ⇒ 加字段会牵连一片 ⇒ 只在**传输路径内部**用这个类型，
+///    最后再转成 BackendError。
+enum TxErr {
+    Transient(String),
+    Fatal(String),
+    Cancelled(String),
+}
+
+impl TxErr {
+    fn into_backend(self) -> BackendError {
+        BackendError(match self {
+            TxErr::Transient(s) | TxErr::Fatal(s) | TxErr::Cancelled(s) => s,
+        })
+    }
+}
+
 /// 递归传输/删除的最大深度（修复 C 版无界递归）。
 const MAX_DEPTH: usize = 32;
 
@@ -429,6 +461,11 @@ impl SftpBackend {
         })
     }
 
+    /// 上传一个文件：**瞬时错误自动重试**（重试时接着断点续传往下传）。
+    ///
+    /// ⚠️ **为什么要有重试**：大文件上传动辄几十分钟，中间一次网络抖动
+    ///    就足以让整个文件前功尽弃 ⇒ 用户还得从头再来 ⇒ 瞬时错误（网络/
+    ///    超时）**自动重试**，而且**接着分片往下传**。
     pub(crate) async fn upload_file(
         &self,
         lpath: &str,
@@ -436,8 +473,31 @@ impl SftpBackend {
         progress: &ProgressSink,
         note: &XferNote,
     ) -> BackendResult<bool> {
+        let mut attempt = 0usize;
+        loop {
+            match self.upload_once(lpath, rpath, progress, note).await {
+                Ok(v) => return Ok(v),
+                Err(TxErr::Transient(_)) if attempt < XFER_RETRY => {
+                    attempt += 1;
+                    let wait = XFER_RETRY_BACKOFF_MS
+                        [(attempt - 1).min(XFER_RETRY_BACKOFF_MS.len() - 1)];
+                    tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+                }
+                Err(e) => return Err(e.into_backend()),
+            }
+        }
+    }
+
+    /// 上传一次（`upload_file` 的单次尝试）。
+    async fn upload_once(
+        &self,
+        lpath: &str,
+        rpath: &str,
+        progress: &ProgressSink,
+        note: &XferNote,
+    ) -> Result<bool, TxErr> {
         let meta = std::fs::metadata(lpath)
-            .map_err(|e| BackendError(trf!("获取本地 {lpath} 失败: {e}", lpath = lpath, e = e)))?;
+            .map_err(|e| TxErr::Fatal(trf!("获取本地 {lpath} 失败: {e}", lpath = lpath, e = e)))?;
         let total = meta.len();
         let src = Mark::new(total, meta_mtime(&meta));
         let part = resume::part_name(rpath);
@@ -446,7 +506,7 @@ impl SftpBackend {
 
         let mut f = tokio::fs::File::open(lpath)
             .await
-            .map_err(|e| BackendError(trf!("打开本地文件 {lpath} 失败: {e}", lpath = lpath, e = e)))?;
+            .map_err(|e| TxErr::Fatal(trf!("打开本地文件 {lpath} 失败: {e}", lpath = lpath, e = e)))?;
 
         let (offset, flags) = match self.plan_resume(&key, &part, false, src).await {
             Some(off) => (off, OpenFlags::CREATE | OpenFlags::WRITE),
@@ -456,16 +516,20 @@ impl SftpBackend {
             .sftp()
             .open_with_flags(&part, flags)
             .await
-            .map_err(|e| BackendError(trf!("创建远程文件 {part} 失败: {e}", part = part, e = e)))?;
+            .map_err(|e| TxErr::Fatal(trf!("创建远程文件 {part} 失败: {e}", part = part, e = e)))?;
         if offset > 0 {
             rf.seek(std::io::SeekFrom::Start(offset))
                 .await
-                .map_err(|e| BackendError(trf!("定位远程分片 {part} 失败: {e}", part = part, e = e)))?;
+                .map_err(|e| {
+                    TxErr::Fatal(trf!("定位远程分片 {part} 失败: {e}", part = part, e = e))
+                })?;
         }
         if offset > 0 {
             f.seek(std::io::SeekFrom::Start(offset))
                 .await
-                .map_err(|e| BackendError(trf!("定位本地文件 {lpath} 失败: {e}", lpath = lpath, e = e)))?;
+                .map_err(|e| {
+                    TxErr::Fatal(trf!("定位本地文件 {lpath} 失败: {e}", lpath = lpath, e = e))
+                })?;
         }
 
         // mark 在开写时就落盘：进程被杀/断电走的不是错误分支，
@@ -474,37 +538,48 @@ impl SftpBackend {
 
         let mut buf = vec![0u8; XFER_CHUNK];
         let mut done: u64 = offset;
-        let mut cancelled = false;
-        let result: BackendResult<()> = loop {
+        let result: Result<(), TxErr> = loop {
             let n = match f.read(&mut buf).await {
                 Ok(0) => break Ok(()),
                 Ok(n) => n,
-                Err(e) => break Err(BackendError(trf!("读取 {lpath} 失败: {e}", lpath = lpath, e = e))),
+                // 读本地文件失败 = 磁盘/系统的问题 ⇒ 重试没用
+                Err(e) => {
+                    break Err(TxErr::Fatal(trf!("读取 {lpath} 失败: {e}", lpath = lpath, e = e)))
+                }
             };
-            if let Err(e) = rf.write_all(&buf[..n]).await {
-                break Err(BackendError(trf!("写入 {part} 失败: {e}", part = part, e = e)));
+            // ⚠️ **写远端**：网络类错误是**瞬时**的 ⇒ 值得重试
+            if let Err(e) = self.write_watched(&mut rf, &buf[..n], &part).await {
+                break Err(TxErr::Transient(e.0));
             }
             done += n as u64;
             if progress.report(done, total, path_basename(rpath)) {
-                cancelled = true;
-                break Err(BackendError::new(tr("已取消")));
+                break Err(TxErr::Cancelled(tr("已取消").into()));
             }
         };
         let _ = rf.shutdown().await;
 
-        if result.is_err() {
-            if cancelled {
-                // 取消 = 用户自己中断的，分片留着好续传（mark 也留着）
-                progress.report(done, total, path_basename(rpath));
-            } else {
-                self.discard_part(&key, &part, false).await;
+        if let Err(e) = result {
+            match e {
+                // 取消 / 瞬时错误：**留着分片** ⇒ 重试或下次能接着传
+                TxErr::Cancelled(_) => {
+                    progress.report(done, total, path_basename(rpath));
+                }
+                TxErr::Transient(_) => {}
+                // 确定性错误：留着分片只会让人以为"传过" ⇒ 删掉
+                TxErr::Fatal(_) => {
+                    self.discard_part(&key, &part, false).await;
+                }
             }
-            return result.map(|()| true);
+            return Err(e);
         }
 
         // 校验过了才改名：正式名一旦出现就该是完整的
-        self.verify_checksum(&key, &part, lpath, note).await?;
-        self.rename_over(&part, rpath).await?;
+        self.verify_checksum(&key, &part, lpath, note)
+            .await
+            .map_err(|e| TxErr::Fatal(e.0))?;
+        self.rename_over(&part, rpath)
+            .await
+            .map_err(|e| TxErr::Fatal(e.0))?;
         resume::clear_mark(&key);
         Ok(true)
     }
@@ -542,6 +617,106 @@ impl SftpBackend {
         }
     }
 
+    /// 读一块：**与「整条连接无进展」赛跑**。
+    ///
+    /// ⚠️ **为什么不用库里那个每请求超时**：它量的是「请求发出 → 收到应答」，
+    ///    **含服务端排队**；客户端一次预取 16 个 READ（每块 256KB）、并发任务
+    ///    还共用一条通道 ⇒ 慢链路上排队几十秒很正常 ⇒ 拿它判死活 =
+    ///    **把慢链误判成「服务器没响应」**（老毛病：大文件必报
+    ///    「读取 … 失败: Timeout」）。
+    ///
+    /// 这里改成看**进展**：只要**这条连接上**还有数据在动（哪怕是别的文件
+    ///    在传）就继续等；真的一个字节都不来（停滞超过自适应上限）才判死。
+    ///
+    /// ⚠️ **上限是自适应的**（`backend::meter`）：按**实测**单块耗时放大
+    ///    ⇒ 慢链路自动放宽、快链路自动收紧 ⇒ **换网络不用重调任何常数**。
+    async fn read_watched(
+        &self,
+        r: &mut (impl tokio::io::AsyncRead + Unpin),
+        buf: &mut [u8],
+        what: &str,
+    ) -> BackendResult<usize> {
+        let t0 = std::time::Instant::now();
+        let read = r.read(buf);
+        tokio::pin!(read);
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                res = &mut read => {
+                    let n = res
+                        .map_err(|e| BackendError(trf!("读取 {what} 失败: {e}", what = what, e = e)))?;
+                    if n > 0 {
+                        self.meter.note(n as u64, t0.elapsed().as_millis() as u64);
+                    }
+                    return Ok(n);
+                }
+                _ = tick.tick() => {
+                    let limit = self.meter.stall_limit_ms();
+                    if super::meter::stalled(
+                        self.meter.idle_ms(),
+                        t0.elapsed().as_millis() as u64,
+                        limit,
+                    ) {
+                        return Err(BackendError(trf!(
+                            "服务器 {secs} 秒没有响应，已中止",
+                            secs = limit / 1000
+                        )));
+                    }
+                }
+            }
+        }
+    }
+
+    /// 写一块：与 `read_watched` 同一套判据（上传方向）。
+    async fn write_watched(
+        &self,
+        w: &mut (impl tokio::io::AsyncWrite + Unpin),
+        buf: &[u8],
+        what: &str,
+    ) -> BackendResult<usize> {
+        let t0 = std::time::Instant::now();
+        let mut written = 0usize;
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        while written < buf.len() {
+            let fut = w.write(&buf[written..]);
+            tokio::pin!(fut);
+            let mut got = false;
+            while !got {
+                tokio::select! {
+                    res = &mut fut => {
+                        let n = res
+                            .map_err(|e| BackendError(trf!("写入 {what} 失败: {e}", what = what, e = e)))?;
+                        if n == 0 {
+                            return Err(BackendError(trf!("写入 {what} 失败: 连接已关闭", what = what)));
+                        }
+                        written += n;
+                        got = true;
+                    }
+                    _ = tick.tick() => {
+                        let limit = self.meter.stall_limit_ms();
+                        if super::meter::stalled(
+                            self.meter.idle_ms(),
+                            t0.elapsed().as_millis() as u64,
+                            limit,
+                        ) {
+                            return Err(BackendError(trf!(
+                                "服务器 {secs} 秒没有响应，已中止",
+                                secs = limit / 1000
+                            )));
+                        }
+                    }
+                }
+            }
+        }
+        if written > 0 {
+            self.meter.note(written as u64, t0.elapsed().as_millis() as u64);
+        }
+        Ok(written)
+    }
+
+    /// 下载一个文件：**瞬时错误自动重试**（重试时接着断点续传往下传）。
     async fn download_file(
         &self,
         rpath: &str,
@@ -549,11 +724,34 @@ impl SftpBackend {
         progress: &ProgressSink,
         note: &XferNote,
     ) -> BackendResult<bool> {
+        let mut attempt = 0usize;
+        loop {
+            match self.download_once(rpath, lpath, progress, note).await {
+                Ok(v) => return Ok(v),
+                Err(TxErr::Transient(_)) if attempt < XFER_RETRY => {
+                    attempt += 1;
+                    let wait = XFER_RETRY_BACKOFF_MS
+                        [(attempt - 1).min(XFER_RETRY_BACKOFF_MS.len() - 1)];
+                    tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+                }
+                Err(e) => return Err(e.into_backend()),
+            }
+        }
+    }
+
+    /// 下载一次（`download_file` 的单次尝试）。
+    async fn download_once(
+        &self,
+        rpath: &str,
+        lpath: &Path,
+        progress: &ProgressSink,
+        note: &XferNote,
+    ) -> Result<bool, TxErr> {
         let md = self
             .sftp()
             .metadata(rpath)
             .await
-            .map_err(|e| BackendError(trf!("获取 {rpath} 属性失败: {e}", rpath = rpath, e = e)))?;
+            .map_err(|e| TxErr::Fatal(trf!("获取 {rpath} 属性失败: {e}", rpath = rpath, e = e)))?;
         let total = md.size.unwrap_or(0);
         let src = Mark::new(total, md.mtime.unwrap_or(0));
         let lpart = resume::part_path(lpath);
@@ -567,11 +765,13 @@ impl SftpBackend {
             .sftp()
             .open_with_flags(rpath, OpenFlags::READ)
             .await
-            .map_err(|e| BackendError(trf!("打开远程文件 {rpath} 失败: {e}", rpath = rpath, e = e)))?;
+            .map_err(|e| TxErr::Fatal(trf!("打开远程文件 {rpath} 失败: {e}", rpath = rpath, e = e)))?;
         if offset > 0 {
             rf.seek(std::io::SeekFrom::Start(offset))
                 .await
-                .map_err(|e| BackendError(trf!("定位远程文件 {rpath} 失败: {e}", rpath = rpath, e = e)))?;
+                .map_err(|e| {
+                    TxErr::Fatal(trf!("定位远程文件 {rpath} 失败: {e}", rpath = rpath, e = e))
+                })?;
         }
         let mut f = tokio::fs::OpenOptions::new()
             .create(true)
@@ -579,14 +779,16 @@ impl SftpBackend {
             .truncate(offset == 0)
             .open(&lpart)
             .await
-            .map_err(|e| BackendError(trf!("创建本地分片 {v0} 失败: {e}", e = e, v0 = lpart.display())))?;
+            .map_err(|e| {
+                TxErr::Fatal(trf!("创建本地分片 {v0} 失败: {e}", e = e, v0 = lpart.display()))
+            })?;
         if offset > 0 {
             // 关键：不定位就等于从 0 开始写，把已下好的前半截覆盖掉。
             // OpenOptions 不带 append 时文件位置在开头。
             f.seek(std::io::SeekFrom::Start(offset))
                 .await
                 .map_err(|e| {
-                    BackendError(trf!("定位本地分片 {v0} 失败: {e}", e = e, v0 = lpart.display()))
+                    TxErr::Fatal(trf!("定位本地分片 {v0} 失败: {e}", e = e, v0 = lpart.display()))
                 })?;
         }
 
@@ -595,36 +797,47 @@ impl SftpBackend {
 
         let mut buf = vec![0u8; XFER_CHUNK];
         let mut done: u64 = offset;
-        let result: BackendResult<()> = loop {
-            let n = match rf.read(&mut buf).await {
+        let result: Result<(), TxErr> = loop {
+            // ⚠️ **读远端**：与「整条连接无进展」赛跑 ⇒ **有数据在动就不报
+            //    超时**；真没动静了才判死（见 `read_watched`）
+            let n = match self.read_watched(&mut rf, &mut buf, rpath).await {
                 Ok(0) => break Ok(()),
                 Ok(n) => n,
-                Err(e) => break Err(BackendError(trf!("读取 {rpath} 失败: {e}", rpath = rpath, e = e))),
+                // 读远端失败 = 网络类 ⇒ 瞬时 ⇒ 值得重试
+                Err(e) => break Err(TxErr::Transient(e.0)),
             };
             if let Err(e) = f.write_all(&buf[..n]).await {
-                break Err(BackendError(trf!("写入本地 {v0} 失败: {e}", e = e, v0 = lpart.display())));
+                break Err(TxErr::Fatal(trf!(
+                    "写入本地 {v0} 失败: {e}",
+                    e = e,
+                    v0 = lpart.display()
+                )));
             }
             done += n as u64;
             if progress.report(done, total, path_basename(rpath)) {
-                break Err(BackendError::new(tr("已取消")));
+                break Err(TxErr::Cancelled(tr("已取消").into()));
             }
         };
         let _ = f.flush().await;
 
-        if result.is_err() {
+        if let Err(e) = result {
             // 取消与出错都留分片——断网重连后续传比重来快得多
             if done == 0 {
                 // 一点没传进去，留个空壳只会让人以为"传过"
                 self.discard_part(&key, &lpart_str, true).await;
             }
-            return result.map(|()| true);
+            return Err(e);
         }
 
-        self.verify_checksum(&key, rpath, &lpart_str, note).await?;
+        self.verify_checksum(&key, rpath, &lpart_str, note)
+            .await
+            .map_err(|e| TxErr::Fatal(e.0))?;
         resume::clear_mark(&key);
         tokio::fs::rename(&lpart, lpath)
             .await
-            .map_err(|e| BackendError(trf!("把 {v0} 改名为目标失败: {e}", e = e, v0 = lpart.display())))?;
+            .map_err(|e| {
+                TxErr::Fatal(trf!("把 {v0} 改名为目标失败: {e}", e = e, v0 = lpart.display()))
+            })?;
         Ok(true)
     }
 }

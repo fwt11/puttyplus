@@ -1917,6 +1917,13 @@ headerbar {
   color: @pp_fg;
   border-bottom: 1px solid @pp_border;
   box-shadow: none;
+  /* ⚠️ **左内边距**：顶栏最左边那颗是 GTK 的**窗口图标装饰位**
+     （阶段 235 显式定死 decoration-layout ⇒ 图标在左、窗口按钮在右，
+     两边平台观感一致）⇒ **系统主题不给内边距时**（Deepin 的主题就是）
+     它会**贴着窗口左边缘**，看着像「溢出界面」（用户 2026-12-25 报）。
+     ⇒ 自己定死，不靠系统主题 ⇒ 两边平台一致。
+     ⚠️ **只补左边**：右边是窗口按钮（最小化/最大化/关闭），别动。 */
+  padding-left: 14px;
 }
 headerbar .pp-app-title { font-weight: 700; color: @pp_fg; }
 

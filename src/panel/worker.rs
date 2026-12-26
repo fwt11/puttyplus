@@ -1545,7 +1545,18 @@ fn spawn_scheduler(
         // 正在写的目标键：同一目标的任务留在队列里等前一个完成
         let mut active_keys: HashSet<String> = HashSet::new();
         let mut results: Vec<(String, XferState)> = Vec::new();
-        let mut limit = crate::settings::xfer_parallel();
+        // ⚠️ **并发数是动态的**（慢启动 + 涨不动就退）：天花板是用户设置，
+        //    实际同时在传几个由**实测速率**决定（见 `panel::xferctl`）。
+        //    ⇒ 慢链路不会一上来就把管道灌满（排队越长越容易误判超时），
+        //    快链路能自己往上加。
+        let mut ctl = crate::panel::xferctl::ConcurrencyController::new(
+            crate::settings::xfer_parallel(),
+        );
+        // 速率采样：每 2 秒把聚合速率喂给控制器
+        let mut sampler = tokio::time::interval(std::time::Duration::from_secs(2));
+        sampler.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut last_bytes = conn.meter.total_bytes();
+        let mut last_at = std::time::Instant::now();
         let mut rx_open = true;
 
         loop {
@@ -1553,7 +1564,7 @@ fn spawn_scheduler(
                 loop {
                     match rx.try_recv() {
                         Ok(msg) => {
-                            limit = msg.limit.clamp(1, crate::settings::XFER_PARALLEL_MAX);
+                            ctl.set_ceiling(msg.limit.clamp(1, crate::settings::XFER_PARALLEL_MAX));
                             queue.extend(msg.jobs);
                         }
                         Err(TryRecvError::Empty) => break,
@@ -1564,7 +1575,7 @@ fn spawn_scheduler(
                     }
                 }
             }
-            while active.len() < limit {
+            while active.len() < ctl.current() {
                 // 找队首第一个目标没被占用的任务：被占用的继续等，
                 // 后面不冲突的任务可以先走
                 let Some(pos) = queue.iter().position(|job| {
@@ -1592,7 +1603,7 @@ fn spawn_scheduler(
                 // 空闲：等下一批；收到后回到循环顶部继续装填
                 match rx.recv().await {
                     Some(msg) => {
-                        limit = msg.limit.clamp(1, crate::settings::XFER_PARALLEL_MAX);
+                        ctl.set_ceiling(msg.limit.clamp(1, crate::settings::XFER_PARALLEL_MAX));
                         queue.extend(msg.jobs);
                     }
                     None => rx_open = false,
@@ -1610,16 +1621,26 @@ fn spawn_scheduler(
                             results.extend(rows);
                         }
                         // 运行时改并发数：下一个空位立刻按新值装填
-                        limit = crate::settings::xfer_parallel();
+                        ctl.set_ceiling(crate::settings::xfer_parallel());
                     }
                     msg = rx.recv() => {
                         match msg {
                             Some(msg) => {
-                                limit = msg.limit.clamp(1, crate::settings::XFER_PARALLEL_MAX);
+                                ctl.set_ceiling(msg.limit.clamp(1, crate::settings::XFER_PARALLEL_MAX));
                                 queue.extend(msg.jobs);
                             }
                             None => rx_open = false,
                         }
+                    }
+                    _ = sampler.tick() => {
+                        // 采样聚合速率 ⇒ 喂动态并发控制器（慢启动 / 涨不动就退）
+                        let now = std::time::Instant::now();
+                        let bytes = conn.meter.total_bytes();
+                        let dt = now.duration_since(last_at).as_secs_f64().max(0.001);
+                        let rate = bytes.saturating_sub(last_bytes) as f64 / dt;
+                        last_bytes = bytes;
+                        last_at = now;
+                        ctl.on_rate(rate, !queue.is_empty());
                     }
                 }
             } else if let Some((key, rows)) = active.next().await {

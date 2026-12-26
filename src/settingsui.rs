@@ -12,7 +12,7 @@
 //! ⚠️ **页的归属是"规定"，不是"碰巧"**：注册表里的 `page` 是唯一的真相，
 //! 改设置项落在哪一页 ⇒ 改注册表 + 改那一页的界面，两处一起改。
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk::prelude::*;
@@ -751,18 +751,15 @@ fn terminal_page(root: &gtk::Box) {
         // 用户 2026-12-08：「win 版本默认的终端字体不好看，但如果选其他字体
         // 可能不带汉字，导致汉字看不到」⇒ 汉字**固定**用一款中文字体画，
         // 西文那档随便选。
-        let cjk_list = cjk_families();
-        let mut cjk_names: Vec<String> = vec![tr("（系统默认）").to_string()];
-        for f in &cjk_list {
-            if !cjk_names.iter().any(|n| n == f) {
-                cjk_names.push(f.clone());
-            }
-        }
-        let cur_cjk = crate::settings::term_font_cjk();
-        let cur_cjk_idx = cur_cjk
-            .as_ref()
-            .and_then(|c| cjk_names.iter().position(|n| n.eq_ignore_ascii_case(c)))
-            .unwrap_or(0) as u32;
+        // ⚠️ **名单是异步来的**（阶段 245）：扫字体很贵（本机 526 族 ≈ 2.1 秒）
+        //   ⇒ 以前建页时同步扫 ⇒ **开首选项要等 3 秒**（用户报的：队列上点
+        //   「去设置」半天不出对话框）⇒ 现在建页时只放「（系统默认）」，
+        //   真名单**后台**扫完再填进来（见 `request_cjk_families`）。
+        let dd_cjk = gtk::DropDown::from_strings(&[tr("（系统默认）")]);
+        dd_cjk.set_hexpand(true);
+        dd_cjk.set_tooltip_text(Some(tr(
+            "西文字体大多不含汉字 ⇒ 汉字单独用这一款字体画（默认＝系统里最好的中文字体）",
+        )));
 
         let row3 = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         // ⚠️ **阶段 142：行距改由 CSS 类 `pp-setting-row` 控制**
@@ -770,13 +767,6 @@ fn terminal_page(root: &gtk::Box) {
         let lbl3 = gtk::Label::new(Some(tr("汉字字体")));
         lbl3.set_xalign(0.0);
         row3.append(&lbl3);
-        let cjk_refs: Vec<&str> = cjk_names.iter().map(|s| s.as_str()).collect();
-        let dd_cjk = gtk::DropDown::from_strings(&cjk_refs);
-        dd_cjk.set_selected(cur_cjk_idx);
-        dd_cjk.set_hexpand(true);
-        dd_cjk.set_tooltip_text(Some(tr(
-            "西文字体大多不含汉字 ⇒ 汉字单独用这一款字体画（默认＝系统里最好的中文字体）",
-        )));
         row3.append(&dd_cjk);
         sec.append(&row3);
 
@@ -803,20 +793,59 @@ fn terminal_page(root: &gtk::Box) {
             crate::tabs::sync_term_fonts();
         });
         // 汉字字体改完也**立刻生效**（同西文那一档）。
-        let cjk_names2 = cjk_names.clone();
-        dd_cjk.connect_selected_notify(move |d| {
-            let i = d.selected();
-            let Some(name) = cjk_names2.get(i as usize) else {
-                return;
-            };
-            if i == 0 {
-                // 「（系统默认）」⇒ 交回平台默认（Windows = 微软雅黑）
-                crate::settings::set_term_font_cjk(None);
-            } else {
-                crate::settings::set_term_font_cjk(Some(name));
-            }
-            crate::tabs::sync_term_fonts();
-        });
+        //
+        // ⚠️ **「程序定位」与「用户选择」必须分开**：名单补齐后我们会把下拉框
+        //   **定位**到当前选中的字体 ⇒ 那是**程序**改的 ⇒ 不能当成用户的选择
+        //   再存一遍，更不能覆盖用户刚做的选择 ⇒ 用两个标志位分开。
+        let auto_pick = Rc::new(Cell::new(false));
+        let user_picked = Rc::new(Cell::new(false));
+        {
+            let auto_pick = Rc::clone(&auto_pick);
+            let user_picked = Rc::clone(&user_picked);
+            dd_cjk.connect_selected_notify(move |d| {
+                let i = d.selected();
+                if auto_pick.replace(false) {
+                    // 这是**我们**定位过去的 ⇒ 不是用户的选择。
+                    return;
+                }
+                user_picked.set(true);
+                // ⚠️ **从模型里读**（名单是异步补进来的 ⇒ 不能用捕获的数组）。
+                let Some(name) = dropdown_text(d, i) else {
+                    return;
+                };
+                if i == 0 {
+                    // 「（系统默认）」⇒ 交回平台默认（Windows = 微软雅黑）
+                    crate::settings::set_term_font_cjk(None);
+                } else {
+                    crate::settings::set_term_font_cjk(Some(&name));
+                }
+                crate::tabs::sync_term_fonts();
+            });
+        }
+        // 名单到了 ⇒ 填进下拉框 + 把**当前选中的字体**定位回去
+        //（用户已经自己改过 ⇒ 别动他的选择）。
+        {
+            let cur_cjk = crate::settings::term_font_cjk();
+            let dd = dd_cjk.clone();
+            let user_picked = Rc::clone(&user_picked);
+            let auto_pick = Rc::clone(&auto_pick);
+            request_cjk_families(move |list| {
+                fill_dropdown(&dd, &list);
+                if user_picked.get() {
+                    return;
+                }
+                if let Some(cur) = cur_cjk.as_ref() {
+                    if let Some(idx) = list.iter().position(|n| n.eq_ignore_ascii_case(cur)) {
+                        // 第 0 项是「（系统默认）」⇒ 族名整体往后挪一位。
+                        auto_pick.set(true);
+                        dd.set_selected((idx + 1) as u32);
+                        // 没触发通知（值本来就是这样）⇒ 复位，
+                        // 别把下一次用户的选择也吞掉。
+                        auto_pick.set(false);
+                    }
+                }
+            });
+        }
     }
 
     root.append(&hint_label(
@@ -846,32 +875,241 @@ fn monospace_families() -> Vec<String> {
     out
 }
 
-/// 本机装了的、**含汉字字形**的字体（阶段 217）。
+/* ---------------- 汉字字体名单（阶段 245） ---------------- */
+
+/// **进程内缓存**的「本机含汉字的字体族」名单。
 ///
-/// ⚠️ 判据是 `Font::has_char('中')`——**真的去问字体有没有那个字形**
-///   （不是靠名字猜：名字带「宋」「黑」「YaHei」的未必真含汉字，
-///   名字不带的也可能含）。
-fn cjk_families() -> Vec<String> {
+/// ⚠️ **pango 自己不缓存**：实测同一个进程里连扫两遍 526 个族，第二遍
+///   **还是要 2.3 秒** ⇒ 只能自己缓存（一个进程只扫一次）。
+static CJK_CACHE: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
+thread_local! {
+    /// 扫描是不是已经在跑（别重复扫）。
+    static CJK_SCANNING: Cell<bool> = const { Cell::new(false) };
+    /// 扫描完要通知的订阅者（每个都等着填自己的下拉框）。
+    static CJK_SUBS: RefCell<Vec<Box<dyn Fn(Vec<String>)>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// 每片只测这么多个族（**分片** ⇒ 界面不卡）。
+const CJK_SCAN_CHUNK: usize = 8;
+
+/// Pango 的**通用别名**（`Sans`/`Serif`/`Monospace`）——它们不是具体
+/// 字体（只是"随便来一款"的意思）⇒ 不该出现在「挑一款中文字体」里。
+const PANGO_GENERIC_ALIASES: &[&str] = &["Sans", "Serif", "Monospace", "Cursive", "Fantasy"];
+
+/// 要一份「本机含汉字的字体族」名单。
+///
+/// ⚠️ **为什么不直接同步扫**（阶段 245 的根因）：逐族 `load_font` 很贵
+///   （本机 526 族 ≈ **2.1 秒**）⇒ 首选项窗口「打开」被拖成 2~3 秒
+///   （用户报的「在传输队列上点『去设置』要 3 秒」）。
+///   ⇒ 现在：**有缓存就立刻给**，没有就**后台**去扫，扫完再回调。
+///
+/// - 命中缓存 ⇒ 同步回调；
+/// - 没命中 ⇒ 登记订阅，等扫描完回调（**不阻塞调用方**）。
+fn request_cjk_families(on_ready: impl Fn(Vec<String>) + 'static) {
+    if let Some(list) = CJK_CACHE.get() {
+        on_ready(list.clone());
+        return;
+    }
+    CJK_SUBS.with(|s| s.borrow_mut().push(Box::new(on_ready)));
+    if CJK_SCANNING.replace(true) {
+        return; // 已经在扫了 ⇒ 等通知
+    }
+    start_cjk_scan();
+}
+
+/// 启动扫描（**不阻塞调用方**）。
+fn start_cjk_scan() {
+    // ⚠️ 排到**空闲时**再扫 ⇒ 建页/开窗口这一步一点都不被拖慢。
+    gtk::glib::idle_add_local_once(|| {
+        // 快速路径：fontconfig 直接问"哪个字体的字形表里有『中』"。
+        if let Some(list) = cjk_families_fontconfig() {
+            cjk_scan_done(list, true);
+            return;
+        }
+        // 兜底：pango 逐族问（Windows 没有 fontconfig）⇒ 分片扫。
+        cjk_scan_pango();
+    });
+}
+
+/// 扫描完了：缓存 + 通知订阅者。
+///
+/// `cache=false` ⇒ **不缓存**（GTK 没初始化 ⇒ 扫了个空 ⇒ 不能把
+/// "本机没有中文字体"存成事实）。
+fn cjk_scan_done(list: Vec<String>, cache: bool) {
+    if cache {
+        let _ = CJK_CACHE.set(list.clone());
+    }
+    CJK_SCANNING.with(|s| s.set(false));
+    let subs = CJK_SUBS.with(|s| std::mem::take(&mut *s.borrow_mut()));
+    for s in subs {
+        s(list.clone());
+    }
+}
+
+/// **fontconfig 快速路径**：问字体文件"你的字形表里有 U+4E00（『中』）吗"。
+///
+/// ⚠️ **口径与 pango 基本一致**（实测：本机 pango 全量扫出 70 个含中族，
+///   fontconfig ∩ Pango 家族名单 = 68 个；差的是 `Sans`/`Serif` 这种
+///   **通用别名**和 `Symbola`）⇒ 可以直接用。
+///
+/// ⚠️ **没装 fontconfig（Windows）⇒ None** ⇒ 走 pango 兜底。
+fn cjk_families_fontconfig() -> Option<Vec<String>> {
+    // ⚠️ **可以强制走兜底**（测试用）：Windows 路径就是靠它验的。
+    if std::env::var_os("PUTTYPLUS_NO_FONTCONFIG").is_some() {
+        return None;
+    }
+    if !cfg!(any(target_os = "linux", target_os = "macos", target_os = "freebsd")) {
+        return None;
+    }
+    // ⚠️ **走命令行，不加 crate 依赖**：加 `fontconfig` crate 会让没装
+    //   libfontconfig 开发包的机器**编不过**（阶段 221 的教训）。
+    let out = std::process::Command::new("fc-list")
+        .args([":charset=4e00", "family"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let names = parse_fc_family_list(&String::from_utf8_lossy(&out.stdout));
+    if names.is_empty() {
+        return None;
+    }
+    // ⚠️ **只留 Pango 认识的族**：fontconfig 的族名表比 Pango 宽
+    //   （Pango 只列得出自己能加载的字体）⇒ 免得挑了个 Pango 用不了的。
+    let known = pango_family_names();
+    let list: Vec<String> = names.into_iter().filter(|n| known.contains(n)).collect();
+    if list.is_empty() { None } else { Some(list) }
+}
+
+/// 解析 `fc-list ':charset=4e00' family` 的输出（**纯函数** ⇒ 有单测）。
+///
+/// ⚠️ `family` 元素的输出是**一行多个族名、逗号分隔**（没有文件路径前缀）
+///   ——按行拆只能拿到一半。
+fn parse_fc_family_list(stdout: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for line in stdout.lines() {
+        for f in line.split(',') {
+            let f = f.trim();
+            if !f.is_empty() {
+                names.push(f.to_string());
+            }
+        }
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// **pango 兜底**：逐族问"有没有『中』"——本机 526 族要 2.1 秒。
+///
+/// ⚠️ **分片**做（每次空闲只测 `CJK_SCAN_CHUNK` 个族）⇒ 界面不卡
+///   （Windows 没有 fontconfig，只能这么干）。
+fn cjk_scan_pango() {
+    if !gtk::is_initialized_main_thread() {
+        // 没有 GTK（单测里）⇒ 没法扫 ⇒ 给个空名单，**不缓存**。
+        cjk_scan_done(Vec::new(), false);
+        return;
+    }
+    let probe = gtk::Label::new(None);
+    let ctx = probe.create_pango_context();
+    let families: Vec<String> = ctx
+        .list_families()
+        .iter()
+        .map(|f| f.name().to_string())
+        .filter(|n| !is_generic_alias(n))
+        .collect();
+    let mut idx = 0usize;
+    let mut found: Vec<String> = Vec::new();
+    // ⚠️ **用「空闲回调」而不是「定时器」**：定时器的优先级比 GTK 的
+    //   重绘**高**（G_PRIORITY_DEFAULT=0 vs GDK_PRIORITY_REDRAW=100）
+    //   ⇒ 一边扫字体一边会把**首帧**饿死（实测首帧被拖到 2.5 秒，
+    //   用户看着就是"点了没反应"）。空闲回调优先级低 ⇒ 先画完再扫。
+    gtk::glib::idle_add_local(move || {
+        let _keep_alive = &probe;
+        let end = (idx + CJK_SCAN_CHUNK).min(families.len());
+        for name in &families[idx..end] {
+            if pango_has_cjk(&ctx, name) {
+                found.push(name.clone());
+            }
+        }
+        idx = end;
+        if idx >= families.len() {
+            let mut list = std::mem::take(&mut found);
+            list.sort();
+            list.dedup();
+            cjk_scan_done(list, true);
+            return gtk::glib::ControlFlow::Break;
+        }
+        gtk::glib::ControlFlow::Continue
+    });
+}
+
+/// Pango 认识的字体族名（**不加载字体** ⇒ 很快：本机 526 族只要 5 毫秒）。
+fn pango_family_names() -> Vec<String> {
     if !gtk::is_initialized_main_thread() {
         return Vec::new();
     }
     let probe = gtk::Label::new(None);
     let ctx = probe.create_pango_context();
-    let mut out: Vec<String> = Vec::new();
-    for f in ctx.list_families() {
-        let name = f.name().to_string();
-        let desc = gtk::pango::FontDescription::from_string(&format!("{name} 12"));
-        let has_cjk = ctx
-            .load_font(&desc)
-            .map(|font| font.has_char('中'))
-            .unwrap_or(false);
-        if has_cjk {
-            out.push(name);
-        }
+    ctx.list_families()
+        .iter()
+        .map(|f| f.name().to_string())
+        .collect()
+}
+
+/// 这个字体族有没有『中』这个字形。
+///
+/// ⚠️ **判据是 `Font::has_char('中')`**——真的去问字体有没有那个字形
+///   （不是靠名字猜：名字带「宋」「黑」「YaHei」的未必真含汉字，
+///   名字不带的也可能含）。
+///
+/// ⚠️ **不能用 `FontDescription::from_string("{name} 12")`**：字体名里
+///   带空格时会被拆错（`"Arial Rounded MT Bold"` → 族名变成
+///   `"Arial Rounded MT"`）⇒ 判的是**别的字体** ⇒ 名单里混进一堆
+///   西文字体、真中文字体反而漏掉（实测：老写法扫出 94 个"含中"，
+///   其中 24 个是误判；`DengXian`、`FangSong` 这些真含中的反而没测到）。
+///   ⇒ 改成显式 `set_family`（**名字当整体**，不解析）。
+fn pango_has_cjk(ctx: &gtk::pango::Context, name: &str) -> bool {
+    ctx.load_font(&font_desc_for(name))
+        .map(|font| font.has_char('中'))
+        .unwrap_or(false)
+}
+
+/// 这个字体族的字体描述（**名字当整体**，不解析——见 `pango_has_cjk`）。
+fn font_desc_for(name: &str) -> gtk::pango::FontDescription {
+    let mut desc = gtk::pango::FontDescription::new();
+    desc.set_family(name);
+    desc.set_size((12.0 * gtk::pango::SCALE as f64) as i32);
+    desc
+}
+
+/// 这个名字是不是 Pango 的**通用别名**（不是具体字体）。
+fn is_generic_alias(name: &str) -> bool {
+    PANGO_GENERIC_ALIASES.contains(&name)
+}
+
+/// 下拉框第 `i` 项的文字（**从模型里读** ⇒ 名单异步补进来也读得到）。
+fn dropdown_text(dd: &gtk::DropDown, i: u32) -> Option<String> {
+    let model = dd.model()?;
+    let sl = model.downcast_ref::<gtk::StringList>()?;
+    sl.string(i).map(|s| s.to_string())
+}
+
+/// 往下拉框里**追加**一批项（追加在已有项后面 ⇒ 第 0 项仍是「（系统默认）」）。
+fn fill_dropdown(dd: &gtk::DropDown, names: &[String]) {
+    let Some(model) = dd.model() else { return };
+    let Some(sl) = model.downcast_ref::<gtk::StringList>() else {
+        return;
+    };
+    for n in names {
+        sl.append(n);
     }
-    out.sort();
-    out.dedup();
-    out
+}
+
+/// 已经扫好的「本机含汉字的字体族」名单（**测试钩子**：还没扫完就是 None）。
+pub fn cjk_families_ready() -> Option<Vec<String>> {
+    CJK_CACHE.get().cloned()
 }
 
 /// 传输页：断点续传 / 校验 / 并发数（原来在队列窗口顶部）。
@@ -1412,6 +1650,45 @@ fn collect_labels(w: &gtk::Widget, out: &mut Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 字体名带空格时**不能**被拆错（阶段 245）。
+    ///
+    /// ⚠️ 老写法 `FontDescription::from_string("{name} 12")` 会把
+    ///   "Arial Rounded MT Bold" 拆成族名 "Arial Rounded MT" ⇒ 判的是
+    ///   **别的字体** ⇒ 汉字字体名单里混进一堆西文字体、真中文字体漏掉。
+    #[test]
+    fn 字体名带空格不被拆错() {
+        let d = font_desc_for("Arial Rounded MT Bold");
+        assert_eq!(
+            d.family().map(|f| f.to_string()).as_deref(),
+            Some("Arial Rounded MT Bold"),
+            "字体名必须当整体，不许被拆"
+        );
+    }
+
+    /// `fc-list` 的输出能解析出族名（**纯函数** ⇒ 有单测）。
+    #[test]
+    fn fc_list输出能解析出族名() {
+        let out = "Noto Sans CJK SC,思源黑体\nDengXian\n\nNoto Sans CJK SC\n";
+        assert_eq!(
+            parse_fc_family_list(out),
+            vec![
+                "DengXian".to_string(),
+                "Noto Sans CJK SC".to_string(),
+                "思源黑体".to_string(),
+            ],
+            "一行多个族名（逗号分隔）+ 去重排序"
+        );
+    }
+
+    /// 通用别名（`Sans`/`Serif`…）不是具体字体 ⇒ 不该进汉字名单。
+    #[test]
+    fn 通用别名不进汉字名单() {
+        assert!(is_generic_alias("Sans"));
+        assert!(is_generic_alias("Serif"));
+        assert!(is_generic_alias("Monospace"));
+        assert!(!is_generic_alias("Noto Sans CJK SC"));
+    }
 
     /// **每个设置项有且只有一个归属页**（审计 P1-4 的验收点）。
     ///

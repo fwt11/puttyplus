@@ -49,6 +49,7 @@ pub mod relayui;
 pub mod sessopt;
 pub mod syntax;
 pub mod worker;
+pub mod xferctl;
 /// X11 选区直读（阶段 101）—— **只在 X11/Unix 上存在**。
 ///
 /// Windows 上没有 X11 选区协议 ⇒ 拖拽传文件走**剪贴板**那条路

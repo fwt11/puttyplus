@@ -210,7 +210,9 @@ const COMPACT_CSS: &str = r#"
 /* ⚠️ **顶栏**（阶段 142 补）：theme.rs 里**没有** headerbar 的 padding
    规则 ⇒ 这里压的是 Adwaita 默认值 ⇒ 顶栏高度明显下来了。 */
 .pp-compact headerbar {
-  padding: 2px 6px;
+  /* ⚠️ **左边比右边宽**：顶栏最左那颗是窗口图标装饰位 ⇒ 贴边会看着像
+     「溢出界面」（用户 2026-12-25）⇒ 紧凑档也得给它留位置。 */
+  padding: 2px 6px 2px 12px;
   min-height: 32px;
 }
 .pp-compact headerbar .title {
@@ -362,7 +364,8 @@ const XCOMPACT_CSS: &str = r#"
 }
 
 .pp-xcompact headerbar {
-  padding: 1px 4px;
+  /* ⚠️ 同上：左边给窗口图标留位置（见 .pp-compact 那条注释）。 */
+  padding: 1px 4px 1px 10px;
   min-height: 26px;
 }
 

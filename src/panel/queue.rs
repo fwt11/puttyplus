@@ -32,6 +32,12 @@ pub const QCOL_ACTIVE: i32 = 8;
 ///   （比如「权限不足」）⇒ 拿文字判断"是不是失败"不可靠 ⇒ 加一列整数
 ///   状态码，筛选只认它。
 pub const QCOL_CODE: i32 = 9;
+/// **明细列**（模型里有、**不显示**）：完整路径 ＋ 失败原因 ⇒ 悬停提示用。
+///
+/// ⚠️ **为什么要另开一列**：文件列只显示**文件名**、状态列只显示**短词**
+///   （用户 2026-12-25：「状态列太长了……超时就显示『超时』就行了」）⇒
+///   完整信息得留在模型里（tooltip ＋ 右键「查看原因」）。
+pub const QCOL_DETAIL: i32 = 10;
 
 /// 状态码（`QCOL_CODE` 的取值）。
 pub const ST_WAIT: i32 = 0;
@@ -135,7 +141,7 @@ pub struct QueueUi {
 /// ⚠️ 真正的设置在**首选项中心 →「传输」页**（阶段 69 / 审计 P1-4）——
 /// 这里只把当前值说清楚，不让用户在这儿改（改设置的地方只留一处）。
 pub fn xfer_summary() -> String {
-    trf!("断点续传 {v0}　校验 SHA-1 {v1}　并发 {v2}", v0 = if crate::settings::xfer_resume() { tr("开") } else { tr("关") }, v1 = if crate::settings::xfer_checksum() { tr("开") } else { tr("关") }, v2 = crate::settings::xfer_parallel())
+    trf!("断点续传 {v0}　校验 SHA-1 {v1}　并发上限 {v2}", v0 = if crate::settings::xfer_resume() { tr("开") } else { tr("关") }, v1 = if crate::settings::xfer_checksum() { tr("开") } else { tr("关") }, v2 = crate::settings::xfer_parallel())
 }
 
 pub fn ensure(st: &Rc<PanelState>) {
@@ -144,8 +150,10 @@ pub fn ensure(st: &Rc<PanelState>) {
     }
     let win = gtk::Window::new();
     win.set_title(Some(tr("传输队列 — PuTTYPlus")));
-    let (qw, qh) = crate::settings::window_size("queue").unwrap_or((720, 320));
-    win.set_default_size(qw, qh);
+    // ⚠️ **宽度封顶**：以前列宽跟着内容走 ⇒ 窗口能被撑到几千像素宽，
+    //    而且这个宽度会存进设置 ⇒ 下次打开还是那么宽 ⇒ 这里封个顶。
+    let (qw, qh) = crate::settings::window_size("queue").unwrap_or((680, 320));
+    win.set_default_size(qw.min(1100), qh);
 
     let vbox = gtk::Box::new(gtk::Orientation::Vertical, 4);
 
@@ -253,6 +261,11 @@ pub fn ensure(st: &Rc<PanelState>) {
             frow.append(&b);
         }
         srow.append(&frow);
+        // ⚠️ **左右留边距**：摘要胶囊原本**贴着窗口左边缘**（用户 2026-12-25：
+        //    「红框里面的内容也要加点边距」）⇒ 整行统一留 8px（与上面那排
+        //    按钮的视觉边距对齐）。
+        srow.set_margin_start(8);
+        srow.set_margin_end(8);
         vbox.append(&srow);
         summary
     };
@@ -268,6 +281,7 @@ pub fn ensure(st: &Rc<PanelState>) {
         glib::Type::STRING, // 失败态前景色（空 = 用主题默认色）
         glib::Type::BOOL,   // 正在传（方向列用 accent 色 + 呼吸）
         glib::Type::I32,    // 状态码（筛选用，阶段 175 / UI-11）
+        glib::Type::STRING, // 明细（完整路径 ＋ 失败原因；**不显示**，tooltip 用）
     ]);
 
     // ⚠️ **阶段 175 / UI-11：筛选模型**。
@@ -284,20 +298,37 @@ pub fn ensure(st: &Rc<PanelState>) {
     });
 
     let view = gtk::TreeView::with_model(&filter);
-    let cols: [(&str, bool, bool); 5] = [
-        (tr("方向"), false, false),
-        (tr("文件"), true, false),
-        (tr("进度"), false, true),
-        (tr("大小"), false, false),
-        (tr("速度"), false, false),
+    // ⚠️ **列宽固定 + 文字省略**（用户 2026-12-25：「文件名列也太长了……
+    //    整个对话框太长了，畸形的长」）：以前列宽跟着内容走 ⇒ 一个长文件名/
+    //    长错误就能把整张表撑到几千像素宽 ⇒ 这里每列给死宽度，文字列一律
+    //    省略号收尾（完整内容在 tooltip 里）。
+    let cols: [(&str, bool, bool, i32); 5] = [
+        (tr("方向"), false, false, 84),
+        (tr("文件"), true, false, 220),
+        (tr("进度"), false, true, 110),
+        (tr("大小"), false, false, 140),
+        (tr("速度"), false, false, 90),
     ];
-    for (i, (title, expand, progress)) in cols.iter().enumerate() {
+    for (i, (title, expand, progress, width)) in cols.iter().enumerate() {
         let col = gtk::TreeViewColumn::new();
         col.set_title(title);
         col.set_resizable(true);
+        // ⚠️ **列宽钉死**（Fixed ＋ min=max）：GtkTreeViewColumn 没有
+        //    「固定宽度」属性 ⇒ 用 **min-width 与 max-width 同时给同一个值**
+        //    把列钉在那儿。
+        //    ⚠️ **为什么不能靠内容自适应**（Autosize）：列宽在**第一次布局**
+        //    时算好（那时大小列的内容还是 "-"）⇒ 后面变成「4.5 MB / 401.6 MB」
+        //    也不会重算 ⇒ **显示不全**（用户 2026-12-25：「大小列要足够宽…
+        //    不然显示不全」）⇒ 钉死最稳，也不会有列宽抖动。
+        col.set_sizing(gtk::TreeViewColumnSizing::Fixed);
+        col.set_min_width(*width);
+        col.set_max_width(*width);
         if *expand {
+            // ⚠️ **文件列可以长**：它是唯一需要跟着窗口变宽的列（长文件名）
+            //    ⇒ 给一个下限（120）与上限（220），多的空间给它。
             col.set_expand(true);
             col.set_min_width(120);
+            col.set_max_width(220);
         }
         if i == 0 {
             col.set_min_width(84); // 「⬆ 上传」完整显示
@@ -307,6 +338,10 @@ pub fn ensure(st: &Rc<PanelState>) {
         } else {
             gtk::CellRendererText::new().upcast()
         };
+        // ⚠️ **文字列一律省略号收尾**：列宽固定了，长文字不许把列撑开
+        if let Some(rt) = r.downcast_ref::<gtk::CellRendererText>() {
+            rt.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        }
         // renderer 必须 pack 进列才会渲染（此前漏掉导致除状态列外全空白）
         col.pack_start(&r, true);
         if *progress {
@@ -344,13 +379,30 @@ pub fn ensure(st: &Rc<PanelState>) {
     }
     let col_state = gtk::TreeViewColumn::new();
     col_state.set_title(tr("状态"));
+    // ⚠️ **状态列也是固定宽 + 省略号**：失败原因挪到 tooltip 了，这里只剩短词
+    col_state.set_sizing(gtk::TreeViewColumnSizing::Fixed);
+    col_state.set_min_width(90);
+    col_state.set_max_width(90);
     let rs = gtk::CellRendererText::new();
+    rs.set_ellipsize(gtk::pango::EllipsizeMode::End);
     col_state.pack_start(&rs, true);
     col_state.add_attribute(&rs, "text", QCOL_STATE);
     // 4.3 失败醒目态：状态列染红。失败项在列表里一眼能挑出来，
     // 不用逐行读到"Err: xxx"才知道出了事
     col_state.add_attribute(&rs, "foreground", QCOL_FAIL);
     view.append_column(&col_state);
+
+    // ⚠️ **悬停提示**：文件列只放文件名、状态列只放短词 ⇒ 完整路径与失败
+    //    原因靠悬停看（右键「查看原因」也有，但悬停更顺手）。
+    let motion = gtk::EventControllerMotion::new();
+    {
+        let view2 = view.clone();
+        motion.connect_motion(move |_c, x, y| {
+            let tip = row_detail(&view2, x, y);
+            view2.set_tooltip_text(tip.as_deref());
+        });
+    }
+    view.add_controller(motion);
 
     let sw = gtk::ScrolledWindow::new();
     sw.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
@@ -479,16 +531,32 @@ pub fn add_item(st: &Rc<PanelState>, it: &QueueItem) {
     let it_ui = it;
     // 镜像的建目录/删除也在队列里（共用进度、取消、汇总），
     // 所以这里要按 kind 显示，别一律写成"上传"
-    let (dir, file) = match it_ui.kind {
+    // ⚠️ **文件列只放文件名**（用户 2026-12-25：「文件名列也太长了」）：
+    //    完整路径（源 → 目标）挪到 tooltip（QCOL_DETAIL）⇒ 表不会被撑开。
+    let (dir, file, detail) = match it_ui.kind {
         XferKind::Transfer => (
             if it_ui.upload { tr("⬆ 上传") } else { tr("⬇ 下载") },
+            display_name(it_ui.kind, it_ui.upload, &it_ui.src),
             format!("{} → {}", it_ui.src, it_ui.dst_dir),
         ),
-        XferKind::Mkdir => (tr("＋ 建目录"), it_ui.src.clone()),
-        XferKind::Remove => (tr("－ 删除"), it_ui.src.clone()),
-        XferKind::MirrorUpload => (tr("⬆ 镜像"), format!("{} → {}", it_ui.src, it_ui.dst_dir)),
+        XferKind::Mkdir => (
+            tr("＋ 建目录"),
+            display_name(it_ui.kind, it_ui.upload, &it_ui.src),
+            it_ui.src.clone(),
+        ),
+        XferKind::Remove => (
+            tr("－ 删除"),
+            display_name(it_ui.kind, it_ui.upload, &it_ui.src),
+            it_ui.src.clone(),
+        ),
+        XferKind::MirrorUpload => (
+            tr("⬆ 镜像"),
+            display_name(it_ui.kind, it_ui.upload, &it_ui.src),
+            format!("{} → {}", it_ui.src, it_ui.dst_dir),
+        ),
         XferKind::Relay => (
             tr("⇄ 跨服务器"),
+            display_name(it_ui.kind, it_ui.upload, &it_ui.src),
             format!("{} → {}", it_ui.src, it_ui.dst_dir),
         ),
     };
@@ -510,6 +578,7 @@ pub fn add_item(st: &Rc<PanelState>, it: &QueueItem) {
             (QCOL_FAIL as u32, &""),
             (QCOL_ACTIVE as u32, &false),
             (QCOL_CODE as u32, &ST_WAIT),
+            (QCOL_DETAIL as u32, &detail),
         ],
     );
     let path = qu.model.path(&iter);
@@ -571,18 +640,19 @@ pub fn flush(st: &Rc<PanelState>) {
         } else {
             "-".into()
         };
-        let state = match g.state {
-            XferState::Done => match &g.msg {
-                Some(m) => trf!("完成（{m}）", m = m),
-                None => tr("完成").to_string(),
-            },
-            XferState::Skip => tr("已跳过").to_string(),
-            XferState::Err => g.msg.clone().unwrap_or_else(|| tr("错误").into()),
-            XferState::Cancel => tr("已取消").to_string(),
-            XferState::Run => {
-                if g.cur.is_empty() { tr("传输中").into() } else { g.cur.clone() }
+        // ⚠️ **状态列只放短词**（用户 2026-12-25：「状态列太长了……超时就显示
+        //    『超时』就行了」）：失败原因整段进 tooltip（QCOL_DETAIL）⇒
+        //    一行长文字就能把整张表撑开 ⇒ 表看起来「畸形的长」。
+        let state = short_state(g.state, g.msg.as_deref());
+        // 明细（tooltip）：完整路径 ＋ 失败原因
+        let detail = {
+            let path: String = qu.model.get(&ti, QCOL_DETAIL);
+            match (g.state, &g.msg) {
+                // ⚠️ **失败原因与完成附注都进 tooltip**：状态列只有 90px 宽
+                //    （省略号收尾）⇒ 「已校验 SHA-1」这类附注会被截掉
+                (XferState::Err | XferState::Done, Some(m)) if !m.is_empty() => format!("{path}\n{m}"),
+                _ => path,
             }
-            XferState::Wait => tr("等待").to_string(),
         };
         // 失败色跟着主题走（CellRenderer 只吃颜色字符串，不经过 CSS）
         let fail = if g.state == XferState::Err {
@@ -613,6 +683,7 @@ pub fn flush(st: &Rc<PanelState>) {
                 (QCOL_FAIL as u32, &fail),
                 (QCOL_ACTIVE as u32, &active),
                 (QCOL_CODE as u32, &code),
+                (QCOL_DETAIL as u32, &detail),
             ],
         );
 
@@ -1112,4 +1183,129 @@ fn remove_selected(st: &Rc<PanelState>) {
     drop(qu);
     st.items.borrow_mut().retain(|it| !removed.contains(&it.id));
     flush(st);
+}
+
+/* ---------------- 短文案 ＋ 明细（阶段 244） ---------------- */
+
+/// 状态列的**短文案**。
+///
+/// ⚠️ **为什么不能放错误原文**（用户 2026-12-25：「状态列太长了……超时就显示
+///    『超时』就行了」）：失败原因可能是一整句「读取 /root/xxx.tar.gz 失败:
+///    Timeout」⇒ 状态列被撑开 ⇒ 整个窗口「畸形的长」⇒ 一眼扫过去全是字、
+///    看不出状态。⇒ 这里只给短词；完整原因进 tooltip（＋右键「查看原因」）。
+fn short_state(state: XferState, msg: Option<&str>) -> String {
+    match state {
+        XferState::Done => {
+            // ⚠️ **完成附注（「已校验 SHA-1」）不进状态列**：状态列只放状态
+            //    （用户 2026-12-25：「状态里面不需要显示文件名吧」同一个口径）
+            //    ⇒ 附注放 tooltip（明细列）里。
+            let _ = msg;
+            tr("完成").to_string()
+        }
+        XferState::Skip => tr("已跳过").to_string(),
+        XferState::Err => {
+            if msg.map_or(false, is_timeout_msg) {
+                tr("超时").to_string()
+            } else {
+                tr("失败").to_string()
+            }
+        }
+        XferState::Cancel => tr("已取消").to_string(),
+        // ⚠️ **只放状态，不放文件名**（用户 2026-12-25：「状态里面不需要显示
+        //    文件名吧」）⇒ 文件名已经在**文件列**里了 ⇒ 状态列放一遍是重复，
+        //    而且那一格窄（90px）⇒ 放不下还是省略号。
+        XferState::Run => tr("传输中").to_string(),
+        XferState::Wait => tr("等待").to_string(),
+    }
+}
+
+/// 失败原因是不是「超时」这一类。
+///
+/// ⚠️ **为什么把超时单列**：超时和别的失败不一样 —— 超时往往是**链路慢**
+///    （不是文件有问题）⇒ 一眼能分清「该等/该调并发/该重试」还是
+///    「该改权限/重新选文件」。
+fn is_timeout_msg(msg: &str) -> bool {
+    msg.contains("Timeout") || msg.contains("超时") || msg.contains("没有响应")
+}
+
+/// 传输项的**显示文件名**（不带目录）。
+///
+/// ⚠️ **上传与下载的路径语义不同**：上传的源是**本地**路径（Windows 上是
+///    `C:\dir\a.txt`）⇒ 得用本地语义取名；下载/建目录/删除的源是**远端**
+///    POSIX 路径 ⇒ 用 POSIX 语义取名（取错了会把整条路径显示出来）。
+fn display_name(kind: XferKind, upload: bool, src: &str) -> String {
+    let local = match kind {
+        XferKind::Transfer => upload,
+        XferKind::MirrorUpload => true,
+        _ => false,
+    };
+    if local {
+        crate::platform::localpath::basename(src)
+    } else {
+        path_basename(src).to_string()
+    }
+}
+
+/// 指针下的那一行的**明细**（完整路径 ＋ 失败原因）⇒ tooltip。
+pub fn row_detail(view: &gtk::TreeView, x: f64, y: f64) -> Option<String> {
+    let (path, _col, _cx, _cy) = view.path_at_pos(x as i32, y as i32)?;
+    let path = path?;
+    let filter = view.model()?.downcast::<gtk::TreeModelFilter>().ok()?;
+    // ⚠️ path_at_pos 给的是**视图**路径（视图的模型是 filter）⇒ 要转模型路径
+    let model_path = filter.convert_path_to_child_path(&path)?;
+    let model = filter.model();
+    let it = model.iter(&model_path)?;
+    let detail: String = model.get(&it, QCOL_DETAIL);
+    if detail.is_empty() { None } else { Some(detail) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 超时只显示短词() {
+        assert_eq!(
+            short_state(XferState::Err, Some("读取 /root/a.tar.gz 失败: Timeout")),
+            tr("超时")
+        );
+        assert_eq!(short_state(XferState::Err, Some("权限不足")), tr("失败"));
+        assert_eq!(short_state(XferState::Err, None), tr("失败"));
+    }
+
+    #[test]
+    fn 超时能认出来() {
+        assert!(is_timeout_msg("读取 /root/a.tar.gz 失败: Timeout"));
+        assert!(is_timeout_msg("服务器 60 秒没有响应，已中止"));
+        assert!(is_timeout_msg("连接超时"));
+        assert!(!is_timeout_msg("权限不足"));
+    }
+
+    #[test]
+    fn 状态列不长() {
+        // 失败原因再长，状态列也只放短词（不然表会被撑开）
+        let long = "读取 /root/very-long-name-xxxxx.tar.gz 失败: Timeout";
+        let s = short_state(XferState::Err, Some(long));
+        assert!(s.chars().count() <= 4, "状态列文案太长：{s}");
+    }
+
+    #[test]
+    fn 状态列里没有文件名() {
+        // 传输中也不该冒出文件名（文件列已经有了）
+        assert_eq!(short_state(XferState::Run, None), tr("传输中"));
+        assert_eq!(short_state(XferState::Wait, None), tr("等待"));
+    }
+
+    #[test]
+    fn 文件名只取名字() {
+        assert_eq!(
+            display_name(XferKind::Transfer, false, "/root/app-1.2.3.tar.gz"),
+            "app-1.2.3.tar.gz"
+        );
+        // 上传的源是本地路径（本地语义取名）
+        assert_eq!(
+            display_name(XferKind::Transfer, true, "/home/u/a.txt"),
+            "a.txt"
+        );
+    }
 }

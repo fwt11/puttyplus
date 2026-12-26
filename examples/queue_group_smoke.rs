@@ -77,8 +77,11 @@ fn item(id: u64, name: &str, state: XferState, msg: Option<&str>) -> QueueItem {
         g.state = state;
         g.msg = msg.map(|m| m.to_string());
         if state == XferState::Done {
-            g.done = 10;
-            g.total = 10;
+            // ⚠️ **用「真会出现的长值」**（用户 2026-12-25：「大小列要足够宽，
+            //   不然显示不全」）⇒ 截图里能看出「4.5 MB / 401.6 MB」是不是
+            //   被省略号截断（用 10 B / 10 B 看不出来）。
+            g.done = 420_952_268;   // 401.5 MB
+            g.total = 420_952_268; // 401.5 MB
         }
     }
     QueueItem {
@@ -361,6 +364,130 @@ fn main() {
             still_waiting,
             "等待中的那一项被取消了".to_string()
         );
+    }
+
+    /* ---------- ⑧ 队列窗口：短文案 ＋ 有限列宽（阶段 244） ---------- */
+    {
+        let panel = SftpPanel::new(&ConnOptions::default());
+        let st: Rc<puttyplus::panel::PanelState> = Rc::clone(&panel.st);
+        queue::ensure(&st);
+        let long_err = "读取 /root/app-b13656-mix-4a00bd3-linux-x64-cuda13-newer.tar.gz 失败: Timeout";
+        let items = vec![
+            item(1, "a", XferState::Err, Some(long_err)),
+            item(2, "b", XferState::Err, Some("权限不足")),
+            item(3, "c", XferState::Done, None),
+        ];
+        {
+            let mut list = st.items.borrow_mut();
+            for it in &items {
+                list.push(QueueItem {
+                    id: it.id,
+                    src: it.src.clone(),
+                    dst_dir: it.dst_dir.clone(),
+                    upload: it.upload,
+                    kind: it.kind,
+                    shared: it.shared.clone(),
+                });
+            }
+        }
+        for it in &items {
+            queue::add_item(&st, it);
+        }
+        queue::flush(&st);
+        pump(200);
+
+        let qu = st.queue_ui.borrow();
+        let qu = qu.as_ref().unwrap();
+        let model = qu.model.clone();
+        let Some(mut ti) = model.iter_first() else {
+            check!("队列里有行", false, "一行都没有".to_string());
+            drop(qu);
+            panic!("no rows");
+        };
+        let file0: String = model.get(&ti, queue::QCOL_FILE);
+        let state0: String = model.get(&ti, queue::QCOL_STATE);
+        let detail0: String = model.get(&ti, queue::QCOL_DETAIL);
+        model.iter_next(&mut ti);
+        let state1: String = model.get(&ti, queue::QCOL_STATE);
+        model.iter_next(&mut ti);
+        let state2: String = model.get(&ti, queue::QCOL_STATE);
+        println!("[实测] 文件列={file0:?} 状态列={state0:?} 明细={detail0:?}");
+        check!(
+            "**超时只显示「超时」**（用户 2026-12-25：「超时就显示『超时』就行了」）",
+            state0 == "超时",
+            format!("状态列是 {state0:?}")
+        );
+        check!(
+            "别的失败显示「失败」（不是整句错误原文）",
+            state1 == "失败",
+            format!("第二行状态是 {state1:?}")
+        );
+        check!(
+            "完成项显示「完成」",
+            state2 == "完成",
+            format!("第三行状态是 {state2:?}")
+        );
+        check!(
+            "**文件列只放文件名**（不带目录）",
+            file0 == "a.txt",
+            format!("文件列是 {file0:?}")
+        );
+        check!(
+            "**明细列留着完整路径**（tooltip 用）",
+            detail0.contains("/tmp/a.txt"),
+            format!("明细是 {detail0:?}")
+        );
+        check!(
+            "明细里也留着**完整失败原因**",
+            detail0.contains("Timeout"),
+            format!("明细是 {detail0:?}")
+        );
+        // ⚠️ **列宽有上限**：不然一个长文件名/长错误就能把窗口撑成几千像素宽
+        let widths: Vec<i32> = qu
+            .view
+            .columns()
+            .iter()
+            .map(|c| c.max_width())
+            .collect();
+        println!("[实测] 各列上限宽度：{widths:?}");
+        check!(
+            "**每列都设了宽度上限**（窗口不会被撑开）",
+            !widths.is_empty() && widths.iter().all(|w| *w > 0),
+            format!("{widths:?}")
+        );
+        // ---- 悬停提示的**数据路径**（指针下那一行的明细）----
+        qu.win.present();
+        pump(250);
+        let mut tip: Option<String> = None;
+        'scan: for y in 0..80i32 {
+            for x in [4i32, 30, 90, 160] {
+                if let Some(t) = queue::row_detail(&qu.view, x as f64, y as f64) {
+                    tip = Some(t);
+                    break 'scan;
+                }
+            }
+        }
+        println!("[实测] 悬停明细：{tip:?}");
+        check!(
+            "**悬停能拿到完整明细**（tooltip 的数据路径）",
+            tip.as_deref().map_or(false, |t| t.contains("/tmp/")),
+            format!("{tip:?}")
+        );
+        // 截图：人工看一眼版面（大小列显示全、摘要胶囊有边距）
+        let _ = std::process::Command::new("/usr/bin/scrot")
+            .args(["-u", "/tmp/queue_shot2.png"])
+            .status();
+        pump(300);
+        // ⚠️ **直接量**：这么长的失败原因在表里 ⇒ 整张表的自然宽度还是
+        //    有界的（以前会被它撑到几千像素 ⇒ 窗口「畸形的长」）
+        let (_min, nat, _b1, _b2) = qu.view.measure(gtk::Orientation::Horizontal, -1);
+        println!("[实测] 表格自然宽度：{nat}");
+        check!(
+            "**表格自然宽度有界**（长内容不会把窗口撑开）",
+            nat > 0 && nat < 900,
+            format!("自然宽度 {nat}")
+        );
+        drop(qu);
     }
 
     if fails.is_empty() {
