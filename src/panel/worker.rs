@@ -15,7 +15,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::backend::conn::{self, SftpBackend};
 use crate::backend::db::DbSession;
-use crate::backend::sftp::ProgressSink;
+use crate::backend::sftp::{FileEvent, ProgressSink};
 use crate::backend::SftpEntry;
 use crate::platform::localpath;
 use crate::util::{path_basename, path_join};
@@ -66,6 +66,48 @@ pub enum XferKind {
     Relay,
 }
 
+/// 目录传输里的**一个文件**（阶段 246：传输队列画成**树** ⇒ 每个文件一行）。
+#[derive(Clone, Debug)]
+pub struct XferFile {
+    /// 相对源根的路径（树里显示的就是它）。
+    pub rel: String,
+    /// 文件名（不含目录）。
+    pub name: String,
+    /// 总字节。
+    pub size: u64,
+    /// 已传字节。
+    pub done: u64,
+    /// 这个文件的状态。
+    pub state: XferState,
+    /// 失败原因（失败时才有）。
+    pub msg: Option<String>,
+}
+
+impl XferFile {
+    /// 从后端的计划项建一个（**还没开始传**）。
+    pub fn planned(f: &crate::backend::sftp::FileRef) -> Self {
+        XferFile {
+            rel: f.rel.clone(),
+            name: f.name.clone(),
+            size: f.size,
+            done: 0,
+            state: XferState::Wait,
+            msg: None,
+        }
+    }
+
+    /// 这个文件的进度百分比（0-100）。
+    pub fn pct(&self) -> i32 {
+        if self.size == 0 {
+            return match self.state {
+                XferState::Done | XferState::Skip => 100,
+                _ => 0,
+            };
+        }
+        (self.done * 100 / self.size) as i32
+    }
+}
+
 /// UI 与 worker 共享的传输项状态（worker 写，UI 读）。
 pub struct XferShared {
     pub state: XferState,
@@ -78,6 +120,19 @@ pub struct XferShared {
     /// 跨服务器传输也用它做取消（exec/流转循环里检查）
     pub cancel_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub started: Option<std::time::Instant>,
+    /// 这一项是**目录**（不是单个文件）⇒ 进度按**完成的文件数**算。
+    ///
+    /// ⚠️ **为什么目录不能按字节算**（用户 2026-12-30：「下载文件夹的进度
+    ///   应该是按**完成的文件数**来算」）：目录里每个文件大小差太多
+    ///   ⇒ 字节百分比会在几个大文件之间乱跳（传完一个大文件直接 90%，
+    ///   再传一个 1KB 的又是 0%）⇒ 按**文件数**算才是稳定的进度。
+    pub is_dir: bool,
+    /// 目录传输的**文件清单**（计划好了就有；顺序 = 计划里的顺序）。
+    pub files: Vec<XferFile>,
+    /// 目录传输**累计**已传字节（进度按文件数算，但「大小」列还要它）。
+    pub bytes_done: u64,
+    /// 目录传输的**计划**总字节。
+    pub bytes_total: u64,
 }
 
 impl XferShared {
@@ -92,7 +147,38 @@ impl XferShared {
             cancel: false,
             cancel_flag: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             started: None,
+            is_dir: false,
+            files: Vec::new(),
+            bytes_done: 0,
+            bytes_total: 0,
         }))
+    }
+
+    /// 目录传输里**已经传完**的文件数（跳过的也算 ⇒ 不用再传了）。
+    pub fn files_done(&self) -> usize {
+        self.files
+            .iter()
+            .filter(|f| matches!(f.state, XferState::Done | XferState::Skip))
+            .count()
+    }
+
+    /// 这一项的**进度百分比**（0-100）。
+    ///
+    /// ⚠️ **目录按「完成的文件数」算，单文件按字节算**（阶段 246）。
+    pub fn pct(&self) -> i32 {
+        if self.is_dir {
+            let total = self.files.len();
+            if total == 0 {
+                return if self.state == XferState::Done { 100 } else { 0 };
+            }
+            (self.files_done() * 100 / total) as i32
+        } else if self.total > 0 {
+            (self.done * 100 / self.total) as i32
+        } else if self.state == XferState::Done {
+            100
+        } else {
+            0
+        }
     }
 }
 
@@ -1817,27 +1903,108 @@ async fn run_transfer(
     let last_tick = std::sync::Arc::new(std::sync::Mutex::new(
         std::time::Instant::now() - std::time::Duration::from_millis(200),
     ));
+
+    // ---- 老通道：**单文件**那一路的字节进度 ----
+    let shared_b = shared.clone();
+    let ui_b = ui.clone();
+    let tick_b = last_tick.clone();
     let sink = ProgressSink::new(move |done, total, cur| {
         let cancel = {
-            let mut g = shared.lock().unwrap();
-            g.done = done;
-            g.total = total;
+            let mut g = shared_b.lock().unwrap();
+            // ⚠️ **目录传输不用字节算进度**（阶段 246）：目录进度按
+            //   **完成的文件数**算 ⇒ 这里的字节只留给「单文件」那一路
+            //   （目录的字节在**文件级**通道里按累计算）。
+            if !g.is_dir {
+                g.done = done;
+                g.total = total;
+            }
             if !cur.is_empty() {
                 g.cur = cur.to_string();
             }
             if let Some(t0) = g.started {
                 let el = t0.elapsed().as_secs_f64();
-                if el > 0.3 {
+                if el > 0.3 && !g.is_dir {
                     g.speed = done as f64 / el;
                 }
             }
             g.cancel
         };
         // 限流：不到 100ms 就不发 UI 事件（`shared` 里的数字已经是新的）
-        let mut last = last_tick.lock().unwrap();
+        let mut last = tick_b.lock().unwrap();
         if last.elapsed() >= std::time::Duration::from_millis(100) {
             *last = std::time::Instant::now();
-            let _ = ui.try_send(PanelEvent::XferTick);
+            let _ = ui_b.try_send(PanelEvent::XferTick);
+        }
+        cancel
+    });
+
+    // ---- 新通道：**文件级**事件（阶段 246 的树形队列）----
+    //
+    // ⚠️ **为什么单开一条**：文件级事件带的是「计划里的第几个文件」，
+    //   跟「当前文件的字节数」是两回事 ⇒ 目录传输要靠它把队列画成树
+    //   （文件夹点开 ⇒ 每个文件一行，各有各的进度）。
+    let shared_f = shared.clone();
+    let ui_f = ui_tx.clone();
+    let tick_f = last_tick.clone();
+    let sink = sink.with_file_events(move |ev| {
+        let cancel = {
+            let mut g = shared_f.lock().unwrap();
+            match ev {
+                FileEvent::Plan { dir, files } => {
+                    g.is_dir = *dir;
+                    g.files = files.iter().map(XferFile::planned).collect();
+                    g.bytes_total = files.iter().map(|f| f.size).sum();
+                }
+                FileEvent::Start { idx } => {
+                    if let Some(f) = g.files.get_mut(*idx) {
+                        f.state = XferState::Run;
+                    }
+                }
+                FileEvent::Bytes { idx, done, .. } => {
+                    // ⚠️ **累计**字节（目录的「大小」列要它）
+                    let delta = g
+                        .files
+                        .get(*idx)
+                        .map_or(0, |f| done.saturating_sub(f.done));
+                    g.bytes_done += delta;
+                    if let Some(f) = g.files.get_mut(*idx) {
+                        f.done = *done;
+                    }
+                }
+                FileEvent::Done { idx } => {
+                    if let Some(f) = g.files.get_mut(*idx) {
+                        f.state = XferState::Done;
+                        f.done = f.size;
+                    }
+                }
+                FileEvent::Failed { idx, msg } => {
+                    if let Some(f) = g.files.get_mut(*idx) {
+                        f.state = XferState::Err;
+                        f.msg = Some(msg.clone());
+                    }
+                }
+                FileEvent::Skipped { idx } => {
+                    if let Some(f) = g.files.get_mut(*idx) {
+                        f.state = XferState::Skip;
+                        f.done = f.size;
+                    }
+                }
+            }
+            // 目录传输的**速度**：按累计字节算（不是「当前那个文件」的）
+            if g.is_dir {
+                if let Some(t0) = g.started {
+                    let el = t0.elapsed().as_secs_f64();
+                    if el > 0.3 {
+                        g.speed = g.bytes_done as f64 / el;
+                    }
+                }
+            }
+            g.cancel
+        };
+        let mut last = tick_f.lock().unwrap();
+        if last.elapsed() >= std::time::Duration::from_millis(100) {
+            *last = std::time::Instant::now();
+            let _ = ui_f.try_send(PanelEvent::XferTick);
         }
         cancel
     });
@@ -1893,4 +2060,73 @@ fn follow_cmd(age_sec: i64) -> String {
          END{{if(p!=\"\")print p}}'); \
          [ -n \"$P\" ] && readlink /proc/$P/cwd 2>/dev/null"
     )
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 目录进度按**完成的文件数**算（阶段 246）。
+    ///
+    /// ⚠️ **为什么不用字节**：目录里每个文件大小差太多 ⇒ 字节百分比会在
+    ///   几个大文件之间乱跳 ⇒ 用户看到「90%」结果下一个文件是 1KB。
+    #[test]
+    fn 目录进度按完成的文件数算() {
+        let shared = XferShared::new();
+        let mut g = shared.lock().unwrap();
+        g.is_dir = true;
+        g.files = (0..4)
+            .map(|i| XferFile {
+                rel: format!("f{i}"),
+                name: format!("f{i}"),
+                size: 100,
+                done: 0,
+                state: XferState::Wait,
+                msg: None,
+            })
+            .collect();
+        assert_eq!(g.files_done(), 0);
+        assert_eq!(g.pct(), 0);
+        g.files[0].state = XferState::Done;
+        g.files[1].state = XferState::Done;
+        assert_eq!(g.files_done(), 2);
+        assert_eq!(g.pct(), 50);
+        // ⚠️ **跳过的也算「不用再传了」** ⇒ 进度要往前推
+        g.files[2].state = XferState::Skip;
+        assert_eq!(g.files_done(), 3);
+        assert_eq!(g.pct(), 75);
+    }
+
+    /// 单文件那一路仍旧按**字节**算（不能被目录的规则带跑）。
+    #[test]
+    fn 单文件按字节算() {
+        let shared = XferShared::new();
+        let mut g = shared.lock().unwrap();
+        g.is_dir = false;
+        g.done = 30;
+        g.total = 120;
+        assert_eq!(g.pct(), 25);
+        g.total = 0;
+        g.state = XferState::Done;
+        assert_eq!(g.pct(), 100);
+    }
+
+    /// 一个文件自己的进度百分比。
+    #[test]
+    fn 单个文件的进度() {
+        let mut f = XferFile {
+            rel: "a".into(),
+            name: "a".into(),
+            size: 200,
+            done: 50,
+            state: XferState::Run,
+            msg: None,
+        };
+        assert_eq!(f.pct(), 25);
+        // ⚠️ **大小未知**（0）⇒ 只能靠状态给进度
+        f.size = 0;
+        f.state = XferState::Done;
+        assert_eq!(f.pct(), 100);
+    }
 }

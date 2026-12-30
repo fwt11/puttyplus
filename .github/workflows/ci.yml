@@ -574,6 +574,12 @@ jobs:
           #     ＋「「最近」组头照常有『清空最近连接』」＋「连接行的菜单
           #     照常摆出项来」。
           #     ⚠️ **不连服务器** ⇒ CI 上跑得动。
+          #   - `queue_tree_smoke`：**阶段 246 的「传输队列画成树」** ⇒
+          #     一个文件夹项下面挂着**每个文件**一行（各有各的进度）＋
+          #     文件夹那一行的进度按**完成的文件数**算（不是字节）＋
+          #     文件夹行**自动展开** ⇒ 用户点完「下载文件夹」就看得见
+          #     每个文件。⚠️ **不连服务器**（只往共享状态里灌文件清单）⇒
+          #     CI 上跑得动。
           #   - `folder_empty_smoke`：**阶段 241 的「空目录提示」** ⇒ 用户
           #     2026-12-17：「空文件夹不要什么都不显示，用户搞不清是还没加载
           #     出来还是根本没有文件。操作系统上的空文件夹一般都会明确的显示
@@ -596,7 +602,7 @@ jobs:
                      docker_nav_clip_smoke text_clip_smoke ghostty_cjk_font_smoke \
                      jumpterm_smoke db_hscroll_smoke db_value_smoke db_cell_edit_smoke \
                      visual_assets_smoke portmap_smoke sidebar_groupmenu_smoke \
-                     folder_empty_smoke; do
+                     folder_empty_smoke queue_tree_smoke; do
             echo "::group::$ex"
             # ⚠️⚠️ **先编，再直接跑二进制**（别用 `cargo run`）：2026-11-26 实测
             #    `cargo run` 会把**几百行编译警告**也混进同一个日志 ⇒ 失败时

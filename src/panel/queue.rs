@@ -123,7 +123,14 @@ pub struct QueueItem {
 pub struct QueueUi {
     pub win: gtk::Window,
     pub view: gtk::TreeView,
-    pub model: gtk::ListStore,
+    /// **树**（阶段 246）：顶层 = 队列项，**子行 = 目录项里的每个文件**。
+    ///
+    /// ⚠️ **为什么从「列表」改成「树」**（用户 2026-12-30：「在传输队列中
+    ///   应该显示**每个文件**的进度，可以做成**树形**，点击文件夹显示每个
+    ///   文件的进度」）：目录下载是一**批**文件 ⇒ 平铺成一长列看不出
+    ///   「哪个文件卡住了」⇒ 树里文件夹是父行、每个文件是子行，
+    ///   各自的进度各看各的。
+    pub model: gtk::TreeStore,
     /// **筛选模型**（阶段 175 / UI-11）：视图显示的是它，不是 `model`。
     ///
     /// ⚠️ **为什么**：筛选只改「哪些行可见」，**不动顺序** ⇒ 正在传的
@@ -133,6 +140,14 @@ pub struct QueueUi {
     pub summary: Option<QueueSummary>,
     /// id → 行引用（模型行删除后自动失效）
     pub rows: RefCell<HashMap<u64, gtk::TreeRowReference>>,
+    /// id → **子行**（这个目录项里的每个文件一行；顺序 = 计划里的顺序）。
+    pub file_rows: RefCell<HashMap<u64, Vec<FileRow>>>,
+    /// 已经**自动展开**过的目录项（阶段 246）。
+    ///
+    /// ⚠️ **为什么只自动展开一次**：用户点了「下载文件夹」就该**看得见**
+    ///   每个文件的进度 ⇒ 第一次建好子行就展开；但用户**手动折起来**之后
+    ///   不能再自动展开（否则每次刷新都弹开，烦人）。
+    pub expanded: RefCell<std::collections::HashSet<u64>>,
 }
 
 /// 懒创建队列窗口。
@@ -270,7 +285,8 @@ pub fn ensure(st: &Rc<PanelState>) {
         summary
     };
 
-    let model = gtk::ListStore::new(&[
+    // ⚠️ **树**（阶段 246）：顶层是队列项，目录项的**子行**是每个文件
+    let model = gtk::TreeStore::new(&[
         glib::Type::STRING, // DIR
         glib::Type::STRING, // FILE
         glib::Type::I32,    // PCT
@@ -290,11 +306,19 @@ pub fn ensure(st: &Rc<PanelState>) {
     let filter = gtk::TreeModelFilter::new(&model, None);
     filter.set_visible_func(|m, it| {
         let code: i32 = m.get(it, QCOL_CODE);
-        match FILTER_MODE.with(|c| c.get()) {
-            FILTER_RUNNING => code == ST_WAIT || code == ST_RUN,
-            FILTER_FAILED => code == ST_ERR,
-            _ => true,
+        if !code_visible(code) {
+            return false;
         }
+        // ⚠️ **子行的父行不可见 ⇒ 子行也不可见**（阶段 246）：
+        //   筛「失败」时，某个目录项还在跑 ⇒ 它下面的文件不该冒出来
+        //   （父行不可见、子行孤零零地挂着，很怪）。
+        if let Some(parent) = m.iter_parent(it) {
+            let pcode: i32 = m.get(&parent, QCOL_CODE);
+            if !code_visible(pcode) {
+                return false;
+            }
+        }
+        true
     });
 
     let view = gtk::TreeView::with_model(&filter);
@@ -372,6 +396,31 @@ pub fn ensure(st: &Rc<PanelState>) {
                     rt.set_foreground(None);
                 }
             });
+        } else if i == 1 {
+            // **文件列**（阶段 246）：正在传的那个文件用 accent 色
+            // ⇒ 树里一眼看出「现在在传哪个文件」（用户 2026-12-30：
+            // 「传输队列中应该显示每个文件的进度」⇒ 得能一眼找到
+            // 「正卡在哪个文件上」）。
+            //
+            // ⚠️ 颜色从**视图**的样式上下文取（跟着主题走）⇒ 闭包抓一份
+            //    视图的克隆（视图是控件树里的强引用，不会成环）。
+            let view_for_color = view.clone();
+            col.set_cell_data_func(&r, move |_col, cell, model, iter| {
+                let Some(rt) = cell.downcast_ref::<gtk::CellRendererText>() else {
+                    return;
+                };
+                let name: String = model.get(iter, QCOL_FILE);
+                rt.set_text(Some(&name));
+                let active: bool = model.get(iter, QCOL_ACTIVE);
+                if active {
+                    let mut c = super::pulse::accent(&view_for_color);
+                    c.set_alpha(super::pulse::alpha(0.55, 1.0));
+                    rt.set_foreground(Some(&c.to_string()));
+                } else {
+                    // ⚠️ **要显式清掉**：否则上一行留下的 accent 色会粘着
+                    rt.set_foreground(None);
+                }
+            });
         } else {
             col.add_attribute(&r, "text", i as i32);
         }
@@ -404,6 +453,24 @@ pub fn ensure(st: &Rc<PanelState>) {
     }
     view.add_controller(motion);
 
+    // ---- 双击文件夹行 ⇒ 展开/收起（阶段 246）----
+    //
+    // ⚠️ **为什么还要双击**：展开器（那个小三角）要**点中**才管用
+    //   ⇒ 双击整行也能展开/收起 ⇒ 用户不用瞄那个小三角
+    //   （用户 2026-12-30：「点击文件夹显示每个文件的进度」）。
+    view.connect_row_activated(move |view, path, _col| {
+        let Some(model) = view.model() else { return };
+        let Some(iter) = model.iter(path) else { return };
+        if !model.iter_has_child(&iter) {
+            return;
+        }
+        if view.row_expanded(path) {
+            view.collapse_row(path);
+        } else {
+            view.expand_row(path, false);
+        }
+    });
+
     let sw = gtk::ScrolledWindow::new();
     sw.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
     sw.set_child(Some(&view));
@@ -431,6 +498,8 @@ pub fn ensure(st: &Rc<PanelState>) {
         filter,
         summary: Some(summary),
         rows: RefCell::new(HashMap::new()),
+        file_rows: RefCell::new(HashMap::new()),
+        expanded: RefCell::new(std::collections::HashSet::new()),
     }));
 }
 
@@ -564,7 +633,8 @@ pub fn add_item(st: &Rc<PanelState>, it: &QueueItem) {
     let dash = "-";
     let waiting = tr("等待");
     let id = it_ui.id;
-    let iter = qu.model.append();
+    // ⚠️ **顶层行**（`None` = 没有父行）
+    let iter = qu.model.append(None::<&gtk::TreeIter>);
     qu.model.set(
         &iter,
         &[
@@ -625,9 +695,14 @@ pub fn flush(st: &Rc<PanelState>) {
         drop(rows);
         let Some(ti) = qu.model.iter(&path) else { continue };
         let g = it.shared.lock().unwrap();
-        // 建目录/删除没有字节可报，done/total 恒为 0：
-        // 这时别显示 "0% / 0 B / 0 B"（看着像坏了），只给状态
-        let (pct, sz) = if g.total > 0 {
+        // ⚠️ **目录**：进度按**完成的文件数**算（阶段 246；用户 2026-12-30
+        //   「下载文件夹的进度应该是按完成的文件数来算」）⇒ 大小列写
+        //   「3/12 个文件」而不是字节 —— 目录里每个文件大小差太多，
+        //   字节百分比会在几个大文件之间乱跳（传完一个大文件直接 90%，
+        //   再传一个 1KB 的又回到 0%）。
+        let (pct, sz) = if g.is_dir {
+            (g.pct(), item_size_text(&g))
+        } else if g.total > 0 {
             (
                 (g.done * 100 / g.total) as i32,
                 format!("{} / {}", human_size(g.done), human_size(g.total)),
@@ -687,6 +762,14 @@ pub fn flush(st: &Rc<PanelState>) {
             ],
         );
 
+        // ---- 子行：目录项里的**每个文件**一行（阶段 246）----
+        //
+        // ⚠️ **为什么只在目录项下建子行**：单文件传输就是一行 ⇒ 没什么
+        //   可展开的 ⇒ 只有「一个文件夹 ⇒ 一批文件」才需要树。
+        if g.is_dir && !g.files.is_empty() {
+            sync_file_rows(qu, it.id, &path, &g, &it.src, it.upload);
+        }
+
         // 文件面板里在文件名后画进度：上传看本地源文件、下载看远程源文件。
         // 源文件不在当前目录时找不到行，静默跳过；完整明细仍可开队列窗口。
         if it.kind == XferKind::Transfer {
@@ -730,9 +813,17 @@ pub fn flush(st: &Rc<PanelState>) {
                         super::pane::now_ms(),
                     );
                 } else {
-                    let (ppct, ptext, pxfer) = match g.state {
-                        XferState::Wait => (0, tr("等待").to_string(), false),
-                        _ => (pct, format!("{pct}%"), true),
+                    let (ppct, ptext, pxfer) = if g.is_dir {
+                        // ⚠️ **目录**：按**完成的文件数**算（阶段 246）
+                        //   ⇒ 「3/12」＝ 12 个文件里传完了 3 个。
+                        let done = g.files_done();
+                        let total = g.files.len();
+                        (g.pct(), format!("{done}/{total}"), true)
+                    } else {
+                        match g.state {
+                            XferState::Wait => (0, tr("等待").to_string(), false),
+                            _ => (pct, format!("{pct}%"), true),
+                        }
                     };
                     super::pane::set_progress(&st.pane(remote_src), &src_name, ppct, &ptext, pxfer);
                 }
@@ -767,6 +858,158 @@ pub fn flush(st: &Rc<PanelState>) {
     // ⚠️ **再同步一次动画**：这一轮可能刚给某一行写上终态文案（「完成」）
     //    ⇒ 得让动画定时器**继续跑**，把那行慢慢淡掉（不然它会一直挂着）。
     super::sync_xfer_anim(st);
+}
+
+/// 一个传输项在队列里的**大小列**文案（阶段 246）。
+///
+/// ⚠️ **目录写「几个文件」**：目录进度按**完成的文件数**算 ⇒ 大小列
+///   写「3/12 个文件」⇒ 用户一眼知道「还剩几个」；单文件才写字节。
+fn item_size_text(g: &super::worker::XferShared) -> String {
+    if g.is_dir {
+        return trf!("{d}/{n} 个文件", d = g.files_done(), n = g.files.len());
+    }
+    if g.total > 0 {
+        return format!("{} / {}", human_size(g.done), human_size(g.total));
+    }
+    "-".into()
+}
+
+/// 这个状态码在**当前筛选档**下要不要显示（纯函数 ⇒ 好单测）。
+///
+/// ⚠️ **抽成函数**：筛选的判定在**两处**用（可见性回调 ＋ 单测）⇒
+///   写死两遍的话，改一处忘另一处 ⇒ 筛选行为前后不一致。
+fn code_visible(code: i32) -> bool {
+    match FILTER_MODE.with(|c| c.get()) {
+        FILTER_RUNNING => code == ST_WAIT || code == ST_RUN,
+        FILTER_FAILED => code == ST_ERR,
+        _ => true,
+    }
+}
+
+/// 一个**子行**（目录项里的一个文件；阶段 246）。
+struct FileRow {
+    /// 行引用（模型行删除后自动失效）。
+    rr: gtk::TreeRowReference,
+    /// 上次写进去的**已传字节**。
+    done: u64,
+    /// 上次写进去的**状态**。
+    state: XferState,
+    /// 写过一次没有（第一次**一定要**写：行刚建出来还是空的）。
+    written: bool,
+}
+
+/// 把一个**目录项**的文件清单同步成**子行**（阶段 246）。
+///
+/// ⚠️ **为什么是「同步」不是「追加」**：文件清单（计划）是**一次性**给全的
+///   ⇒ 子行一次建齐 ⇒ 后面只改值（不新增行）⇒ 树不会越刷越长，
+///   也不会把同一批文件列成好几遍。
+///
+/// ⚠️ **没变就不重写**：一个几千文件的目录，每 60ms 刷一次 ⇒ 只改真正
+///   变了的那些（正在传的那一个）⇒ 不然白刷模型 ⇒ 主线程被拖死
+///   （阶段 244 踩过的坑：整表重画把界面卡住）。
+fn sync_file_rows(
+    qu: &QueueUi,
+    id: u64,
+    parent_path: &gtk::TreePath,
+    g: &super::worker::XferShared,
+    src: &str,
+    upload: bool,
+) {
+    let mut map = qu.file_rows.borrow_mut();
+    let rows = map.entry(id).or_default();
+    // 数量对不上 ⇒ 重建（第一次建 / 计划变了）
+    if rows.len() != g.files.len() {
+        for fr in rows.drain(..) {
+            if let Some(p) = fr.rr.path() {
+                if let Some(it) = qu.model.iter(&p) {
+                    qu.model.remove(&it);
+                }
+            }
+        }
+        let Some(parent) = qu.model.iter(parent_path) else { return };
+        for _ in g.files.iter() {
+            let it = qu.model.append(Some(&parent));
+            let path = qu.model.path(&it);
+            rows.push(FileRow {
+                rr: gtk::TreeRowReference::new(&qu.model, &path).expect("fresh row"),
+                done: 0,
+                state: XferState::Wait,
+                written: false,
+            });
+        }
+        // ⚠️ **第一次建好 ⇒ 展开父行**（用户点了「下载文件夹」就该**看得见**
+        //   每个文件的进度）⇒ 只展开一次（用户手动折起来之后不再弹开）。
+        let already = qu.expanded.borrow().contains(&id);
+        if !already {
+            qu.expanded.borrow_mut().insert(id);
+            if let Some(vpath) = qu.filter.convert_child_path_to_path(parent_path) {
+                qu.view.expand_row(&vpath, false);
+            }
+        }
+    }
+    let fail_color = crate::theme::state_hex(crate::theme::State::Err);
+    for (i, f) in g.files.iter().enumerate() {
+        let Some(fr) = rows.get_mut(i) else { continue };
+        // ⚠️ **没变就不重写**（见上面的说明）
+        if fr.written && fr.done == f.done && fr.state == f.state {
+            continue;
+        }
+        fr.written = true;
+        fr.done = f.done;
+        fr.state = f.state;
+        let Some(p) = fr.rr.path() else { continue };
+        let Some(it) = qu.model.iter(&p) else { continue };
+        let sz = if f.size > 0 {
+            format!("{} / {}", human_size(f.done), human_size(f.size))
+        } else {
+            "-".into()
+        };
+        let state = short_state(f.state, f.msg.as_deref());
+        let code = match f.state {
+            XferState::Wait => ST_WAIT,
+            XferState::Run => ST_RUN,
+            XferState::Done => ST_DONE,
+            XferState::Skip => ST_SKIP,
+            XferState::Err => ST_ERR,
+            XferState::Cancel => ST_CANCEL,
+        };
+        let fail = if f.state == XferState::Err {
+            fail_color.to_string()
+        } else {
+            String::new()
+        };
+        let active = f.state == XferState::Run;
+        // 明细（tooltip）：这个文件的**完整路径** ＋ 失败原因
+        let full = if upload {
+            crate::platform::localpath::join(src, &f.rel)
+        } else {
+            crate::util::path_join(src, &f.rel)
+        };
+        let detail = match (&f.state, &f.msg) {
+            (XferState::Err | XferState::Done, Some(m)) if !m.is_empty() => format!("{full}\n{m}"),
+            _ => full,
+        };
+        qu.model.set(
+            &it,
+            &[
+                // ⚠️ **子行的方向列留空**：方向在父行上写着 ⇒ 重复一遍
+                //   只是噪音（树的缩进已经说清层级了）。
+                (QCOL_DIR as u32, &""),
+                (QCOL_FILE as u32, &f.rel),
+                (QCOL_PCT as u32, &f.pct()),
+                (QCOL_SIZE as u32, &sz),
+                (QCOL_SPEED as u32, &"-"),
+                (QCOL_STATE as u32, &state),
+                // ⚠️ **子行带父项的 id** ⇒ 右键「取消/删除/查看原因」
+                //   作用在**整个目录项**上（没法只取消一个文件）。
+                (QCOL_ID as u32, &id),
+                (QCOL_FAIL as u32, &fail),
+                (QCOL_ACTIVE as u32, &active),
+                (QCOL_CODE as u32, &code),
+                (QCOL_DETAIL as u32, &detail),
+            ],
+        );
+    }
 }
 
 /// 取消选中行：运行中的置取消标志，等待中的直接标记取消。
@@ -832,6 +1075,10 @@ fn clear_finished(st: &Rc<PanelState>) {
         }
         drop(rows);
         qu.rows.borrow_mut().remove(id);
+        // ⚠️ **子行的引用也得清**（阶段 246）：行没了，引用留着就是野指针
+        //   ⇒ 下次同 id 再来一批文件时会用旧引用 ⇒ 写到错的行上。
+        qu.file_rows.borrow_mut().remove(id);
+        qu.expanded.borrow_mut().remove(id);
     }
     st.items.borrow_mut().retain(|it| !ids_to_remove.contains(&it.id));
     flush(st);
@@ -1179,6 +1426,9 @@ fn remove_selected(st: &Rc<PanelState>) {
         }
         drop(rows);
         qu.rows.borrow_mut().remove(id);
+        // ⚠️ **子行的引用也得清**（阶段 246）：见 clear_finished 的说明
+        qu.file_rows.borrow_mut().remove(id);
+        qu.expanded.borrow_mut().remove(id);
     }
     drop(qu);
     st.items.borrow_mut().retain(|it| !removed.contains(&it.id));
@@ -1307,5 +1557,50 @@ mod tests {
             display_name(XferKind::Transfer, true, "/home/u/a.txt"),
             "a.txt"
         );
+    }
+
+    /// 目录项的**大小列**写「几个文件」（阶段 246）。
+    ///
+    /// ⚠️ **为什么不是字节**：目录进度按**完成的文件数**算 ⇒ 大小列
+    ///   写「3/12 个文件」⇒ 用户一眼知道还剩几个。
+    #[test]
+    fn 目录的大小列写文件数() {
+        let shared = crate::panel::worker::XferShared::new();
+        let mut g = shared.lock().unwrap();
+        g.is_dir = true;
+        g.files = (0..3)
+            .map(|i| crate::panel::worker::XferFile {
+                rel: format!("f{i}"),
+                name: format!("f{i}"),
+                size: 100,
+                done: 0,
+                state: XferState::Wait,
+                msg: None,
+            })
+            .collect();
+        assert_eq!(item_size_text(&g), trf!("{d}/{n} 个文件", d = 0, n = 3));
+        g.files[0].state = XferState::Done;
+        assert_eq!(item_size_text(&g), trf!("{d}/{n} 个文件", d = 1, n = 3));
+        // ⚠️ **单文件那一路还是字节**
+        g.is_dir = false;
+        g.done = 10;
+        g.total = 100;
+        assert_eq!(item_size_text(&g), format!("{} / {}", human_size(10), human_size(100)));
+    }
+
+    /// 筛选档决定哪些行看得见（阶段 246 的树也要按它走）。
+    #[test]
+    fn 筛选档决定看不看得见() {
+        FILTER_MODE.with(|c| c.set(FILTER_ALL));
+        assert!(code_visible(ST_RUN));
+        assert!(code_visible(ST_DONE));
+        FILTER_MODE.with(|c| c.set(FILTER_RUNNING));
+        assert!(code_visible(ST_RUN));
+        assert!(code_visible(ST_WAIT));
+        assert!(!code_visible(ST_DONE));
+        FILTER_MODE.with(|c| c.set(FILTER_FAILED));
+        assert!(code_visible(ST_ERR));
+        assert!(!code_visible(ST_RUN));
+        FILTER_MODE.with(|c| c.set(FILTER_ALL));
     }
 }

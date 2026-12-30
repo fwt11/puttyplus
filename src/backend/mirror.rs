@@ -521,7 +521,9 @@ impl SftpBackend {
         progress: &super::sftp::ProgressSink,
         note: &super::sftp::XferNote,
     ) -> super::BackendResult<bool> {
-        self.upload_file(lpath, rpath, progress, note).await?;
+        // ⚠️ **ctx = None**：镜像是**单文件**传输 ⇒ 不报文件级事件
+        //   （阶段 246 的树形进度只给目录传输用）
+        self.upload_file(lpath, rpath, progress, note, None).await?;
         let t = std::fs::metadata(lpath)
             .ok()
             .and_then(|m| m.modified().ok())
