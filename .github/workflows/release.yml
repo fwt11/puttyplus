@@ -199,6 +199,26 @@ jobs:
           fi
           echo "GHOSTTY_SOURCE_DIR=/opt/ghostty" >> "$GITHUB_ENV"
 
+      - name: 把随包的 zig 依赖放进缓存（绕开 codeberg —— 那边连不上）
+        # ⚠️ **为什么**（2026-12-30 实测，见 CI 日志）：ghostty 的 translate_c
+        #    依赖 codeberg 上的 aro ⇒ **runner 侧连不上 codeberg**
+        #    （本机连得上 ⇒ 不是代码的问题）⇒ zig 拉依赖时报：
+        #      error: unable to discover remote git server capabilities: ProtocolError
+        #        .url = "git+https://codeberg.org/ziglang/arocc#d0c8c4d9c55daa7ef6e40cf0f630a5b5e900989b"
+        #    ⇒ arm64 与 Windows 两条发版腿全挂 ⇒ **Release 建不出来**。
+        #    ⇒ 把**随仓库带的**依赖包放进 zig 的**全局缓存**（p/）⇒ zig 直接
+        #    命中缓存、**不再联网** ⇒ codeberg 挂不挂都无所谓。
+        #    ⚠️ **必须放在编译之前**：zig 是跑到 `zig build` 才去取这个包的。
+        #    ⚠️ **是全局缓存**：ghostty 的 build.rs 传给 zig 的 `--cache-dir`
+        #    是**本地缓存**；下好的包放在**全局缓存**里 ⇒ 要改的是全局缓存。
+        run: |
+          set -eux
+          cache="$RUNNER_TEMP/zig-global-cache"
+          mkdir -p "$cache/p"
+          cp vendor/zig/*.tar.gz "$cache/p/"
+          ls -l "$cache/p"
+          echo "ZIG_GLOBAL_CACHE_DIR=$cache" >> "$GITHUB_ENV"
+
       - name: 编译（release）
         run: cargo build --release --locked
 
