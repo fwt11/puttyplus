@@ -1283,15 +1283,18 @@ mod tests {
     }
 
     /// 相对路径（POSIX 分隔）⇒ 本地路径（逐段拼）。
+    ///
+    /// ⚠️ **期望值必须按平台算**（2026-12-31，Windows 腿实拍）：拼出来的是
+    ///    **本机原生路径** —— Windows 上分隔符是反斜杠（不是正斜杠）⇒
+    ///    硬编码正斜杠的期望值会**只在 Windows 上红**（Linux 侧全绿 ⇒ 本地
+    ///    闸门看不出这个坑）。⇒ 改成跟 `Path::join` 的结果比。
     #[test]
     fn 相对路径拼成本地路径() {
-        let p = rel_to_local(Path::new("/tmp/x"), "sub/a.txt");
-        assert_eq!(p.to_string_lossy(), "/tmp/x/sub/a.txt");
+        let base = Path::new("/tmp/x");
+        let p = rel_to_local(base, "sub/a.txt");
+        assert_eq!(p, base.join("sub").join("a.txt"));
         // 空相对路径 ⇒ 就是 base 自己
-        assert_eq!(
-            rel_to_local(Path::new("/tmp/x"), "").to_string_lossy(),
-            "/tmp/x"
-        );
+        assert_eq!(rel_to_local(base, ""), base.to_path_buf());
     }
 
     /// 文件级事件（阶段 246）：计划 ＋ 开始 ＋ 字节 ＋ 完成。
