@@ -609,6 +609,12 @@ jobs:
           #     列表在飞要说「正在读取远程目录…」（**空**与**还没加载出来**
           #     分得开）；目录读不了要说「这个目录读不了」（≠ 空）。
           #     ⚠️ **不连服务器、不用 docker** ⇒ CI 上跑得动。
+          #   - `shutdown_callbacks_smoke`：**关标签之后的在途回包/迟到回调不 panic**
+          #     （2027-01-01 真崩溃：`panel::shutdown` 摘掉 `tx` 之后，worker
+          #     后台任务仍持有的 `ui_tx` 把 `DirStamp` 等在途事件送进
+          #     `handle_event` ⇒ `submit_list_full` 的 `tx.unwrap()` 炸掉整个
+          #     程序）⇒ 按触发条件喂在途事件 + 调各 submit 入口，断言不 panic
+          #     且不留 pending/死队列项。⚠️ **不连服务器** ⇒ CI 上跑得动。
           for ex in db_ui_smoke db_empty_smoke tree_panel_smoke fileedit_panel_smoke selfheal_smoke \
                      sidebar_rowmenu_pos_smoke dbedit_remember_smoke sidebar_menu_smoke \
                      docker_perm_smoke editor_dock_smoke compose_jump_smoke newmenu_smoke \
@@ -622,7 +628,7 @@ jobs:
                      docker_nav_clip_smoke text_clip_smoke ghostty_cjk_font_smoke \
                      jumpterm_smoke db_hscroll_smoke db_value_smoke db_cell_edit_smoke \
                      visual_assets_smoke portmap_smoke sidebar_groupmenu_smoke \
-                     folder_empty_smoke queue_tree_smoke; do
+                     folder_empty_smoke queue_tree_smoke shutdown_callbacks_smoke; do
             echo "::group::$ex"
             # ⚠️⚠️ **先编，再直接跑二进制**（别用 `cargo run`）：2026-11-26 实测
             #    `cargo run` 会把**几百行编译警告**也混进同一个日志 ⇒ 失败时

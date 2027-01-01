@@ -1463,6 +1463,9 @@ fn ensure_remote(st: &Rc<PanelState>) -> bool {
 }
 
 fn submit_connect(st: &Rc<PanelState>) {
+    let Some(tx) = st.tx.borrow().clone() else {
+        return;
+    };
     let pw = st
         .pw
         .borrow()
@@ -1478,7 +1481,7 @@ fn submit_connect(st: &Rc<PanelState>) {
         });
     let ka = st.keepalive_sec.get();
     let ao = st.auth_order.get();
-    let _ = st.tx.borrow().as_ref().unwrap().send(WorkerCmd::Connect {
+    let _ = tx.send(WorkerCmd::Connect {
         keepalive_sec: ka,
         auth_order: ao,
         auth_method: st.opts.auth_method,
@@ -1491,6 +1494,11 @@ fn submit_connect(st: &Rc<PanelState>) {
 }
 
 fn submit_list_full(st: &Rc<PanelState>, path: &str, silent: bool) {
+    // ⚠️ **先拿通道再改状态**：关标签后 `tx` 是 None ⇒ 直接返回，
+    //   别把 `remote_list_pending` /「正在读取」留在死面板上。
+    let Some(tx) = st.tx.borrow().clone() else {
+        return;
+    };
     let id = st.next_list.get();
     st.next_list.set(id + 1);
     st.last_list.set(id);
@@ -1510,11 +1518,7 @@ fn submit_list_full(st: &Rc<PanelState>, path: &str, silent: bool) {
             path: path.to_string(),
         },
     );
-    if st
-        .tx
-        .borrow()
-        .as_ref()
-        .unwrap()
+    if tx
         .send(WorkerCmd::List {
             id,
             path: path.to_string(),
@@ -1575,6 +1579,9 @@ pub fn goto_remote_dir(st: &Rc<PanelState>, path: &str, select: Option<&str>) ->
 }
 
 fn submit_simple(st: &Rc<PanelState>, op: SimpleOp, path: &str, new_path: Option<&str>) {
+    let Some(tx) = st.tx.borrow().clone() else {
+        return;
+    };
     // ⚠️ **先记下"怎么重发"**（阶段 99）：断线失败时要靠它重试同一条操作
     remember_retry(
         st,
@@ -1585,7 +1592,7 @@ fn submit_simple(st: &Rc<PanelState>, op: SimpleOp, path: &str, new_path: Option
             new_path: new_path.map(str::to_string),
         },
     );
-    let _ = st.tx.borrow().as_ref().unwrap().send(WorkerCmd::Simple {
+    let _ = tx.send(WorkerCmd::Simple {
         op,
         path: path.to_string(),
         new_path: new_path.map(str::to_string),
@@ -1610,6 +1617,9 @@ pub fn move_remote_into(st: &Rc<PanelState>, paths: &[String], dst_dir: &str) {
         );
         return;
     }
+    let Some(tx) = st.tx.borrow().clone() else {
+        return;
+    };
     for p in paths {
         // ⚠️ **只认远端绝对路径**（POSIX，恒以 `/` 开头）：这个目标也收
         // 外部拖进来的 `text/plain`（比如从终端里拖一段文字过来）⇒
@@ -1621,7 +1631,7 @@ pub fn move_remote_into(st: &Rc<PanelState>, paths: &[String], dst_dir: &str) {
         if path_parent(p) == dst_dir {
             continue;
         }
-        let _ = st.tx.borrow().as_ref().unwrap().send(WorkerCmd::Move {
+        let _ = tx.send(WorkerCmd::Move {
             path: p.clone(),
             dst_dir: dst_dir.to_string(),
         });
@@ -1684,6 +1694,13 @@ fn cancel_aborted_xfers(st: &Rc<PanelState>) {
 /// 冒烟（`examples/db_conn_dialog_smoke.rs`）要能**自己造**一个
 /// 「测连失败」的回包 ⇒ 得能直接调。
 pub fn handle_event(st: &Rc<PanelState>, ev: PanelEvent) {
+    // ⚠️ **关标签/窗口之后不再处理任何 worker 回包**（2027-01-01 真崩溃）：
+    //   `shutdown()` 已把 `tx.take()`，而后台任务仍持有 `ui_tx` 克隆 ⇒
+    //   在途事件会在 `dead` 之后到达 ⇒ 落到 `submit_list_full` 的
+    //   `tx.unwrap()` 就 panic（`panic=abort` 直接杀死整个程序）。
+    if st.dead.get() {
+        return;
+    }
     match ev {
         PanelEvent::Disconnected => {
             // 底层会话断了（服务端关了 / 网络断了 / 空闲超时）⇒ 标成未连接。
@@ -2125,7 +2142,10 @@ pub fn handle_event(st: &Rc<PanelState>, ev: PanelEvent) {
             };
             let st2 = Rc::clone(st);
             crate::notify::report_batch(&results, move |msg| {
-                set_remote_status(&st2, level, msg);
+                // 通知服务的成功回调可能是异步的 ⇒ 关标签后才到就别碰死面板
+                if !st2.dead.get() {
+                    set_remote_status(&st2, level, msg);
+                }
             });
             let cwd = st.remote_cwd.borrow().clone();
             if st.conn_ok.get() {
@@ -2733,17 +2753,15 @@ fn submit_transfers(st: &Rc<PanelState>, specs: Vec<(String, String, bool)>) {
             // 上传：dir 是**远端**目录，src 是**本地**路径
             .map(|(src, dir, _)| path_join(dir, &localpath::basename(src)))
             .collect();
+        let Some(tx) = st.tx.borrow().clone() else {
+            return;
+        };
         let check = st.next_check.get();
         st.next_check.set(check + 1);
         st.pending_uploads
             .borrow_mut()
             .insert(check, specs.clone());
-        let _ = st
-            .tx
-            .borrow()
-            .as_ref()
-            .unwrap()
-            .send(WorkerCmd::CheckExists { id: check, paths });
+        let _ = tx.send(WorkerCmd::CheckExists { id: check, paths });
     } else {
         // 混合批次当前不会出现（上传/下载分开入口），防御性直接传
         do_submit(st, &specs, ConflictPolicy::All);
@@ -2795,6 +2813,9 @@ fn ask_then_submit(
     // 只有一份说法（阶段 79）。
     dialogs::ask_conflict(top.as_ref(), &conflicts, move |choice| {
         let st = st2.clone();
+        if st.dead.get() {
+            return; // 冲突弹窗还开着时标签被关 ⇒ 别再提交
+        }
         let Some(c) = choice else { return }; // 取消整批：什么都不提交
         let policy = match c {
             dialogs::ConflictChoice::All => ConflictPolicy::All,
@@ -2818,6 +2839,9 @@ fn do_submit(
     specs: &[(String, String, bool)],
     policy: ConflictPolicy,
 ) {
+    let Some(tx) = st.tx.borrow().clone() else {
+        return;
+    };
     let mut items_ui = Vec::new();
     let mut specs_w = Vec::new();
     for (src, dst_dir, upload) in specs {
@@ -2865,12 +2889,7 @@ fn do_submit(
     for it in &items_ui {
         queue::add_item(st, it);
     }
-    let _ = st
-        .tx
-        .borrow()
-        .as_ref()
-        .unwrap()
-        .send(WorkerCmd::Transfers { items: specs_w });
+    let _ = tx.send(WorkerCmd::Transfers { items: specs_w });
 }
 
 /// 重新传输一项（阶段 175 / UI-11）。

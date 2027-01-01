@@ -4605,7 +4605,36 @@ v0.5.5 与 v0.7.1——最后都选了**发新的**⇒ **已发版本的 tag 与
   ＋ `examples/queue_tree_smoke.rs`（**进 CI 名单**，12 条断言）
   ＋ `examples/dir_xfer_smoke.rs`（**对着真 sshd**：目录上传/下载各一遍
   ⇒ 计划清单对 ⇒ 每个文件都有开始/完成事件 ⇒ 本地文件**内容 SHA-1 一致**）。
-- ⚠️ **本阶段不发版、不打包、不安装**（下一个补丁版 = **v0.9.25**）。
+- ✅ **已发版：v0.9.25**（2026-12-31）—— 阶段 246（传输队列画成树 ＋ 每个文件
+  各有进度 ＋ 文件夹进度按**完成的文件数**算）⇒ 提交 `a11c1f7`（阶段 246）
+  ＋ `b36270b`（版本号四处 ＋ `docs/发布说明/v0.9.25.md`）⇒ 本地闸门全过
+  （1261 绿 / examples 0 错 / CLI 契约 73/0 / 版本号一致）⇒ tag `v0.9.25`
+  ⇒ **GitHub Release 已发布**（deb ×2 ＋ tar.gz ×4 ＋ Windows 安装包 ＋ SHA256SUMS
+  齐全；deb 的依赖是 `libc6 (>= 2.34)` ⇒ **没有** 2.39 那个坑）。
+- ⚠️⚠️ **这轮发版连红三次，根因有两个（都已在仓库里修掉）**：
+  ① **zig 拉不到 codeberg 上的 `aro`** ⇒ runner **连不上 codeberg**
+     （`translate_c` 走 `deps.files.ghostty.org` 是通的 ⇒ 只有 `aro` 挂在 codeberg）
+     ⇒ 修法：把**已算好哈希**的依赖包**随仓库带**（`vendor/zig/`）＋ 三个 workflow
+     都加一步「把随包的 zig 依赖放进缓存」⇒ zig 直接命中缓存、**全程不联网**
+     （本地用「依赖 URL 指向不可达域名」验过：照样构建成功 ⇒ 确实没走网络）。
+  ② **Windows 腿红**：`backend::sftp::tests::相对路径拼成本地路径` 硬编码了
+     **正斜杠** ⇒ Windows 上 `Path::push` 拼出的是**反斜杠** ⇒ **函数是对的、
+     测试是错的**（Linux 侧 1261 条全绿 ⇒ 本地闸门看不出这个坑）⇒ 期望值改成跟
+     `Path::join` 比 ⇒ 跨平台一致（`b57fe8e`）。
+  ⇒ 最终结果（run 52978654970 / 52978620716 / 52978620652）：**CI（amd64 ＋ arm64）
+  ／CI · Windows／Release 三条腿全绿**。
+
+- ✅ **已发版：v0.9.26**（2027-01-01）—— **修：关掉连接标签/窗口后程序整体崩溃**
+  （用户运行 v0.9.25 deb 实机复现 ⇒ 用「终端启动 + `ulimit -c` +
+  `RUST_BACKTRACE=1`」抓到 core 与日志，panic 在 `src/panel/mod.rs:1517`
+  `submit_list_full` 的 `st.tx.unwrap()`）。根因 = `panel::shutdown()` 摘掉
+  `tx` 之后，worker 后台任务仍持有的 `ui_tx` 把在途 `PanelEvent` 送进无
+  `dead` 门的 `handle_event` ⇒ `panic=abort` 杀死程序。修法：`handle_event`
+  入口加 `dead` 门 ＋ 消除 `panel/mod.rs` 全部 6 处无保护 `tx.unwrap()`
+  ＋ notify / DnD / 冲突弹窗 / `relayui` 迟到回调防护。护栏 =
+  `examples/shutdown_callbacks_smoke.rs`（**进 CI**，按触发条件复现，
+  负面对照旧代码必红在 1517）⇒ 本地闸门全过（1261 绿 / examples 0 错 /
+  CLI 契约 / 版本号一致）⇒ tag `v0.9.26` ⇒ **GitHub Release**。
 
 
 <!-- session-trail:project-memory begin -->
@@ -4616,6 +4645,8 @@ v0.5.5 与 v0.7.1——最后都选了**发新的**⇒ **已发版本的 tag 与
 - 项目状态：`.session-trail/PROJECT.md`
 - 已有决定：`.session-trail/DECISIONS.md`
 - 任务清单：`.session-trail/TASKS.md`
+- 各 Agent 在本项目的记忆与历史位置索引：`.session-trail/agent-index.md`（换了 agent 也要先看：它只知道自己那点原生记忆）
 <!-- session-trail:project-memory end -->
+
 
 

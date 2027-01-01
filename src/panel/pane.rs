@@ -2240,6 +2240,7 @@ fn install_drag(st: &Rc<PanelState>, remote: bool, view: &gtk::TreeView) {
             super::dnd::Want::Files,
             move |res| {
                 let Some(st) = weak.upgrade() else { return };
+                if st.dead.get() { return; }
                 match res {
                     super::dnd::DropResult::Paths { paths, at } => {
                         if r {
@@ -2281,6 +2282,7 @@ fn install_drag(st: &Rc<PanelState>, remote: bool, view: &gtk::TreeView) {
             super::dnd::Want::Paths,
             move |res| {
                 let Some(st) = weak.upgrade() else { return };
+                if st.dead.get() { return; }
                 if let super::dnd::DropResult::Paths { paths, at } = res {
                     let cwd = st.pane_cwd(true);
                     let dst = hit_dir(&st, true, at).unwrap_or(cwd);
@@ -2297,6 +2299,7 @@ fn install_drag(st: &Rc<PanelState>, remote: bool, view: &gtk::TreeView) {
             super::dnd::Want::Paths,
             move |res| {
                 let Some(st) = weak.upgrade() else { return };
+                if st.dead.get() { return; }
                 if st.drag_from.get() == Some(false) {
                     return; // 本地面板自己拖出来的（那是上传方向）
                 }
@@ -2321,6 +2324,7 @@ fn hover_cb(st: &Rc<PanelState>, remote: bool) -> impl Fn(Option<(i32, i32)>) + 
     let weak = Rc::downgrade(st);
     move |at| {
         let Some(st) = weak.upgrade() else { return };
+        if st.dead.get() { return; }
         let cwd = st.pane_cwd(remote);
         let row = at.and_then(|(x, y)| {
             drop_target_row(&st.pane(remote), &cwd, x, y).map(|(i, _)| i)

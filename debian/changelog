@@ -1,3 +1,13 @@
+puttyplus (0.9.26-1) unstable; urgency=medium
+
+  * **修：关掉连接标签/窗口后程序可能整体崩溃** —— worker 后台任务仍握着
+    事件通道的发送端 ⇒ 在途回包会在 `shutdown()` 摘掉通道之后被主循环处理
+    ⇒ 列目录的 `unwrap()` 解包到 `None` ⇒ 整个程序直接退出（panic=abort）。
+    现在关标签后立即丢弃该会话的迟到回包，且所有通道解包与弹窗/通知回调都
+    做了防护；附回归冒烟（按触发条件复现，带负面对照）。
+
+ -- fwt11 <wutong.feng@qq.com>  Fri, 01 Jan 2027 08:50:00 +0800
+
 puttyplus (0.9.25-1) unstable; urgency=medium
 
   * **修：下载「文件夹」的进度条每换一个文件就归零** —— 以前递归传输只上报

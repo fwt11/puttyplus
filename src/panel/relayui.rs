@@ -49,10 +49,13 @@ pub fn send_to_server(src: &Rc<PanelState>) {
         return;
     }
 
+    let Some(top) = src.topwin() else {
+        return; // 源标签已关 ⇒ 别再弹跨服传输窗
+    };
     let targets = Rc::new(targets);
     let dlg = gtk::Dialog::builder()
         .title(tr("发送到其它服务器"))
-        .transient_for(&src.topwin().unwrap())
+        .transient_for(&top)
         .modal(true)
         .build();
     dlg.add_button(tr("取消"), gtk::ResponseType::Cancel);
